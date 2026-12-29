@@ -1,11 +1,14 @@
 use std::collections::{BTreeMap, HashSet};
+use std::ffi::OsString;
 use std::fs;
-use std::io::{self, Cursor, Read, Write};
+use std::io::{self, Cursor, Write};
 use std::path::{Component, Path, PathBuf};
 
+use cap_std::fs::Metadata;
 use lopdf::{Document, Object, Stream, dictionary};
 use serde_json::{Value, json};
 
+use crate::automation::filesystem::Root;
 use crate::pdf;
 
 const MAX_FILES: usize = 10_000;
@@ -56,7 +59,7 @@ impl<'a> Options<'a> {
     }
 }
 
-pub(crate) fn report(args: &[String]) -> Result<Value, String> {
+pub(crate) fn report(args: &[String], session_root: Option<&Root>) -> Result<Value, String> {
     let options = Options::parse(args)?;
     let steps: Vec<_> = options
         .get("--steps")
@@ -65,34 +68,38 @@ pub(crate) fn report(args: &[String]) -> Result<Value, String> {
         .collect();
     validate_options(&options, &steps)?;
     let dry = options.has("--dry-run");
-    let root = options
-        .get("--root")
-        .map(fs::canonicalize)
-        .transpose()
-        .map_err(|error| format!("batch root: {error}"))?;
-    if root.is_some() && (!dry || options.get("--log").is_some()) {
-        return Err(
-            "batch: this preview supports --root only for dry runs without --log".to_owned(),
-        );
-    }
-    let current_dir = std::env::current_dir()
-        .and_then(fs::canonicalize)
-        .map_err(|error| error.to_string())?;
-    let base = root.as_deref().unwrap_or(&current_dir);
-    if !base.is_dir() {
-        return Err("batch root must be a directory".to_owned());
-    }
-    let out_dir = destination(
-        base,
+    let requested_root = if session_root.is_none() {
+        options
+            .get("--root")
+            .map(|path| Root::open(Path::new(path)))
+            .transpose()?
+    } else {
+        None
+    };
+    let root = session_root.or(requested_root.as_ref());
+    let base = match root {
+        Some(root) => root.display_path().to_path_buf(),
+        None => std::env::current_dir()
+            .and_then(fs::canonicalize)
+            .map_err(|error| error.to_string())?,
+    };
+    let files = BatchFiles { root, base };
+    let out_dir = files.resolve(
         options
             .get("--out-dir")
             .ok_or("batch requires --out-dir".to_owned())?,
     )?;
-    check_root(&out_dir, root.as_deref())?;
-    check_directory_path(&out_dir)?;
+    files.check_directory_path(&out_dir)?;
+    let log_path = options
+        .get("--log")
+        .map(|path| files.resolve(path))
+        .transpose()?;
+    if let Some(path) = &log_path {
+        files.check_parent(path)?;
+    }
     let mut discovery = Discovery {
         output: &out_dir,
-        root: root.as_deref(),
+        files: &files,
         recursive: options.has("--recursive"),
         convert: steps.contains(&"convert"),
         records: Vec::new(),
@@ -100,15 +107,13 @@ pub(crate) fn report(args: &[String]) -> Result<Value, String> {
         visits: 0,
     };
     for argument in &options.files {
-        let input = absolute(base, argument)?;
-        check_root(&input, root.as_deref())?;
+        let input = files.resolve(argument)?;
+        if files.root.is_some() && input != files.base {
+            files.check_parent(&input)?;
+        }
         discovery.walk(&input, None, 0, true)?;
     }
 
-    let log_path = options
-        .get("--log")
-        .map(|path| destination(base, path))
-        .transpose()?;
     let mut protected = Vec::new();
     let log_identity = if let Some(log) = &log_path {
         protected.extend(discovery.planned.keys().cloned());
@@ -119,7 +124,7 @@ pub(crate) fn report(args: &[String]) -> Result<Value, String> {
                 .filter_map(|item| item["path"].as_str())
                 .map(PathBuf::from),
         );
-        validate_log(log, &protected)?
+        validate_log(&files, log, &protected)?
     } else {
         None
     };
@@ -127,7 +132,7 @@ pub(crate) fn report(args: &[String]) -> Result<Value, String> {
     let mut jobs = Vec::new();
     for (source, relative) in discovery.planned {
         let proposed = out_dir.join(relative).with_extension("pdf");
-        let output = available_name(&proposed, &mut reserved)?;
+        let output = available_name(&files, &proposed, &mut reserved)?;
         if log_path.as_ref().is_some_and(|log| *log == output) {
             return Err("batch log would overwrite an output file".to_owned());
         }
@@ -149,7 +154,7 @@ pub(crate) fn report(args: &[String]) -> Result<Value, String> {
             );
             continue;
         }
-        match process(&source, &output, &steps, &options) {
+        match process(&files, &source, &output, &steps, &options) {
             Ok((bytes, step_results)) => {
                 completed += 1;
                 records.push(json!({"path": source, "output": output, "status": "ok", "bytes": bytes, "steps": step_results}));
@@ -188,10 +193,10 @@ pub(crate) fn report(args: &[String]) -> Result<Value, String> {
     if let Some(path) = log_path {
         // Revalidate after publishing outputs, when filesystem aliases to their
         // newly created names can be resolved by file identity.
-        if validate_log(&path, &protected)? != log_identity {
+        if validate_log(&files, &path, &protected)? != log_identity {
             return Err("batch log destination changed during processing".to_owned());
         }
-        write_output(&path, log.as_bytes(), log_identity.is_some())?;
+        files.write_output(&path, log.as_bytes(), log_identity.is_some())?;
     }
     let report = json!({
         "completed": completed, "failed": failed, "skipped": skipped, "stopped": stopped,
@@ -260,14 +265,151 @@ fn absolute(base: &Path, value: &str) -> Result<PathBuf, String> {
     Ok(output)
 }
 
-fn destination(base: &Path, value: &str) -> Result<PathBuf, String> {
-    let path = absolute(base, value)?;
-    let parent = path.parent().unwrap_or(&path);
-    check_directory_path(parent)?;
-    Ok(path)
+struct BatchFiles<'a> {
+    root: Option<&'a Root>,
+    base: PathBuf,
 }
 
-fn validate_log(log: &Path, protected: &[PathBuf]) -> Result<Option<same_file::Handle>, String> {
+type DirectoryNames = Box<dyn Iterator<Item = io::Result<OsString>>>;
+
+impl BatchFiles<'_> {
+    fn resolve(&self, value: &str) -> Result<PathBuf, String> {
+        let mut path = absolute(&self.base, value)?;
+        if let Some(root) = self.root {
+            let (_, relative) = root.scoped_path(&path)?;
+            path = if relative == Path::new(".") {
+                self.base.clone()
+            } else {
+                self.base.join(relative)
+            };
+        }
+        Ok(path)
+    }
+
+    fn check_parent(&self, path: &Path) -> Result<(), String> {
+        let parent = path
+            .parent()
+            .ok_or_else(|| format!("{} has no parent directory", path.display()))?;
+        self.check_directory_path(parent)
+    }
+
+    fn metadata(&self, path: &Path) -> io::Result<Metadata> {
+        match self.root {
+            Some(root) => {
+                let (dir, relative) = root.scoped_path(path).map_err(permission_denied)?;
+                dir.symlink_metadata(relative)
+            }
+            None => fs::symlink_metadata(path).map(Metadata::from_just_metadata),
+        }
+    }
+
+    fn check_directory_path(&self, path: &Path) -> Result<(), String> {
+        for folder in path.ancestors() {
+            match self.metadata(folder) {
+                Ok(metadata) if !metadata.is_dir() => {
+                    return Err(format!(
+                        "{} is not a directory or is a symbolic link",
+                        folder.display()
+                    ));
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(format!("{}: {error}", folder.display())),
+            }
+            if self.root.is_some() && folder == self.base {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn read_dir(&self, path: &Path) -> io::Result<DirectoryNames> {
+        match self.root {
+            Some(root) => {
+                let (dir, relative) = root.scoped_path(path).map_err(permission_denied)?;
+                Ok(Box::new(
+                    dir.read_dir(relative)?
+                        .map(|entry| entry.map(|entry| entry.file_name())),
+                ))
+            }
+            None => Ok(Box::new(
+                fs::read_dir(path)?.map(|entry| entry.map(|entry| entry.file_name())),
+            )),
+        }
+    }
+
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        match self.root {
+            Some(root) => {
+                let (dir, relative) = root.scoped_path(path).map_err(permission_denied)?;
+                Ok(self.base.join(dir.canonicalize(relative)?))
+            }
+            None => path.canonicalize(),
+        }
+    }
+
+    fn identity(&self, path: &Path) -> io::Result<same_file::Handle> {
+        let mut options = cap_std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use cap_std::fs::OpenOptionsExt as _;
+            options.custom_flags(libc::O_NONBLOCK);
+        }
+        let file = match self.root {
+            Some(root) => {
+                let (dir, relative) = root.scoped_path(path).map_err(permission_denied)?;
+                dir.open_with(relative, &options)?
+            }
+            None => {
+                cap_std::fs::File::open_ambient_with(path, &options, cap_std::ambient_authority())?
+            }
+        };
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected a regular file",
+            ));
+        }
+        same_file::Handle::from_file(file.into_std())
+    }
+
+    fn read(&self, input: &Path, limit: u64) -> Result<Vec<u8>, String> {
+        match self.root {
+            Some(root) => root.read(input, limit).map(|(_, bytes)| bytes),
+            None => pdf::read_regular_file(input, limit),
+        }
+    }
+
+    fn write_output(&self, path: &Path, bytes: &[u8], overwrite: bool) -> Result<(), String> {
+        let parent = path
+            .parent()
+            .ok_or("output has no parent folder".to_owned())?;
+        self.check_directory_path(parent)?;
+        match self.root {
+            Some(root) => {
+                root.create_directories(parent)?;
+                let published = if overwrite {
+                    root.save_document_bytes(path, bytes)
+                } else {
+                    root.save_bytes(path, bytes)
+                };
+                published.map(|_| ())
+            }
+            None => write_output(path, parent, bytes, overwrite),
+        }
+    }
+}
+
+fn permission_denied(message: String) -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, message)
+}
+
+fn validate_log(
+    files: &BatchFiles<'_>,
+    log: &Path,
+    protected: &[PathBuf],
+) -> Result<Option<same_file::Handle>, String> {
     let conflict = || {
         format!(
             "batch log {} would overwrite an input or output file",
@@ -277,7 +419,7 @@ fn validate_log(log: &Path, protected: &[PathBuf]) -> Result<Option<same_file::H
     if protected.iter().any(|path| path == log) {
         return Err(conflict());
     }
-    match fs::symlink_metadata(log) {
+    match files.metadata(log) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(format!("{}: {error}", log.display())),
         Ok(metadata) if !metadata.is_file() => {
@@ -285,10 +427,17 @@ fn validate_log(log: &Path, protected: &[PathBuf]) -> Result<Option<same_file::H
         }
         Ok(_) => {}
     }
-    let handle =
-        same_file::Handle::from_path(log).map_err(|error| format!("{}: {error}", log.display()))?;
+    let handle = files
+        .identity(log)
+        .map_err(|error| format!("{}: {error}", log.display()))?;
     for path in protected {
-        match same_file::Handle::from_path(path) {
+        match files.metadata(path) {
+            Ok(metadata) if metadata.is_file() => {}
+            Ok(_) => continue,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(format!("{}: {error}", path.display())),
+        }
+        match files.identity(path) {
             Ok(other) if handle == other => return Err(conflict()),
             Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -298,36 +447,9 @@ fn validate_log(log: &Path, protected: &[PathBuf]) -> Result<Option<same_file::H
     Ok(Some(handle))
 }
 
-fn check_directory_path(path: &Path) -> Result<(), String> {
-    for folder in path.ancestors() {
-        match fs::symlink_metadata(folder) {
-            Ok(metadata) if !metadata.is_dir() => {
-                return Err(format!(
-                    "{} is not a directory or is a symbolic link",
-                    folder.display()
-                ));
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("{}: {error}", folder.display())),
-        }
-    }
-    Ok(())
-}
-
-fn check_root(path: &Path, root: Option<&Path>) -> Result<(), String> {
-    if let Some(root) = root {
-        if !path.starts_with(root) {
-            return Err(format!("{} is outside the batch root", path.display()));
-        }
-        check_directory_path(path.parent().unwrap_or(path))?;
-    }
-    Ok(())
-}
-
 struct Discovery<'a> {
     output: &'a Path,
-    root: Option<&'a Path>,
+    files: &'a BatchFiles<'a>,
     recursive: bool,
     convert: bool,
     records: Vec<Value>,
@@ -347,15 +469,19 @@ impl Discovery<'_> {
             return Err("batch discovery limit exceeded".to_owned());
         }
         self.visits += 1;
-        let metadata =
-            fs::symlink_metadata(input).map_err(|error| format!("{}: {error}", input.display()))?;
+        let metadata = self
+            .files
+            .metadata(input)
+            .map_err(|error| format!("{}: {error}", input.display()))?;
         if metadata.is_dir() {
             if explicit || self.recursive && !input.starts_with(self.output) {
-                let entries =
-                    fs::read_dir(input).map_err(|error| format!("{}: {error}", input.display()))?;
+                let entries = self
+                    .files
+                    .read_dir(input)
+                    .map_err(|error| format!("{}: {error}", input.display()))?;
                 for entry in entries {
                     let entry = entry.map_err(|error| error.to_string())?;
-                    self.walk(&entry.path(), top.or(Some(input)), depth + 1, false)?;
+                    self.walk(&input.join(entry), top.or(Some(input)), depth + 1, false)?;
                 }
             }
         } else if !metadata.is_file() {
@@ -363,8 +489,10 @@ impl Discovery<'_> {
                 json!({"path": input, "status": "skipped", "reason": "link or special file"}),
             );
         } else {
-            let source = input.canonicalize().map_err(|error| error.to_string())?;
-            check_root(&source, self.root)?;
+            let source = self
+                .files
+                .canonicalize(input)
+                .map_err(|error| format!("{}: {error}", input.display()))?;
             let extension = source
                 .extension()
                 .and_then(|value| value.to_str())
@@ -404,7 +532,11 @@ fn convertible(extension: &str) -> bool {
     )
 }
 
-fn available_name(proposed: &Path, used: &mut HashSet<PathBuf>) -> Result<PathBuf, String> {
+fn available_name(
+    files: &BatchFiles<'_>,
+    proposed: &Path,
+    used: &mut HashSet<PathBuf>,
+) -> Result<PathBuf, String> {
     let stem = proposed
         .file_stem()
         .and_then(|name| name.to_str())
@@ -415,7 +547,7 @@ fn available_name(proposed: &Path, used: &mut HashSet<PathBuf>) -> Result<PathBu
         } else {
             proposed.with_file_name(format!("{stem} ({suffix}).pdf"))
         };
-        match output.symlink_metadata() {
+        match files.metadata(&output) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 if used.insert(output.clone()) {
                     return Ok(output);
@@ -432,6 +564,7 @@ fn available_name(proposed: &Path, used: &mut HashSet<PathBuf>) -> Result<PathBu
 }
 
 fn process(
+    files: &BatchFiles<'_>,
     input: &Path,
     output: &Path,
     steps: &[&str],
@@ -448,13 +581,13 @@ fn process(
         .unwrap_or_default()
         .to_ascii_lowercase();
     let (mut bytes, mut document, converted_from) = if extension == "pdf" {
-        let (bytes, document) =
-            pdf::read_document(input.to_str().ok_or("invalid file path".to_owned())?)?;
+        let bytes = files.read(input, pdf::MAX_INPUT_BYTES)?;
+        let document = pdf::parse_unencrypted(&bytes, &input.to_string_lossy())?;
         (bytes, document, None)
     } else if steps.contains(&"convert")
         && matches!(extension.as_str(), "png" | "jpeg" | "jpg" | "tif" | "tiff")
     {
-        let (source_size, mut document) = raster_pdf(input)?;
+        let (source_size, mut document) = raster_pdf(files, input)?;
         let mut bytes = Vec::new();
         document
             .save_to(&mut bytes)
@@ -511,23 +644,15 @@ fn process(
         };
         results.push(json!({"step": step, "bytes_before": before, "bytes_after": bytes.len()}));
     }
-    write_output(output, &bytes, false)?;
+    files.write_output(output, &bytes, false)?;
     Ok((bytes.len(), results))
 }
 
-fn raster_pdf(input: &Path) -> Result<(usize, Document), String> {
+fn raster_pdf(files: &BatchFiles<'_>, input: &Path) -> Result<(usize, Document), String> {
     const MAX_RASTER_BYTES: u64 = 64 * 1024 * 1024;
     const MAX_RASTER_PIXELS: u64 = 16_000_000;
     let error = |source: &dyn std::fmt::Display| format!("convert: {}: {source}", input.display());
-    let mut raster = Vec::new();
-    fs::File::open(input)
-        .map_err(|source| error(&source))?
-        .take(MAX_RASTER_BYTES + 1)
-        .read_to_end(&mut raster)
-        .map_err(|source| error(&source))?;
-    if raster.len() as u64 > MAX_RASTER_BYTES {
-        return Err("convert: raster input exceeds 64 MiB".to_owned());
-    }
+    let raster = files.read(input, MAX_RASTER_BYTES)?;
 
     let reader = || {
         image::ImageReader::new(Cursor::new(&raster))
@@ -589,11 +714,7 @@ fn raster_pdf(input: &Path) -> Result<(usize, Document), String> {
     Ok((raster.len(), document))
 }
 
-fn write_output(path: &Path, bytes: &[u8], overwrite: bool) -> Result<(), String> {
-    let parent = path
-        .parent()
-        .ok_or("output has no parent folder".to_owned())?;
-    check_directory_path(parent)?;
+fn write_output(path: &Path, parent: &Path, bytes: &[u8], overwrite: bool) -> Result<(), String> {
     fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
     let mut temporary =
         tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;

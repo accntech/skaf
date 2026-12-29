@@ -5,6 +5,7 @@ use std::path::Path;
 use lopdf::Document;
 use tempfile::NamedTempFile;
 
+use crate::automation::protection::ReaderOperation;
 use crate::pdf::assembly::{Assembly, page_numbers, positive_number, subset};
 use crate::{Error, pdf, print_line};
 
@@ -39,7 +40,14 @@ pub(super) fn extract(args: &[String]) -> Result<(), Error> {
     let options = Arguments::parse(args, &["--pages", "--out", "--password"])?;
     let input = options.single_input()?;
     let output = Path::new(options.required("--out")?);
-    let (_, document) = pdf::read_document(input)?;
+    if pdf::same_output(Path::new(input), output)? {
+        return Err("extract: output would replace the input PDF"
+            .to_owned()
+            .into());
+    }
+    let pdf = pdf::open_pdf(input, options.get("--password"))?;
+    pdf.require(ReaderOperation::ExtractPages)?;
+    let document = pdf.document;
     let count = document.get_pages().len() as u32;
     let pages = page_numbers(options.required("--pages")?, Some(count))?;
     write_pdf(subset(&document, &pages)?, output)?;
@@ -58,7 +66,9 @@ pub(super) fn split(args: &[String]) -> Result<(), Error> {
         }
     };
     let input = options.single_input()?;
-    let (_, document) = pdf::read_document(input)?;
+    let pdf = pdf::open_pdf(input, options.get("--password"))?;
+    pdf.require(ReaderOperation::ExtractPages)?;
+    let document = pdf.document;
     let count = document.get_pages().len() as u32;
     if count == 0 {
         return Err("the input PDF has no pages".to_owned().into());

@@ -34,9 +34,10 @@ pub(crate) fn tools() -> Vec<Value> {
     let boolean = json!({"type":"boolean"});
     let properties = json!({"doc":index,"page":index,"index":index});
     let mut update = crate::automation::content::added_text::schema();
-    let update_fields = update.as_object_mut().expect("schema properties");
-    for key in ["at", "width"] {
-        update_fields.remove(key);
+    if let Some(update_fields) = update.as_object_mut() {
+        for key in ["at", "width"] {
+            update_fields.remove(key);
+        }
     }
     update["text"] = json!({"type":"string"});
     update["index"] = index.clone();
@@ -636,7 +637,7 @@ fn image_drawing(
         return Err("image crop must leave at least five percent on each axis".into());
     }
     let transform =
-        |values: [f32; 6]| Operation::new("cm", values.into_iter().map(Object::Real).collect());
+        |values: [f32; 6]| Operation::new("cm", values.into_iter().map(Object::from).collect());
     let rotation = match style["rotate"].as_i64().unwrap_or(0) {
         0 => [1., 0., 0., 1., 0., 0.],
         90 => [0., 1., -1., 0., 1., 0.],

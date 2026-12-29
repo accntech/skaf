@@ -493,7 +493,7 @@ pub(crate) fn edit(
                 {
                     return Err("invalid image transform".into());
                 }
-                ops[cm].operands = matrix.map(|v| Object::Real(v as f32)).to_vec();
+                ops[cm].operands = matrix.map(|v| Object::from(v as f32)).to_vec();
                 label
             }
         };

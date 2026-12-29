@@ -421,7 +421,7 @@ pub(crate) fn export(
         if !outline.truncated {
             result
                 .as_object_mut()
-                .expect("result object")
+                .ok_or("expected a bookmark report")?
                 .remove("truncated");
         }
         let mut bytes = serde_json::to_vec_pretty(&result).map_err(|e| e.to_string())?;
@@ -832,7 +832,7 @@ fn apply_color(node: &mut Node, color: [f32; 3]) -> Result<(), String> {
     if color == [0.0; 3] {
         node.fields.remove(b"C");
     } else {
-        node.fields.set("C", color.map(Object::Real).to_vec());
+        node.fields.set("C", color.map(Object::from).to_vec());
     }
     Ok(())
 }
@@ -845,7 +845,7 @@ fn set_destination(node: &mut Node, page: ObjectId, kind: &str, values: &[Option
     dest.extend(
         values
             .iter()
-            .map(|value| value.map_or(Object::Null, Object::Real)),
+            .map(|value| value.map_or(Object::Null, Object::from)),
     );
     node.fields.remove(b"A");
     node.fields.set("Dest", dest);
@@ -916,7 +916,7 @@ fn portable_nodes(
                 .and_then(|array| array.first()?.as_reference().ok())
                 .and_then(|id| pages.get(&id).copied());
             let view = if page.is_some() {
-                let array = args.expect("page requires a destination array");
+                let array = args.ok_or("page requires a destination array")?;
                 let kind = array
                     .get(1)
                     .and_then(|object| object.as_name().ok())

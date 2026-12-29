@@ -340,7 +340,7 @@ pub(crate) fn change(
             let selected = indices(&args.pages, count)?;
             let at = match args.at {
                 Some(at) => position("at", at, count)?,
-                None => selected.last().copied().unwrap() + 1,
+                None => selected.last().copied().ok_or("select at least one page")? + 1,
             };
             if selected.len() > MAX_PAGES - count {
                 return Err("page limit exceeded".into());

@@ -168,19 +168,18 @@ pub(crate) fn report(
             Kind::Inserted => "Inserted",
             Kind::Replaced => "Replaced",
         };
-        writeln!(
+        let _ = writeln!(
             summary,
             "{}. {kind} (old page {}, new page {})",
             index + 1,
             change.old.page,
             change.new.page
-        )
-        .unwrap();
+        );
         if !change.old.text.is_empty() {
-            writeln!(summary, "   Old: {}", change.old.text).unwrap();
+            let _ = writeln!(summary, "   Old: {}", change.old.text);
         }
         if !change.new.text.is_empty() {
-            writeln!(summary, "   New: {}", change.new.text).unwrap();
+            let _ = writeln!(summary, "   New: {}", change.new.text);
         }
     }
     let encoding = lopdf::Encoding::SimpleEncoding(b"WinAnsiEncoding");
@@ -709,17 +708,15 @@ pub(crate) fn mark(
                     .new
                     .rects
                     .iter()
-                    .fold(None, |bound: Option<Rect>, &[x0, y0, x1, y1]| {
-                        let part = Rect::new(x0, y0, x1, y1);
-                        Some(bound.map_or(part, |bound| bound.union(part)))
-                    })
-                    .expect("nonempty rectangles");
+                    .map(|&[x0, y0, x1, y1]| Rect::new(x0, y0, x1, y1))
+                    .reduce(|bounds, part| bounds.union(part))
+                    .ok_or("missing comparison rectangles")?;
                 let quad = change
                     .new
                     .rects
                     .iter()
                     .flat_map(|&[x0, y0, x1, y1]| [x0, y1, x1, y1, x0, y0, x1, y0])
-                    .map(|value| Object::Real(value as f32))
+                    .map(|value| Object::from(value as f32))
                     .collect::<Vec<_>>();
                 let (color, label) = if change.kind == Kind::Replaced {
                     (
@@ -738,7 +735,7 @@ pub(crate) fn mark(
                 target.push(dictionary!{"Type"=>"Annot","Subtype"=>"Highlight","P"=>page_id,
                     "Rect"=>pdf_rect([rect.x0,rect.y0,rect.x1,rect.y1]),"F"=>4,
                     "QuadPoints"=>quad,"T"=>text_string("Compare"),"CA"=>0.5,
-                    "C"=>color.into_iter().map(Object::Real).collect::<Vec<_>>(),
+                    "C"=>color.into_iter().map(Object::from).collect::<Vec<_>>(),
                     "Contents"=>text_string(&label),"NM"=>text_string(&uuid::Uuid::new_v4().to_string()),
                 });
                 comments += 1;
@@ -796,7 +793,7 @@ pub(crate) fn mark(
 
 fn pdf_rect(rect: [f64; 4]) -> Vec<Object> {
     rect.into_iter()
-        .map(|value| Object::Real(value as f32))
+        .map(|value| Object::from(value as f32))
         .collect()
 }
 
@@ -834,8 +831,7 @@ fn highlight_appearance(annotation: &Dictionary) -> Result<Option<Stream>, Strin
     for quad in quads.as_chunks::<8>().0 {
         let (left, top) = (quad[0] - x0, quad[1] - y0);
         let (w, h) = (quad[2] - quad[0], quad[1] - quad[5]);
-        writeln!(drawing, "{left} {} {w} {h} re f", top - h)
-            .expect("writing to a String cannot fail");
+        let _ = writeln!(drawing, "{left} {} {w} {h} re f", top - h);
     }
     drawing.push_str("Q\n");
     Ok(Some(Stream::new(

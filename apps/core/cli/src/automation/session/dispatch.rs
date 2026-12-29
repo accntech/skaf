@@ -1112,8 +1112,9 @@ pub(super) fn execute(
                     report["hint"] = json!("Save the image with --out preview.png");
                 }
                 let mut image = json!({});
+                let result = report.as_object_mut().ok_or("expected an image report")?;
                 for key in ["image", "width", "height", "hint", "bytes"] {
-                    if let Some(value) = report.as_object_mut().unwrap().remove(key) {
+                    if let Some(value) = result.remove(key) {
                         image[key] = value;
                     }
                 }
@@ -1650,9 +1651,6 @@ fn execute_batch(options: DocumentBatch, root: Option<&Root>) -> Result<Value, S
     }
     push_path(&mut args, Some("--out-dir"), &options.out_dir)?;
     args.extend([String::from("--steps"), options.steps.join(",")]);
-    if let Some(root) = root {
-        push_path(&mut args, Some("--root"), root.display_path())?;
-    }
     for (flag, enabled) in [
         ("--dry-run", options.dry_run),
         ("--recursive", options.recursive),
@@ -1673,7 +1671,7 @@ fn execute_batch(options: DocumentBatch, root: Option<&Root>) -> Result<Value, S
             args.extend([flag.to_owned(), value]);
         }
     }
-    crate::pdf::batch::report(&args)
+    crate::pdf::batch::report(&args, root)
 }
 
 fn rotation_changes(pdf: &Document, selection: &Rotate) -> Result<Vec<RotationChange>, String> {

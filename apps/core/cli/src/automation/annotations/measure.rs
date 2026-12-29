@@ -462,7 +462,9 @@ fn reading(
     let scale_x = scale.units_per_point;
     let metric = |p: [f64; 2], q: [f64; 2]| ((q[0] - p[0]).hypot(q[1] - p[1])) * scale_x;
     let first = points[0];
-    let last = *points.last().unwrap();
+    let last = *points
+        .last()
+        .ok_or("at least one measurement point is required")?;
     let (mut dx, mut dy) = (
         (last[0] - first[0]) * scale_x,
         (first[1] - last[1]) * scale_x,
@@ -835,7 +837,7 @@ fn measurement_appearance(kind: &str, points: &[[f32; 2]], rect: [f32; 4]) -> St
 }
 
 fn real_array(values: &[f32]) -> Vec<Object> {
-    values.iter().copied().map(Object::Real).collect()
+    values.iter().copied().map(Object::from).collect()
 }
 
 fn annotation_points(

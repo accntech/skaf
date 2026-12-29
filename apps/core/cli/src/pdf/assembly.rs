@@ -43,8 +43,7 @@ pub(crate) fn positive_number(value: &str) -> Result<u32, String> {
 }
 
 pub(crate) fn page_numbers(spec: &str, bound: Option<u32>) -> Result<Vec<u32>, String> {
-    let mut pages = Vec::new();
-    for word in spec.split(',').map(str::trim) {
+    let spans = spec.split(',').map(str::trim).map(|word| {
         let (first, last) = match word.split_once('-') {
             Some((first, last)) => match (positive_number(first), positive_number(last)) {
                 (Ok(first), Ok(last)) => (first, last),
@@ -61,13 +60,14 @@ pub(crate) fn page_numbers(spec: &str, bound: Option<u32>) -> Result<Vec<u32>, S
         if let Some(count) = bound.filter(|count| last > *count) {
             return Err(format!("page {} does not exist", first.max(count + 1)));
         }
-        let length = (last - first) as usize + 1;
-        if length > MAX_PAGES - pages.len() {
-            return Err(format!("page selection exceeds {MAX_PAGES} entries"));
-        }
-        pages.extend(first..=last);
-    }
-    Ok(pages)
+        Ok((first as usize, last as usize))
+    });
+    super::selection::expand(
+        spans,
+        MAX_PAGES,
+        |page| Some(page as u32),
+        || format!("page selection exceeds {MAX_PAGES} entries"),
+    )
 }
 
 pub(crate) struct Assembly {

@@ -141,7 +141,7 @@ pub(super) fn merge(pdf: &mut Document) -> Result<(usize, usize), String> {
                 let key = (index..)
                     .map(|i| format!("PrintStrip{i}"))
                     .find(|key| !xobjects.has(key.as_bytes()))
-                    .unwrap();
+                    .ok_or("no resource name available for the print strip")?;
                 let image = pdf.add_object(stream);
                 xobjects.set(key.as_bytes(), image);
                 let [width, height, x, y] = position;

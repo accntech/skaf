@@ -4,5 +4,6 @@ mod batch;
 mod check;
 mod edit;
 mod info;
+mod password;
 mod render;
 mod shell;

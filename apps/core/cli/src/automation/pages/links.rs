@@ -351,7 +351,7 @@ fn apply_properties(
         annotation.set(
             "Rect",
             rectangle(pdf, page, rect)?
-                .map(|n| Object::Real(n as f32))
+                .map(|n| Object::from(n as f32))
                 .to_vec(),
         );
         annotation.remove(b"QuadPoints");
@@ -405,7 +405,7 @@ fn apply_properties(
         annotation.set(
             "C",
             parse_color(color)?
-                .map(|channel| Object::Real(f32::from(channel) / 255.0))
+                .map(|channel| Object::from(f32::from(channel) / 255.0))
                 .to_vec(),
         );
     }
@@ -446,7 +446,7 @@ fn apply_properties(
         }
         style.set(
             "W",
-            Object::Real(if visible {
+            Object::from(if visible {
                 width.clamp(1.0, 3.0) as f32
             } else {
                 0.0
@@ -511,7 +511,7 @@ fn zoom_destination(pdf: &Document, page: ObjectId, zoom: &Value) -> Result<Vec<
                     Object::Null,
                     Object::Null,
                     if name == "actual" {
-                        Object::Real(1.0)
+                        Object::from(1.0)
                     } else {
                         Object::Null
                     },
@@ -531,7 +531,7 @@ fn zoom_destination(pdf: &Document, page: ObjectId, zoom: &Value) -> Result<Vec<
                 Object::Name(b"XYZ".to_vec()),
                 Object::Null,
                 Object::Null,
-                Object::Real(scale),
+                Object::from(scale),
             ]);
         }
         _ => return Err("Use a named zoom setting or a numeric percentage".into()),
@@ -569,7 +569,7 @@ fn parse_color(value: &str) -> Result<[u8; 3], String> {
 fn number(object: &Object) -> Option<f64> {
     match object {
         Object::Integer(integer) => Some(*integer as f64),
-        Object::Real(real) if real.is_finite() => Some(f64::from(*real)),
+        Object::Real(real) if real.is_finite() => Some(*real),
         _ => None,
     }
 }
@@ -722,10 +722,12 @@ fn plan_web_links(pdf: &mut Document, args: WebLinks) -> Result<(Value, Change),
     let mut created = Vec::new();
     for hit in hits {
         let page = *pages.get(&hit.page).ok_or("missing link page")?;
-        if let std::collections::btree_map::Entry::Vacant(entry) = targets.entry(page) {
-            entry.insert((page_annotations(pdf, page)?, Vec::<[f64; 4]>::new()));
-        }
-        let (state, new_rects) = targets.get_mut(&page).expect("page is present");
+        let (state, new_rects) = match targets.entry(page) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert((page_annotations(pdf, page)?, Vec::<[f64; 4]>::new()))
+            }
+        };
         let rect = rectangle(pdf, page, hit.rect)?;
         if new_rects.iter().any(|existing| covered(*existing, rect)) {
             continue;
@@ -757,7 +759,7 @@ fn plan_web_links(pdf: &mut Document, args: WebLinks) -> Result<(Value, Change),
         let annotation = dictionary! {
             "Type"=>"Annot","Subtype"=>"Link","P"=>page,"F"=>4,"H"=>"I",
             "BS"=>dictionary!{"S"=>"S","W"=>0},"C"=>vec![0.into(),0.into(),1.into()],
-            "Rect"=>rect.map(|n|Object::Real(n as f32)).to_vec(),
+            "Rect"=>rect.map(|n|Object::from(n as f32)).to_vec(),
             "A"=>dictionary!{"S"=>"URI","URI"=>text_string(&hit.url)}
         };
         state.after.push(Object::Reference(id));

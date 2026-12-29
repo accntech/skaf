@@ -153,7 +153,7 @@ impl Provider {
         fs::read(path).map_err(explain)
     }
     fn execute(&self, args: &[&str], password: Option<&str>) -> Result<(bool, Vec<u8>), String> {
-        let mut command = Command::new("openssl");
+        let mut command = Command::new(crate::automation::provider::openssl()?);
         command
             .args(args.iter().map(OsStr::new))
             .current_dir(self.0.path())
@@ -1416,7 +1416,7 @@ fn public_output(
 
 #[cfg(all(unix, any(target_os = "macos", test)))]
 fn inspect_pem(args: &[&str], pem: &[u8], trust: bool) -> Result<(bool, Vec<u8>), String> {
-    let mut command = Command::new("openssl");
+    let mut command = Command::new(crate::automation::provider::openssl()?);
     command
         .args(args)
         .env("OPENSSL_CONF", "/dev/null")

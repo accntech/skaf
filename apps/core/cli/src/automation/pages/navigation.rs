@@ -152,7 +152,7 @@ impl<'a> Navigation<'a> {
                 .ok_or("invalid bookmark node")?;
             if let Ok(next) = dictionary.get(b"Next") {
                 let mut sibling = path.clone();
-                *sibling.last_mut().unwrap() += 1;
+                *sibling.last_mut().ok_or("bookmark path is empty")? += 1;
                 pending.push((next, sibling));
             }
             if let Ok(child) = dictionary.get(b"First") {
@@ -251,7 +251,7 @@ impl<'a> Navigation<'a> {
                 if geometry.is_none() {
                     geometry = Some(Geometry::read(&self.inspect, id)?);
                 }
-                let geometry = geometry.as_ref().unwrap();
+                let geometry = geometry.as_ref().ok_or("page geometry is unavailable")?;
                 let rect = self
                     .inspect
                     .value(annotation, b"Rect")
@@ -769,9 +769,12 @@ impl Geometry {
     }
 
     fn rect(&self, [left, bottom, right, top]: [f64; 4]) -> [f64; 4] {
-        let [x1, y1] = self.point(Some(left), Some(bottom));
-        let [x2, y2] = self.point(Some(right), Some(top));
-        let (x1, y1, x2, y2) = (x1.unwrap(), y1.unwrap(), x2.unwrap(), y2.unwrap());
+        let [x1, y1] = self
+            .point(Some(left), Some(bottom))
+            .map(Option::unwrap_or_default);
+        let [x2, y2] = self
+            .point(Some(right), Some(top))
+            .map(Option::unwrap_or_default);
         [x1.min(x2), y1.min(y2), x1.max(x2), y1.max(y2)]
     }
 }

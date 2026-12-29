@@ -666,16 +666,18 @@ fn fresh_xmp(pdf: &Document, level: Level) -> Vec<u8> {
         for (key, tag) in [(b"Title".as_slice(), "title"), (b"Subject", "description")] {
             if let Some(value) = metadata(key) {
                 let value = xml(&value);
-                writeln!(output,r#"<dc:{tag}><rdf:Alt><rdf:li xml:lang="x-default">{value}</rdf:li></rdf:Alt></dc:{tag}>"#).unwrap();
+                let _ = writeln!(
+                    output,
+                    r#"<dc:{tag}><rdf:Alt><rdf:li xml:lang="x-default">{value}</rdf:li></rdf:Alt></dc:{tag}>"#
+                );
             }
         }
         if let Some(author) = metadata(b"Author") {
-            writeln!(
+            let _ = writeln!(
                 output,
                 "<dc:creator><rdf:Seq><rdf:li>{}</rdf:li></rdf:Seq></dc:creator>",
                 xml(&author)
-            )
-            .unwrap();
+            );
         }
         for (key, tag) in [
             (b"Producer".as_slice(), "pdf:Producer"),
@@ -683,7 +685,7 @@ fn fresh_xmp(pdf: &Document, level: Level) -> Vec<u8> {
             (b"Creator", "xmp:CreatorTool"),
         ] {
             if let Some(value) = metadata(key) {
-                writeln!(output, "<{tag}>{}</{tag}>", xml(&value)).unwrap();
+                let _ = writeln!(output, "<{tag}>{}</{tag}>", xml(&value));
             }
         }
     }

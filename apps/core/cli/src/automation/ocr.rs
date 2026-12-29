@@ -34,8 +34,10 @@ pub(crate) fn tools() -> Vec<Value> {
     recognize["skip_text_files"] = flag.clone();
     recognize["output_mode"] = mode.clone();
     let mut batch = recognize.clone();
-    for key in ["doc", "output_mode", "pages", "region"] {
-        batch.as_object_mut().unwrap().remove(key);
+    if let Some(fields) = batch.as_object_mut() {
+        for key in ["doc", "output_mode", "pages", "region"] {
+            fields.remove(key);
+        }
     }
     batch["paths"] = json!({"type":"array","minItems":1,"items":text});
     batch["folder"] = text.clone();
@@ -72,13 +74,8 @@ pub(crate) fn roots() -> Vec<PathBuf> {
     roots
 }
 
-fn program() -> Option<PathBuf> {
-    let search = std::env::var_os("PATH")?;
-    std::env::split_paths(&search)
-        .filter(|p| p.is_absolute())
-        .map(|p| p.join("tesseract"))
-        .find(|p| p.is_file())
-}
+use super::provider::tesseract as program;
+
 fn invoke(binary: &Path, options: &[&str], image: &[u8]) -> Result<String, String> {
     let mut source = tempfile::tempfile().map_err(|e| e.to_string())?;
     source

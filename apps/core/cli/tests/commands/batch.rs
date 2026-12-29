@@ -83,12 +83,12 @@ fn recursive_dry_run_reports_numbered_plans_without_writing_files() {
     assert!(
         planned
             .iter()
-            .any(|item| item.ends_with("results/one (2).pdf"))
+            .any(|item| Path::new(item).ends_with("results/one (2).pdf"))
     );
     assert!(
         planned
             .iter()
-            .any(|item| item.ends_with("results/subfolder/two.pdf"))
+            .any(|item| Path::new(item).ends_with("results/subfolder/two.pdf"))
     );
     assert!(root.join("results/one.pdf").is_file());
     assert!(!root.join("results/subfolder").exists());
@@ -118,6 +118,79 @@ fn optimization_preserves_input_and_keeps_a_readable_output_no_larger_than_input
     assert_eq!(Document::load(&output).unwrap().get_pages().len(), 1);
     assert!(output.metadata().unwrap().len() <= original.len() as u64);
     assert_eq!(std::fs::read(root.join("sample.pdf")).unwrap(), original);
+}
+
+#[test]
+fn candidate_rooted_batch_writes_outputs_and_replaces_a_regular_log() {
+    let directory = tempfile::tempdir().unwrap();
+    let parent = directory.path();
+    let root = parent.join("documents");
+    std::fs::create_dir(&root).unwrap();
+    create_pdf(&root.join("sample.pdf"));
+    std::fs::write(root.join("batch.log"), b"previous report").unwrap();
+
+    let output = run(
+        parent,
+        &[
+            "sample.pdf",
+            "--root",
+            "documents",
+            "--steps",
+            "optimize",
+            "--out-dir",
+            "nested/results",
+            "--log",
+            "batch.log",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let report = report(&output);
+    assert_eq!(report["completed"], 1);
+    assert_eq!(
+        Document::load(root.join("nested/results/sample.pdf"))
+            .unwrap()
+            .get_pages()
+            .len(),
+        1
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("batch.log")).unwrap(),
+        report["log"].as_str().unwrap()
+    );
+    assert!(!parent.join("nested").exists());
+}
+
+#[test]
+fn candidate_rooted_batch_rejects_logs_outside_the_root_and_aliases_of_inputs() {
+    let directory = tempfile::tempdir().unwrap();
+    let parent = directory.path();
+    let root = parent.join("documents");
+    std::fs::create_dir(&root).unwrap();
+    let input = root.join("sample.pdf");
+    create_pdf(&input);
+    let original = std::fs::read(&input).unwrap();
+    std::fs::hard_link(&input, root.join("alias.log")).unwrap();
+
+    for log in ["../outside.log", "alias.log"] {
+        let output = run(
+            parent,
+            &[
+                "sample.pdf",
+                "--root",
+                "documents",
+                "--steps",
+                "optimize",
+                "--out-dir",
+                "results",
+                "--log",
+                log,
+            ],
+        );
+        assert!(!output.status.success(), "{output:?}");
+    }
+    assert_eq!(std::fs::read(&input).unwrap(), original);
+    assert!(!parent.join("outside.log").exists());
+    assert!(!root.join("results").exists());
 }
 
 #[test]

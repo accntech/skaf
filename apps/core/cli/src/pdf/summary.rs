@@ -159,7 +159,7 @@ impl<'a> Summary<'a> {
             "creator": metadata(b"Creator"),
             "producer": metadata(b"Producer"),
             "custom_properties": custom_properties,
-            "encrypted": false,
+            "encrypted": document.is_encrypted() || document.was_encrypted(),
             "acroform_fields": fields,
             "fields": fields,
             "annotations": annotations,

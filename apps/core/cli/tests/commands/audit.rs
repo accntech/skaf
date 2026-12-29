@@ -4,7 +4,7 @@ use std::process::{Command, Output};
 use lopdf::{Dictionary, Document, Object, Stream, dictionary};
 use serde_json::Value;
 
-fn fixture(path: &Path, paint: &[u8], annotation: Option<Dictionary>) {
+pub(super) fn fixture(path: &Path, paint: &[u8], annotation: Option<Dictionary>) {
     let mut doc = Document::with_version("1.5");
     let font = doc.add_object(dictionary! {
         "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Courier",

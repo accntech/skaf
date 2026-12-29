@@ -1,17 +1,22 @@
 use serde_json::json;
 
+use crate::automation::protection::ReaderOperation;
 use crate::pdf::audit::findings;
 use crate::{Error, pdf, print_line};
 
 pub(super) fn run(args: &[String]) -> Result<(), Error> {
     let mut input = None;
-    let mut arguments = args.iter();
+    let mut password = None;
+    let mut arguments = args.iter().map(String::as_str);
     while let Some(arg) = arguments.next() {
-        match arg.as_str() {
+        match arg {
             "--password" => {
-                arguments
-                    .next()
-                    .ok_or_else(|| "audit: --password requires a value".to_owned())?;
+                password.get_or_insert(
+                    arguments
+                        .next()
+                        .filter(|value| !value.starts_with("--"))
+                        .ok_or_else(|| "audit: --password requires a value".to_owned())?,
+                );
             }
             flag if flag.starts_with('-') => {
                 return Err(format!("audit: unknown option {flag:?}").into());
@@ -21,8 +26,9 @@ pub(super) fn run(args: &[String]) -> Result<(), Error> {
         }
     }
     let input = input.ok_or("audit: missing input PDF".to_owned())?;
-    let (_, document) = pdf::read_document(input)?;
-    let findings = findings(&document)?;
+    let pdf = pdf::open_pdf(input, password)?;
+    pdf.require(ReaderOperation::Owner)?;
+    let findings = findings(&pdf.document)?;
     let count = findings.len();
     print_line(format_args!(
         "{}",

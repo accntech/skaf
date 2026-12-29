@@ -4,6 +4,7 @@ use std::path::Path;
 
 use lopdf::{Dictionary, Document, IncrementalDocument, Object, ObjectId, dictionary, text_string};
 
+use crate::automation::protection::{self, ReaderOperation};
 use crate::{Error, pdf};
 
 const MAX_PAGE_SELECTION: usize = 1_000_000;
@@ -20,13 +21,21 @@ struct Options<'a> {
     input: &'a str,
     output: &'a str,
     full: bool,
+    password: Option<&'a str>,
     operations: Vec<Operation<'a>>,
 }
 
 pub(super) fn run(args: &[String]) -> Result<(), Error> {
     let options = parse(args)?;
-    let (source, previous) = pdf::read_document(options.input)?;
+    let pdf = pdf::open_pdf(options.input, options.password)?;
+    pdf.require(ReaderOperation::Owner)?;
+    let pdf::OpenPdf {
+        bytes: source,
+        document: previous,
+        protection,
+    } = pdf;
     let full = options.full
+        || protection.is_some()
         || previous.xref_start == 0
         || options
             .operations
@@ -130,7 +139,11 @@ pub(super) fn run(args: &[String]) -> Result<(), Error> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(describe(&error).into()),
     }
-    if let Some(previous) = previous {
+    if let Some(protection) = protection {
+        use std::io::Write as _;
+        let bytes = protection::encode(&document, &protection)?;
+        staged.write_all(&bytes).map_err(|error| describe(&error))?;
+    } else if let Some(previous) = previous {
         let mut incremental = IncrementalDocument::create_from(source, previous);
         if let Ok(info) = document.trailer.get(b"Info") {
             incremental.new_document.trailer.set("Info", info.clone());
@@ -294,6 +307,7 @@ fn parse(args: &[String]) -> Result<Options<'_>, String> {
     let mut input = None;
     let mut output = None;
     let mut full = false;
+    let mut password = None;
     let mut operations = Vec::new();
     let mut remaining = MAX_PAGE_SELECTION;
     let mut arguments = args.iter().map(String::as_str);
@@ -321,7 +335,11 @@ fn parse(args: &[String]) -> Result<Options<'_>, String> {
                 continue;
             }
             "--password" => {
-                value()?;
+                let value = value()?;
+                if value.starts_with("--") {
+                    return Err("edit: --password requires a value".into());
+                }
+                password.get_or_insert(value);
                 continue;
             }
             "--rotate" => {
@@ -354,6 +372,7 @@ fn parse(args: &[String]) -> Result<Options<'_>, String> {
         input: input.ok_or("edit: missing input PDF")?,
         output: output.ok_or("edit: --out is required")?,
         full,
+        password,
         operations,
     })
 }

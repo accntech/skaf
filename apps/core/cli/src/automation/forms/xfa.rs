@@ -433,7 +433,11 @@ pub(super) fn materialize(pdf: &mut Document) -> Result<bool, String> {
     });
     let mut names = BTreeSet::new();
     for positioned in fields {
-        let name = positioned.path.last().unwrap().clone();
+        let name = positioned
+            .path
+            .last()
+            .ok_or("XDP field has no name")?
+            .clone();
         let [left, top, right, bottom] = positioned.rect;
         if !names.insert(name.clone()) || left < x || top < y || right > x + w || bottom > y + h {
             return Err("XDP fields must have unique names and fit in one page area".into());

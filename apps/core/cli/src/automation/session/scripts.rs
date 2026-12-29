@@ -677,7 +677,12 @@ pub(super) fn run(tool: &str, args: Value, session: &mut Session) -> Result<Valu
         };
         let fields = crate::automation::forms::list(&item.pdf)?;
         let request = json!({"args":args,"fields":fields,"start":item.vm.clock,"end":end,"advance":tool=="js_advance","pages":item.pdf.get_pages().len(),"startup":startup,"scripts":sources});
-        match item.vm.vm.as_ref().unwrap().dispatch(request) {
+        let engine = item
+            .vm
+            .vm
+            .as_ref()
+            .ok_or("the document script runtime is unavailable")?;
+        match engine.dispatch(request) {
             Ok(v) => v,
             Err(e) => {
                 item.vm.reset();

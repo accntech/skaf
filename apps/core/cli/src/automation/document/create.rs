@@ -292,11 +292,9 @@ fn validate_size(dimensions: [f32; 2]) -> Result<[f32; 2], String> {
 }
 
 fn paper_size(value: Paper) -> Result<[f32; 2], String> {
-    let Paper::Name(name) = value else {
-        return match value {
-            Paper::Dimensions(dims) => validate_size(dims),
-            Paper::Name(_) => unreachable!(),
-        };
+    let name = match value {
+        Paper::Name(name) => name,
+        Paper::Dimensions(dims) => return validate_size(dims),
     };
     let lower = name.to_ascii_lowercase();
     let inches = match lower.trim() {

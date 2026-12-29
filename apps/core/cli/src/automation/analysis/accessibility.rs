@@ -309,12 +309,13 @@ pub(crate) fn compare(
     let mut rules = Vec::new();
     let mut changed = Vec::new();
     let mut review = Vec::new();
-    for (old, new) in prior["results"]
+    let old_results = prior["results"]
         .as_array()
-        .unwrap()
-        .iter()
-        .zip(current["results"].as_array().unwrap())
-    {
+        .ok_or("missing baseline accessibility results")?;
+    let new_results = current["results"]
+        .as_array()
+        .ok_or("missing current accessibility results")?;
+    for (old, new) in old_results.iter().zip(new_results) {
         let before = brief(old);
         let after = brief(new);
         let entry = json!({"rule":new["rule"],"before":before,"after":after});
@@ -349,7 +350,7 @@ fn hash(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     let mut output = String::with_capacity(64);
     for byte in Sha256::digest(bytes) {
-        write!(output, "{byte:02x}").expect("formatting into a string cannot fail");
+        let _ = write!(output, "{byte:02x}");
     }
     output
 }
@@ -640,11 +641,11 @@ fn tags(pdf: &Document, args: TagSelection) -> Result<Value, String> {
         .iter()
         .skip(args.offset)
         .take(limit)
-        .map(|tag| {
-            let id = tag.id.expect("filtered indirect structure elements");
-            json!({"object":id.0,"generation":id.1,"parent":tag.parent.map(|p|json!({"object":p.0,"generation":p.1})),"page":tag.page,
+        .filter_map(|tag| {
+            let id = tag.id?;
+            Some(json!({"object":id.0,"generation":id.1,"parent":tag.parent.map(|p|json!({"object":p.0,"generation":p.1})),"page":tag.page,
             "depth":tag.depth,"type":tag.role,"alternate_text":tag.alt,"actual_text":tag.actual,
-            "language":tag.language,"title":tag.title,"scope":tag.scope,"summary":tag.summary})
+            "language":tag.language,"title":tag.title,"scope":tag.scope,"summary":tag.summary}))
         })
         .collect();
     let end = args.offset.saturating_add(page.len());

@@ -1,6 +1,47 @@
 use crate::support::{FixtureDirectory, invoke, successful_stdout};
 use serde_json::Value;
 
+// This is a local regression fixture. The release verifier independently
+// checks the original executable and its digest before promotion.
+#[test]
+fn candidate_commands_and_wire_contracts_match_the_checked_in_inventory() {
+    let qualification: Value =
+        serde_json::from_str(include_str!("../../../QUALIFICATION.json")).unwrap();
+    let output = invoke(&["--help"], None);
+    let commands: std::collections::BTreeSet<_> = successful_stdout(&output)
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let (program, command) = (words.next()?, words.next()?);
+            (program == "skaf-cli" && !command.starts_with('-')).then_some(command)
+        })
+        .collect();
+    assert_eq!(
+        serde_json::json!(commands),
+        qualification["reviewed_commands"]
+    );
+
+    let expected: std::collections::BTreeMap<String, Value> =
+        serde_json::from_str(include_str!("tools.json")).unwrap();
+    let output = invoke(&["tools"], None);
+    let tools: Vec<Value> = serde_json::from_str(successful_stdout(&output)).unwrap();
+    let mut remaining = expected;
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        let contract = remaining
+            .remove(name)
+            .unwrap_or_else(|| panic!("new or duplicate tool {name}"));
+        for key in ["command", "read_only", "input_schema"] {
+            assert_eq!(tool.get(key), contract.get(key), "{name} changed {key}");
+        }
+    }
+    assert!(
+        remaining.is_empty(),
+        "removed tools: {:?}",
+        remaining.keys()
+    );
+}
+
 #[test]
 fn release_tool_registry_contains_the_reference_public_set() {
     let output = invoke(&["tools"], None);

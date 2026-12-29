@@ -269,7 +269,7 @@ fn ink_name(name: &[u8]) -> String {
         if byte.is_ascii_graphic() && byte != b'#' || byte == b' ' {
             escaped.push(char::from(byte));
         } else {
-            write!(escaped, "#{byte:02X}").expect("formatting into a string cannot fail");
+            let _ = write!(escaped, "#{byte:02X}");
         }
     }
     escaped
@@ -977,33 +977,30 @@ fn readiness(pdf: &Document) -> Result<Value, String> {
         "object":evidence.overprint.and_then(|(_,id)|id.map(|id|id.0)),
         "proven":evidence.unwalked.is_empty(),"unwalked":evidence.unwalked});
     let mut text = String::from("Print readiness\n");
-    writeln!(
+    let _ = writeln!(
         text,
         "{} page(s), {} image drawing(s), {} output intent(s)",
         pages.len(),
         evidence.images.len(),
         output_intents.len()
-    )
-    .unwrap();
+    );
     if !fonts.is_empty() {
-        writeln!(
+        let _ = writeln!(
             text,
             "Unembedded fonts: {}",
             fonts.iter().cloned().collect::<Vec<_>>().join(", ")
-        )
-        .unwrap();
+        );
     }
     for issue in &issues {
-        writeln!(
+        let _ = writeln!(
             text,
             "{} {}",
             issue["clause"].as_str().unwrap_or(""),
             issue["message"].as_str().unwrap_or("")
-        )
-        .unwrap();
+        );
     }
     for issue in &findings {
-        writeln!(text, "{}", issue["message"].as_str().unwrap_or("")).unwrap();
+        let _ = writeln!(text, "{}", issue["message"].as_str().unwrap_or(""));
     }
     Ok(
         json!({"findings":findings,"fonts_not_embedded":fonts,"images":evidence.images,"output_intents":output_intents,
@@ -1059,7 +1056,7 @@ fn op(operator: &str, args: Vec<Object>) -> Operation {
     Operation::new(operator, args)
 }
 fn real(value: f64) -> Object {
-    Object::Real(value as f32)
+    Object::from(value as f32)
 }
 fn numbers(values: &[f64]) -> Vec<Object> {
     values.iter().map(|&value| real(value)).collect()

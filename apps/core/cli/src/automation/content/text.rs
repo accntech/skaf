@@ -331,7 +331,11 @@ fn extract(pdf: &Document, args: Extract) -> Result<Value, String> {
                             .replace('&', "&amp;")
                             .replace('<', "&lt;")
                             .replace('>', "&gt;");
-                        writeln!(formatted, "<p style=\"margin:0\"><span style=\"font-family:'Courier';font-size:{}pt\">{escaped}</span></p>", line.size).unwrap();
+                        let _ = writeln!(
+                            formatted,
+                            "<p style=\"margin:0\"><span style=\"font-family:'Courier';font-size:{}pt\">{escaped}</span></p>",
+                            line.size
+                        );
                     }
                     text.push(selected);
                 }

@@ -740,7 +740,7 @@ fn rect_value(value: [f32; 4]) -> Result<Vec<Object>, String> {
     if value.iter().any(|x| !x.is_finite()) || value[0] >= value[2] || value[1] >= value[3] {
         return Err("invalid field rectangle".into());
     }
-    Ok(value.into_iter().map(Object::Real).collect())
+    Ok(value.into_iter().map(Object::from).collect())
 }
 
 fn string(v: &Object) -> Option<String> {

@@ -54,7 +54,10 @@ fn parse(value: Option<&str>) -> Result<[u8; 3], String> {
         .and_then(|s| s.strip_prefix('#'))
         .filter(|s| s.len() == 6 && s.bytes().all(|c| c.is_ascii_hexdigit()))
         .ok_or("expected #RRGGBB")?;
-    Ok([0, 2, 4].map(|n| u8::from_str_radix(&rgb[n..n + 2], 16).unwrap()))
+    let component = |start: usize| {
+        u8::from_str_radix(&rgb[start..start + 2], 16).map_err(|_| "expected #RRGGBB")
+    };
+    Ok([component(0)?, component(2)?, component(4)?])
 }
 fn format_rgb(color: [u8; 3]) -> String {
     format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2])
@@ -94,7 +97,7 @@ pub(super) fn configure(session: &mut Session, args: Value) -> Result<Value, Str
 }
 
 fn paint(key: &str, color: [u8; 3]) -> Operation {
-    Operation::new(key, color.map(|n| Object::Real(n as f32 / 255.)).to_vec())
+    Operation::new(key, color.map(|n| Object::from(n as f32 / 255.)).to_vec())
 }
 
 impl Palette {

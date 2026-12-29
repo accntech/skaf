@@ -7,6 +7,17 @@ publish = false
 [workspace]
 exclude = ["third_party/pdfcer-3d", "verification/prc"]
 
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+unwrap_used = "deny"
+
 [dependencies]
 cap-std = "=4.0.3"
 cap-tempfile = "=4.0.3"
@@ -15,7 +26,7 @@ getrandom = "0.4"
 hayro = "=0.7.1"
 image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "tiff"] }
 kurbo = { version = "=0.13.2", default-features = false, features = ["std"] }
-lopdf = { version = "=0.45.0", default-features = false }
+lopdf = { version = "=0.48.0", default-features = false }
 moxcms = { version = "=0.8.2", default-features = false }
 pdfcer-3d = { version = "0.193.0", path = "third_party/pdfcer-3d" }
 quick-xml = "=0.42.0"
@@ -36,3 +47,6 @@ libc = "0.2"
 
 [target.'cfg(any(target_vendor = "apple", target_os = "linux"))'.dependencies]
 rustix = { version = "1.1.6", features = ["fs"] }
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "=0.61.2", features = ["Wdk_Storage_FileSystem", "Win32_Storage_FileSystem", "Win32_System_IO"] }

@@ -77,18 +77,19 @@ pub(super) fn run(name: &str, args: Value) -> Result<Value, String> {
     }
     Ok(description(name, &printer, &data))
 }
+#[cfg(not(target_os = "windows"))]
 fn queues() -> Result<Vec<Value>, String> {
-    let output = Command::new("/usr/bin/lpstat")
-        .args(["-p", "-d"])
-        .env("LC_ALL", "C")
-        .env_remove("CUPS_SERVER")
-        .env_remove("IPP_PORT")
-        .output()
-        .map_err(|e| format!("CUPS unavailable: {e}"))?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    if !output.status.success()
-        && text.is_empty()
-        && !String::from_utf8_lossy(&output.stderr).contains("No destinations")
+    let (ok, text) = run_print_command(
+        Command::new("/usr/bin/lpstat")
+            .args(["-p", "-d"])
+            .env("LC_ALL", "C")
+            .env_remove("CUPS_SERVER")
+            .env_remove("IPP_PORT"),
+        None,
+        4,
+        "CUPS",
+    )?;
+    if !ok && !text.contains("No destinations") && !text.lines().any(|l| l.starts_with("printer "))
     {
         return Err("unable to query the system print queues".into());
     }
@@ -99,6 +100,43 @@ fn queues() -> Result<Vec<Value>, String> {
         .lines()
         .filter_map(|s| s.strip_prefix("printer ")?.split_whitespace().next())
         .map(|name| json!({"name":name,"default":Some(name)==default}))
+        .collect())
+}
+
+#[cfg(target_os = "windows")]
+fn queues() -> Result<Vec<Value>, String> {
+    let root = std::env::var_os("SystemRoot").ok_or("Windows system location is unavailable")?;
+    let powershell = PathBuf::from(root).join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    let script = r#"[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$ErrorActionPreference = 'Stop'
+$queues = @(Get-CimInstance -ClassName Win32_Printer | Select-Object -First 1024 Name, Default)
+ConvertTo-Json -InputObject $queues -Compress"#;
+    let (success, reply) = run_print_command(
+        Command::new(powershell).args(["-NoProfile", "-NonInteractive", "-Command", script]),
+        None,
+        10,
+        "Windows print service",
+    )?;
+    if !success {
+        return Err("unable to query Windows print queues".into());
+    }
+    windows_queue_list(&reply)
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_queue_list(reply: &str) -> Result<Vec<Value>, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct Queue {
+        name: String,
+        default: bool,
+    }
+    let queues: Vec<Queue> = serde_json::from_str(reply)
+        .map_err(|error| format!("invalid Windows print queue list: {error}"))?;
+    Ok(queues
+        .into_iter()
+        .filter(|queue| !queue.name.trim().is_empty())
+        .map(|queue| json!({"name":queue.name,"default":queue.default}))
         .collect())
 }
 fn split_label(s: &str) -> (&str, &str) {
@@ -149,12 +187,12 @@ fn description(tool: &str, printer: &str, data: &str) -> Value {
         } else if let Some(id) = active
             && let Some((field, choice)) = key.split_once(' ')
             && field == id
+            && let Some(choices) = options
+                .last_mut()
+                .and_then(|option| option["choices"].as_array_mut())
         {
             let (value, label) = split_label(choice);
-            options.last_mut().unwrap()["choices"]
-                .as_array_mut()
-                .unwrap()
-                .push(json!({"label":label,"value":value}));
+            choices.push(json!({"label":label,"value":value}));
         }
     }
     if tool == "printer_papers" {
@@ -164,7 +202,7 @@ fn description(tool: &str, printer: &str, data: &str) -> Value {
         return json!({"count":papers.len(),"default":default,"papers":papers,"printer":printer});
     }
     for option in &mut options {
-        option["default"] = json!(defaults.get(option["key"].as_str().unwrap()));
+        option["default"] = json!(option["key"].as_str().and_then(|key| defaults.get(key)));
     }
     json!({"count":options.len(),"options":options,"printer":printer})
 }
@@ -310,8 +348,11 @@ pub(super) fn output_profile(args: &Value, root: Option<&Root>) -> Result<Option
     Ok(Some(read_source(root, &path, 16 * 1024 * 1024)?.1))
 }
 
+#[cfg(target_os = "linux")]
+const CUPS_SOCKET: &str = "/run/cups/cups.sock";
+#[cfg(not(target_os = "linux"))]
 const CUPS_SOCKET: &str = "/var/run/cupsd";
-const MAX_CUPS_OUTPUT: u64 = 128 * 1024;
+const MAX_PRINT_OUTPUT: u64 = 128 * 1024;
 const MAX_SPOOL_BYTES: usize = 256 * 1024 * 1024;
 
 pub(super) struct PrintJob {
@@ -675,9 +716,6 @@ fn run_cups(
     input: Option<File>,
     seconds: u64,
 ) -> Result<(bool, String), String> {
-    use std::io::{Seek, SeekFrom};
-    use std::process::Stdio;
-    use std::time::{Duration, Instant};
     #[cfg(unix)]
     {
         use std::os::unix::fs::FileTypeExt;
@@ -685,26 +723,51 @@ fn run_cups(
             return Err("local CUPS socket is unavailable".into());
         }
     }
-    let mut output = tempfile::tempfile().map_err(print_error)?;
+    run_print_command(
+        Command::new(executable)
+            .env_clear()
+            .env("LC_ALL", "C")
+            .args(["-h", CUPS_SOCKET])
+            .args(arguments),
+        input,
+        seconds,
+        "local CUPS service",
+    )
+}
+
+fn run_print_command(
+    command: &mut Command,
+    input: Option<File>,
+    seconds: u64,
+    service: &str,
+) -> Result<(bool, String), String> {
+    use std::io::{Seek, SeekFrom};
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let describe = |error: std::io::Error| format!("{service}: {error}");
+    let mut output = tempfile::tempfile().map_err(describe)?;
     let timeout = Instant::now() + Duration::from_secs(seconds);
-    let mut child = Command::new(executable)
-        .env_clear()
-        .env("LC_ALL", "C")
-        .args(["-h", CUPS_SOCKET])
-        .args(arguments)
+    // lpstat writes the common "No destinations" result to stderr.
+    let diagnostics = if command.get_program() == "/usr/bin/lpstat" {
+        Stdio::from(output.try_clone().map_err(describe)?)
+    } else {
+        Stdio::null()
+    };
+    let mut child = command
         .stdin(input.map_or_else(Stdio::null, Stdio::from))
-        .stdout(output.try_clone().map_err(print_error)?)
-        .stderr(Stdio::null())
+        .stdout(output.try_clone().map_err(describe)?)
+        .stderr(diagnostics)
         .spawn()
-        .map_err(print_error)?;
+        .map_err(describe)?;
     let result = loop {
         match (child.try_wait(), output.metadata()) {
-            (_, Ok(meta)) if meta.len() > MAX_CUPS_OUTPUT => {
-                break Err("CUPS reply exceeds the size limit".into());
+            (_, Ok(meta)) if meta.len() > MAX_PRINT_OUTPUT => {
+                break Err(format!("{service} reply exceeds the size limit"));
             }
             (Ok(Some(status)), Ok(_)) => break Ok(status.success()),
-            (Err(error), _) | (_, Err(error)) => break Err(print_error(error)),
-            _ if Instant::now() >= timeout => break Err("local CUPS request timed out".into()),
+            (Err(error), _) | (_, Err(error)) => break Err(describe(error)),
+            _ if Instant::now() >= timeout => break Err(format!("{service} request timed out")),
             _ => std::thread::sleep(Duration::from_millis(15)),
         }
     };
@@ -713,14 +776,14 @@ fn run_cups(
         let _ = child.wait();
     }
     let success = result?;
-    output.seek(SeekFrom::Start(0)).map_err(print_error)?;
+    output.seek(SeekFrom::Start(0)).map_err(describe)?;
     let mut bytes = Vec::new();
     output
-        .take(MAX_CUPS_OUTPUT + 1)
+        .take(MAX_PRINT_OUTPUT + 1)
         .read_to_end(&mut bytes)
-        .map_err(print_error)?;
-    if bytes.len() as u64 > MAX_CUPS_OUTPUT {
-        return Err("CUPS reply exceeds the size limit".into());
+        .map_err(describe)?;
+    if bytes.len() as u64 > MAX_PRINT_OUTPUT {
+        return Err(format!("{service} reply exceeds the size limit"));
     }
     Ok((success, String::from_utf8_lossy(&bytes).into_owned()))
 }
@@ -728,6 +791,18 @@ fn run_cups(
 #[cfg(test)]
 mod spool_tests {
     use super::*;
+
+    #[test]
+    fn windows_queues_keep_full_names_and_identify_the_default() {
+        let reply = r#"[{"Name":"Office Printer","Default":true},{"Name":"Microsoft Print to PDF","Default":false}]"#;
+        assert_eq!(
+            windows_queue_list(reply),
+            Ok(vec![
+                json!({"name":"Office Printer","default":true}),
+                json!({"name":"Microsoft Print to PDF","default":false}),
+            ])
+        );
+    }
 
     const PPD: &str = "*DefaultPageSize: A4\n*PaperDimension A4/A4: \"595 842\"\n*PaperDimension Label/Label: \"150 270\"\n*OpenUI *MediaType/Media type: PickOne\n*MediaType Plain/Plain: \"\"\n*CloseUI: *MediaType";
 

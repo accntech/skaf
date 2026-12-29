@@ -258,7 +258,7 @@ fn color(value: &str) -> Result<Vec<Object>, String> {
     (0..3)
         .map(|i| {
             u8::from_str_radix(&digits[i * 2..i * 2 + 2], 16)
-                .map(|v| Object::Real(f32::from(v) / 255.))
+                .map(|v| Object::from(f32::from(v) / 255.))
                 .map_err(|e| e.to_string())
         })
         .collect()
@@ -277,7 +277,7 @@ fn draw_text(
     ops.extend([
         Operation::new("BT", vec![]),
         Operation::new("Tf", vec![font.into(), size.into()]),
-        Operation::new("Tm", [c, s, -s, c, x, y].map(Object::Real).to_vec()),
+        Operation::new("Tm", [c, s, -s, c, x, y].map(Object::from).to_vec()),
         Operation::new("Tj", vec![Object::string_literal(text)]),
         Operation::new("ET", vec![]),
     ]);

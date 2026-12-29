@@ -136,7 +136,11 @@ fn color(value: &str) -> Result<[u8; 3], String> {
             && value.starts_with('#')
             && value[1..].bytes().all(|c| c.is_ascii_hexdigit()) =>
         {
-            Ok([1, 3, 5].map(|n| u8::from_str_radix(&value[n..n + 2], 16).unwrap()))
+            let component = |start: usize| {
+                u8::from_str_radix(&value[start..start + 2], 16)
+                    .map_err(|_| "expected a redaction color in #RRGGBB")
+            };
+            Ok([component(1)?, component(3)?, component(5)?])
         }
         _ => Err("expected a redaction color in #RRGGBB".into()),
     }
@@ -342,11 +346,11 @@ fn mark(pdf: &mut Document, args: &Value) -> Result<(Value, &'static str), Strin
                 return Err("redaction is outside page".into());
             }
             let coordinates = [rect.x0, rect.y0, rect.x1, rect.y1]
-                .map(|v| Object::Real(v as f32))
+                .map(|v| Object::from(v as f32))
                 .to_vec();
             let annot = dictionary! {"Type"=>"Annot","Subtype"=>"Redact","P"=>id,"Rect"=>coordinates,"F"=>4,
             "T"=>text_string(args["author"].as_str().unwrap_or("User")),"NM"=>text_string(&uuid::Uuid::new_v4().to_string()),
-            "IC"=>fill.map(|n|Object::Real(f32::from(n)/255.)).to_vec()};
+            "IC"=>fill.map(|n|Object::from(f32::from(n)/255.)).to_vec()};
             annots.push(pdf.add_object(annot).into());
         }
         pdf.get_dictionary_mut(id)

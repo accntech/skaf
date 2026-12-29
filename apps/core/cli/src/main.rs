@@ -1,8 +1,15 @@
 #![recursion_limit = "256"]
+#![cfg_attr(not(windows), forbid(unsafe_code))]
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::unreachable))]
 
+#[forbid(unsafe_code)]
 mod automation;
+#[forbid(unsafe_code)]
 mod commands;
+#[forbid(unsafe_code)]
 mod pdf;
+#[cfg(windows)]
+mod windows_rename;
 
 use std::io::{self, Write};
 use std::process::ExitCode;

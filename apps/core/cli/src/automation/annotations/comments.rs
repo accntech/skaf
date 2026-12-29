@@ -183,10 +183,9 @@ pub(crate) fn tools() -> Vec<Value> {
 }
 
 fn extend(properties: &mut Value, fields: Value) {
-    properties
-        .as_object_mut()
-        .expect("properties are an object")
-        .extend(fields.as_object().expect("fields are an object").clone());
+    if let (Some(properties), Value::Object(fields)) = (properties.as_object_mut(), fields) {
+        properties.extend(fields);
+    }
 }
 
 fn tool(
@@ -373,7 +372,7 @@ fn pdf_rect(frame: &PageFrame, rect: [f32; 4]) -> Result<Vec<Object>, String> {
         frame.user([rect[2], rect[3]]),
     )
     .into_iter()
-    .map(Object::Real)
+    .map(Object::from)
     .collect())
 }
 
@@ -390,7 +389,7 @@ fn color(value: &str) -> Result<Vec<Object>, String> {
         u32::from_str_radix(std::str::from_utf8(bytes).map_err(explain)?, 16).map_err(explain)?;
     Ok([16, 8, 0]
         .into_iter()
-        .map(|shift| Object::Real(((rgb >> shift) & 255) as f32 / 255.0))
+        .map(|shift| Object::from(((rgb >> shift) & 255) as f32 / 255.0))
         .collect())
 }
 

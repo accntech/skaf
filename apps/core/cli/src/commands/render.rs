@@ -7,12 +7,15 @@ use hayro::RenderCache;
 use hayro::hayro_syntax::Pdf;
 use image::{DynamicImage, ImageFormat, RgbaImage};
 
-use crate::pdf::{rasterize, read_document, same_output};
+use crate::automation::protection::ReaderOperation;
+use crate::pdf::{open_pdf, rasterize, same_output};
 use crate::{Error, print_line};
 
 pub(super) fn text(args: &[String]) -> Result<(), Error> {
     let options = parse_options("text", args, false)?;
-    let (_, document) = read_document(options.input)?;
+    let pdf = open_pdf(options.input, options.password)?;
+    pdf.require(ReaderOperation::Copy)?;
+    let document = pdf.document;
     let pages = document.get_pages();
     let selected = match options.page {
         Some(page) if pages.contains_key(&page) => vec![page],
@@ -67,8 +70,16 @@ pub(super) fn render(args: &[String]) -> Result<(), Error> {
                 .into());
         }
     };
-    let (bytes, document) = read_document(options.input)?;
-    drop(document);
+    let mut opened = open_pdf(options.input, options.password)?;
+    opened.require(ReaderOperation::Copy)?;
+    let bytes = if opened.protection.is_some() {
+        drop(opened.bytes);
+        crate::automation::document::assembly::encode(&mut opened.document)
+            .map_err(|error| format!("render: {error}"))?
+    } else {
+        opened.bytes
+    };
+    drop(opened.document);
     let pdf = Pdf::new(Arc::new(bytes)).map_err(|error| format!("render: {error:?}"))?;
     let page = pdf
         .pages()
@@ -118,6 +129,7 @@ struct Options<'a> {
     page: Option<u32>,
     dpi: f32,
     output: Option<&'a str>,
+    password: Option<&'a str>,
 }
 
 fn parse_options<'a>(
@@ -129,6 +141,7 @@ fn parse_options<'a>(
     let mut page = None;
     let mut dpi = None;
     let mut output = None;
+    let mut password = None;
     let mut args = args.iter().map(String::as_str);
     while let Some(arg) = args.next() {
         if matches!(arg, "--page" | "--password") || rendering && matches!(arg, "--dpi" | "--out") {
@@ -161,6 +174,9 @@ fn parse_options<'a>(
                 "--out" => {
                     output.get_or_insert(value);
                 }
+                "--password" => {
+                    password.get_or_insert(value);
+                }
                 _ => {}
             }
         } else if arg.starts_with('-') {
@@ -174,5 +190,6 @@ fn parse_options<'a>(
         page,
         dpi: dpi.unwrap_or(96.0),
         output,
+        password,
     })
 }

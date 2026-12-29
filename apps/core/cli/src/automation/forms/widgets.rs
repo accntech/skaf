@@ -230,7 +230,7 @@ fn bounds(pdf: &Document, id: ObjectId) -> Result<[f32; 4], String> {
 }
 
 fn real<const N: usize>(numbers: [f32; N]) -> Vec<Object> {
-    numbers.into_iter().map(Object::Real).collect()
+    numbers.into_iter().map(Object::from).collect()
 }
 
 fn displayed_to_native([x0, y0, x1, y1]: [f32; 4], bounds: [f32; 4]) -> [f32; 4] {

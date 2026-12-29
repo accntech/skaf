@@ -202,16 +202,17 @@ fn child(file: &Path, dpi: f32, timeout: Duration) -> Result<Value, String> {
         match process.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if started.elapsed() < timeout => thread::sleep(Duration::from_millis(10)),
-            wait => {
+            Ok(None) => {
                 let _ = process.kill();
                 let _ = process.wait();
-                return match wait {
-                    Ok(None) => Ok(
-                        json!({"file":file,"status":"timeout","detail":format!("exceeded {}s limit",timeout.as_secs())}),
-                    ),
-                    Err(error) => Err(format!("check: could not wait for inspection: {error}")),
-                    Ok(Some(_)) => unreachable!(),
-                };
+                return Ok(
+                    json!({"file":file,"status":"timeout","detail":format!("exceeded {}s limit",timeout.as_secs())}),
+                );
+            }
+            Err(error) => {
+                let _ = process.kill();
+                let _ = process.wait();
+                return Err(format!("check: could not wait for inspection: {error}"));
             }
         }
     };

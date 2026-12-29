@@ -620,7 +620,7 @@ fn write_attribute_objects(
         0 => {
             node.remove(b"A");
         }
-        1 => node.set("A", attributes.pop().expect("one attribute")),
+        1 => node.set("A", attributes.pop().ok_or("missing structure attribute")?),
         _ => node.set("A", Object::Array(attributes)),
     }
     Ok(())
@@ -868,7 +868,7 @@ fn replace_streams(
         }
     }
     let contents = if refs.len() == 1 {
-        refs.pop().expect("one stream")
+        refs.pop().ok_or("missing page content stream")?
     } else {
         Object::Array(refs)
     };
