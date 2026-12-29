@@ -1,0 +1,29 @@
+---
+import Site from '../layouts/Site.astro';
+
+const repository = 'https://github.com/accntech/skaf';
+---
+
+<Site title="Develop Skaf" description="Build the desktop editor and run the project checks from source.">
+  <h2>Build the desktop app</h2>
+  <p>Install Git, rustup, and the native GPUI build dependencies for your operating system. The checkout pins the Rust toolchain and Cargo dependencies.</p>
+  <pre><code>git clone https://github.com/accntech/skaf
+cd skaf
+cargo xtask build --desktop-only
+cd apps/core
+cargo run --locked -p skaf</code></pre>
+  <p>Use <code>cargo xtask build</code> to build the desktop workspace and the separately locked CLI.</p>
+
+  <h2>Check a change</h2>
+  <p>Run the bootstrap check from the repository root. Install the WebAssembly target for the full Word codec check.</p>
+  <pre><code>cargo xtask check
+rustup target add wasm32-unknown-unknown
+cargo xtask check --full</code></pre>
+
+  <h2>Run the documentation site</h2>
+  <p>Install Bun and Node.js as described in the development guide. Run these commands from the repository root.</p>
+  <pre><code>bun install --frozen-lockfile
+bun run dev --filter=@skaf/docs</code></pre>
+
+  <p><a href={`${repository}/blob/main/docs/development.md`}>Read the development guide</a> for platform requirements, packaging, and focused tests.</p>
+</Site>

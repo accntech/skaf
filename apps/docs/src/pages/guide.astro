@@ -1,0 +1,36 @@
+---
+import Site from '../layouts/Site.astro';
+
+const editorGuide = 'https://github.com/accntech/skaf/blob/main/docs/editor.md';
+---
+
+<Site title="Editor guide" description="Open a document, make changes, and save or share a copy with Skaf.">
+  <h2>Open or create a document</h2>
+  <p>Choose <strong>Open file</strong> on Home, select a recent file, or drop a file into the window. Choose <strong>New</strong> to start a PDF, document, workbook or presentation.</p>
+  <p>Open a Word file to work in a Docs tab. XLSX, XLSM and PPTX files open in their own windows.</p>
+
+  <h2>Edit a PDF</h2>
+  <ol>
+    <li>Open <strong>Edit PDF</strong> to edit text, add or reposition images, or add page numbers.</li>
+    <li>Use <strong>Organize pages</strong> to rearrange, rotate, or remove pages.</li>
+    <li>Choose <strong>Fill &amp; sign</strong> for fields or an ink signature. Open <strong>Comments</strong> to review annotations.</li>
+    <li>Choose <strong>Save</strong> to update the PDF or <strong>Save As</strong> to make a separate copy.</li>
+  </ol>
+  <p>Use <strong>Combine files</strong> on Home to preview pages from several files and save them as one PDF.</p>
+  <p>Use <strong>File → Export</strong> to save a PDF as Word, PowerPoint, Markdown, HTML, or rich text. Review the copy before sharing it. Skaf warns when export limits leave out content.</p>
+
+  <h2>Write and review in Docs</h2>
+  <p>Click the page to type. Use the toolbar for everyday formatting and <strong>Document tools</strong> for page layout, tables, pictures, comments, and tracked changes.</p>
+  <p>When a document opens read-only, use <strong>Edit a copy</strong> if Skaf offers it. Review the resulting DOCX if the original uses complex layout or features. Choose <strong>Export PDF</strong> to save a separate PDF while you keep editing in Docs.</p>
+  <p>Use <strong>File → Export</strong> to save an editable document as Markdown, HTML, rich text, or OpenDocument Text.</p>
+
+  <h2>Edit a workbook or presentation</h2>
+  <p>In Sheets, select a cell, choose a value type and enter a value. Choose <strong>Apply</strong> to update dependent formulas. Select a formula to see its calculation status. Formulas are read-only. If a result shows <code>#RECALC!</code>, open the copy in a spreadsheet application to recalculate it.</p>
+  <p>In Slides, select a paragraph to edit its text or choose <strong>Insert Text Box</strong>. Select an editable shape in the preview to move or resize it. The preview simplifies some charts, groups and rotations.</p>
+  <p>Use <strong>Undo</strong> and <strong>Redo</strong> to review applied edits. Choose <strong>Save a Copy</strong> with a new name and the original extension.</p>
+
+  <h2>Recover a draft after a crash</h2>
+  <p>If you enabled recovery copies in Settings, choose <strong>File → Show Recovery Folder</strong> after restarting Skaf. Open the recovered PDF or DOCX, or choose a <code>.skaf-recovery</code> file for Sheets or Slides. Review any pending input and save a copy where you want to keep it. A password-protected draft still asks for its password.</p>
+
+  <p><a href={editorGuide}>Read the detailed editor guide</a> for keyboard shortcuts, forms, and Word file compatibility.</p>
+</Site>

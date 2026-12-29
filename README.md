@@ -9,7 +9,7 @@
 
 <p align="center">
   <strong>An open-source office suite that runs on your computer.</strong><br>
-  Edit PDFs and Word documents. Sheets and Slides are planned.
+  Edit PDFs, Word documents, workbook cells and slide text locally.
 </p>
 
 <p align="center">
@@ -62,7 +62,7 @@ cd skaf
 cargo xtask cargo run --locked -p skaf
 ```
 
-Drop a file into the window or choose **New**. **New PDF** opens the page setup dialog. **New document** opens a blank Word document. Sheets and Slides show an availability notice. To try the sample PDF, run `cargo xtask guide "Alpine Field Notes.pdf"` from the repository root and open the generated file.
+Drop a file into the window or choose **New**. **New PDF** opens the page setup dialog. **New document** opens a blank Word document. **New sheet** and **New slide** open separate editing windows. To try the sample PDF, run `cargo xtask guide "Alpine Field Notes.pdf"` from the repository root and open the generated file.
 
 ## Editors and file formats
 
@@ -70,10 +70,10 @@ Drop a file into the window or choose **New**. **New PDF** opens the page setup 
 | --- | --- | --- | --- |
 | PDF | PDF (`.pdf`) | The original PDF | Available |
 | Docs | Word document (`.docx`) | Text, formatting, tables and review marks | Available with [limits](apps/core/engines/docs/README.md#local-word-codecs) |
-| Sheets | Excel workbook (`.xlsx`) | A PDF copy | Planned |
-| Slides | PowerPoint presentation (`.pptx`) | A PDF copy | Planned |
+| Sheets | Excel workbook (`.xlsx`, `.xlsm`) | Literal cells, formula results and undo/redo | Save a copy |
+| Slides | PowerPoint presentation (`.pptx`) | Text, shape layout, slide visibility and undo/redo | Save a copy |
 
-Docs opens and edits Word files locally. Excel and PowerPoint files open as local PDF copies. See [Opening Office files](docs/editor.md#opening-office-files) for setup.
+Docs opens and edits Word files locally. Sheets and Slides keep the original file unchanged. See [Opening Office files](docs/editor.md#opening-office-files) for setup.
 
 ## Contributing
 

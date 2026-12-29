@@ -6,13 +6,21 @@ Choose **Open file** on Home, drop a file into the window or select a recent doc
 
 Home and **File → New** offer **New PDF**, **New document**, **New sheet** and **New slide**. The **New** button, the plus button in the tab bar and ⌘N open the same four choices. Use the arrow keys and Return to select a type.
 
-**New PDF** opens page setup. **New document** opens a blank document in Docs. Sheets and Slides show a **Coming soon** dialog. They leave your open files unchanged. You can also choose a startup action under **Settings → General → On launch**.
+**New PDF** opens page setup. **New document** opens a blank document in Docs. **New sheet** opens a blank workbook. **New slide** opens a title slide with a subtitle. Each opens in its own window. You can also choose a startup action under **Settings → General → On launch**.
 
 ## Opening Office files
 
 To filter the file picker, search **Find a tool** for **Open Word**, **Open Excel** or **Open PowerPoint**.
 
-Word files open in Docs alongside PDF tabs. Install [LibreOffice](https://www.libreoffice.org/) for Excel and PowerPoint files. Those open as local PDF copies. **Combine files** converts Word documents locally with the same engine as **Export PDF**. It uses the installed Office converter for workbooks and presentations.
+Word files open in Docs alongside PDF tabs. XLSX, XLSM and PPTX files open in separate windows. Install [LibreOffice](https://www.libreoffice.org/) to open older Excel and PowerPoint formats as local PDF copies. **Combine files** converts Word documents locally with the same engine as **Export PDF**. It uses the installed Office converter for workbooks and presentations.
+
+## Edit a workbook or presentation
+
+In Sheets, select a cell or use **Go to cell**. Choose a type, enter a value and select **Apply**. You can change text, numbers and booleans or clear a cell. Selecting a formula shows its definition and calculation status. Skaf recalculates supported formulas when you edit their inputs. A value marked **Last saved value** comes from the source file. If a cell shows `#RECALC!`, open the copy in a spreadsheet application to recalculate it. Existing formulas are read-only.
+
+In Slides, select a slide and a paragraph. Change the text and choose **Apply**. Use **Insert Text Box** for new text. Select an editable shape on the slide to move or resize it. Use **Hide Slide** or **Show Slide** to change visibility. The preview approximates some features, including grouped shapes, rotations and charts. The original objects stay in the file.
+
+Use **Undo** and **Redo** for applied changes. Choose **Save a Copy** and enter a new filename with the same extension. Skaf keeps the original and refuses to replace an existing file. To recover unsaved work after a crash, enable recovery under **Settings → Saving** before you start. Use **Show folder** to find a `.skaf-recovery` file. Open it in Skaf, check any pending input, then save a new copy.
 
 ## Write and review Word documents
 
@@ -90,8 +98,8 @@ Shading covers the full paragraph even if you select only a few words. Choose **
 - In PDF or Docs, turn on **Fuzzy search** to find words or phrases with one typo. Matches are highlighted in the result previews.
 - Open **Autofill** from **All tools** to fill documents from an Excel workbook or CSV. Open the spreadsheet, match template fields to columns, and preview the filled pages. In the preview, search for spreadsheet values such as a name, ID, or session, then check individual rows or select all search results. Changing the search keeps your selections. Check the counts beside **Print** to see how many rows you selected and how many are outside your search. Use **Selected** to review your checked rows, or show all selected rows to review the full batch. With focus on the Autofill row controls, press **Command+Z** on Mac or **Ctrl+Z** on Windows and Linux to reverse a bulk selection change. Select **Print** to open the print dialog. Choose **Save as PDFs** and select a folder to save one PDF per selected record, with all of that record’s pages in the same file. Filenames include the original record number. Saving the template remembers the linked spreadsheet, sheet, and field matches when you reopen it. Excel links saved in a Word template also work with Microsoft Word’s **Mailings** tab. On save, matched merge fields use their source column names so Word can fill them. Keep the workbook accessible when reopening the template.
 - Use **Save** or **Save As** to write a Word document. **Export PDF** writes a separate PDF and leaves the Word document open. If you choose an existing file that Skaf can replace, confirm **Replace**. Skaf checks for external changes before updating the file.
-- Some imported documents require a new copy because rewriting them may change features. Review the copy in Word before relying on its layout. Legacy DOC and DOT, RTF, ODT and OTT imports use DOCX for edited copies. Macro-enabled, signed, editing-restricted and Strict packages open read-only. When **Edit a copy** is available, it creates a separate DOCX without macros or signatures. Leaving the extension off a copy keeps the format suggested by the Save dialog. PDF crash recovery does not cover Docs.
-- To add or change a password, choose **Set password** (or **Change password**) under **Security** (or search in **Find a tool**). Enter the new password twice, confirm it, then save the DOCX. To remove a password, open the DOCX with its current password, choose **Remove password** under **Security**, confirm, then save. **Save** applies the change to the open file when it can be overwritten. **Save As** applies it to a separate copy. Other encrypted formats still require another editor. Exported PDFs do not carry the DOCX password.
+- Some imported documents require a new copy because rewriting them may change features. Review the copy in Word before relying on its layout. Legacy DOC and DOT, RTF, ODT and OTT imports use DOCX for edited copies. Macro-enabled, signed, editing-restricted and Strict packages open read-only. When **Edit a copy** is available, it creates a separate DOCX without macros or signatures. Leaving the extension off a copy keeps the format suggested by the Save dialog.
+- Skaf asks for the password when it recognizes a supported encrypted Word or OpenDocument file. To add or change a DOCX password, choose **Set password** or **Change password** under **Security**. Enter the new password twice, confirm it, then save the DOCX. To remove a password, open the DOCX with its current password, choose **Remove password**, confirm, then save. **Save** applies the change to the open file when it can be overwritten. **Save As** applies it to a separate copy. Exported PDFs do not carry the DOCX password.
 
 See the [compatibility results](word-processing-results.md) for tested examples and limitations.
 
@@ -120,6 +128,20 @@ Live editing supports writable DOCX copies up to 32 MiB. Use a single filesystem
 - Choose **New PDF** to start with Letter, Long Bond, Legal, A5, A4 or A3 paper. Select portrait or landscape, enter 1–1,000 pages and choose **Create PDF**. To use the current page defaults, press ⌘N and then Return twice. Name the file when you save it.
 - To jump to a page, click the page number in the bottom toolbar, type a number and press **Return**. Press **Escape** or click away to cancel. You can also use thumbnails, bookmarks, arrow keys or the scroll wheel in fit mode. The two controls after the zoom percentage fit the page or its width.
 - Choose **View → Focus Mode** to read continuously in your selected theme. **View → Toggle Dark Mode** switches to a fixed light or dark theme. Choose **View → Use System Theme** to follow the operating system again. The edges fade where more pages follow or precede the current view. Drag the grip on the floating toolbar to move it. When it fades out, move the pointer to the bottom edge or back to its last position. Press **Escape** to restore your previous page layout. If the window is in full screen, it also returns to windowed mode.
+
+## Check, compare and redact PDFs
+
+Use the command palette to find these tools by name.
+
+- In **PDF Tools**, choose **Save Accessibility Report** for automated findings and rules that need a manual review. Choose **Check PDF/A** for the PDF/A-2b or PDF/A-3b rules that Skaf checks. Choose **Save Signature Validation Report** to record signature status and the reasons for each finding.
+- Choose **PDF Tools → Create Digitally Signed Copy** to sign a copy with a `.p12` or `.pfx` identity file. Enter the identity password when prompted. The signature appears in validation reports and leaves the page appearance unchanged.
+- Open the newer PDF. Choose **PDF Tools → Compare With PDF** and select the older file. The comparison report opens in a separate PDF tab.
+- On a scanned page, choose **PDF Tools → Recognize Text on This Page**. Review the recognized text before saving.
+- Select text and choose **PDF Tools → Mark Selected Text for Redaction**. Repeat for each selection. Choose **Create Redacted Copy** to apply the marks and save a separate PDF. Remove attachments first. Choose **Save Redaction Audit** to find pending marks and text covered by rectangles. Review the output before sharing it.
+
+## Compare Word documents
+
+Open the original document, then use **Docs Review → Compare With Document** and select the revised file. Use **Combine Revisions With Document** to include existing deletion marks in the comparison. Both commands open the tracked result in a new Docs tab.
 
 ## Edit text, images and drawings
 
@@ -161,7 +183,7 @@ Live editing supports writable DOCX copies up to 32 MiB. Use a single filesystem
 - Open **Skaf → Settings…** (⌘, on macOS or Ctrl+, elsewhere). Valid changes save automatically. Incomplete entries keep their previous value. **Reset section** asks for confirmation and restores only the selected section.
 - **General** controls startup, new document size and workspace panels. **Reading** sets the initial layout and zoom, optional reading history and the canvas color. **Editing** manages comment authorship, markup styles and alignment.
 - **System** is the default and follows your device’s appearance. Click the theme button in the title bar to cycle through **System → Light → Dark → System**, or choose a mode in **Settings → Appearance**. In Settings, you can customize the accent, background, foreground and contrast separately for Light and Dark. Enter a hex color such as `#0285FF` to preview it. Use the buttons on each theme to import from the clipboard, copy a Skaf theme or reset it. PDF page colors are unchanged.
-- **Saving** sets export defaults and optional crash recovery. Recovery is off by default. When enabled, it periodically writes separate copies of unsaved PDFs. After a crash, use **Saving → Show folder**, open the recovery PDF and save it to your chosen location.
+- **Saving** sets export defaults and optional crash recovery. Recovery is off by default. When enabled, it periodically writes separate copies of eligible unsaved PDFs, Word documents, workbooks and presentations. After a crash, use **Saving → Show folder**, open the recovery copy, and save it to your chosen location.
 - **Privacy** controls local history, export folder history and printer presets. Turning off recent files clears saved file paths, reading positions and the list of tabs to restore. **Accessibility** includes contrast, reduced motion and keyboard shortcuts.
 - Find the app version in **Settings → About**. On macOS, **Skaf → About Skaf** opens that page directly.
 - The editor disables embedded PDF JavaScript. It stores recent file paths and the theme under the operating system's per-user configuration directory in `skaf/preferences.json`.

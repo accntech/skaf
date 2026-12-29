@@ -1,12 +1,20 @@
 # Skaf development guide
 
-The desktop app is built with Rust and Zed GPUI and uses the [Skaf PDF engine](../apps/core/engines/pdf/README.md) and [backend crates](../apps/core/crates). The [standalone CLI](../apps/core/cli/) implements the command and automation interfaces in its own Rust workspace. There is no automation server or remote control endpoint.
+The desktop app is built with Rust and Zed GPUI and uses the [Skaf PDF engine](../apps/core/engines/pdf/README.md) and [backend crates](../apps/core/crates). The [standalone CLI](../apps/core/cli/) implements the command and automation interfaces in its own Rust workspace. The [MCP server](../apps/core/mcp) runs as a separate local process or inside an explicitly connected desktop window.
 
 ## Editor packages
 
-The [launcher](../apps/core/app/src/main.rs) initializes GPUI. The [PDF host](../apps/core/editors/pdf) owns tab state and binds commands to [shared controls](../apps/core/crates/ui). The [Word tab](../apps/core/editors/pdf/src/word.rs) owns a Docs session per tab. [Docs](../apps/core/editors/docs), [Sheets](../apps/core/editors/sheets) and [Slides](../apps/core/editors/slides) provide headless format recognition for the [Office registry](../apps/core/crates/create/src/office/format.rs). [Conversion](../apps/core/crates/create/src/office.rs) checks source signatures before selecting a converter. Sheets and Slides import as PDF copies.
+The [launcher](../apps/core/app/src/main.rs) initializes GPUI. The [window adapter](../apps/core/editors/pdf) displays PDF and Docs tabs in one window. The [workspace](../apps/core/crates/desktop-shell/src/workspace/tabs.rs) manages tab order, returning from Home and restoring tabs after a cancelled quit. The [desktop shell](../apps/core/crates/desktop-shell) provides common controls, tab navigation, thumbnails, alignment, file dialogs and recovery writes.
 
-Lock the stable [live-editing marker](../apps/core/editors/docs/src/live.rs). Atomic publication replaces `Working.docx`. The [Word tab task](../apps/core/editors/pdf/src/word/live.rs) checks its tab and revision before applying updates. Receiving a document resets undo history.
+The [Docs UI](../apps/core/editors/docs-ui/src/word.rs) owns Word tab state, page rendering, native text input, menus, toolbars, inspectors and editing commands. Its [host interface](../apps/core/editors/docs-ui/src/host.rs) lets the [window adapter](../apps/core/editors/pdf/src/docs_host.rs) supply shared services such as focus, preferences, printing and tab management. The [Docs controller](../apps/core/crates/docs-controller) works without a window.
+
+Run `cargo test -p skaf-docs-ui --lib` for standalone tests. The [desktop integration tests](../apps/core/editors/pdf/src/ui/tests/word.rs) exercise Word through the real window, including clipboard handling and switching between document types. `cargo xtask check` rejects direct and transitive dependencies from Docs UI to the PDF editor or PDF engine.
+
+[Sheets](../apps/core/engines/sheets) and [Slides](../apps/core/engines/slides) provide native readers and copy editors for the [Office windows](../apps/core/editors/office-ui) and the MCP server. The [Office format registry](../apps/core/crates/office-formats) defines supported file extensions. [Conversion](../apps/core/crates/create/src/office.rs) checks source signatures before selecting a converter.
+
+The CLI and the print engine share [page range expansion](../apps/core/cli/src/pdf/selection.rs). The standalone CLI owns the directory-handle implementation in [filesystem/root.rs](../apps/core/cli/src/automation/filesystem/root.rs). The [confined-files crate](../apps/core/crates/confined-files) compiles this same source for Docs and MCP. This keeps the standalone package self-contained.
+
+Lock the stable [live-editing marker](../apps/core/crates/docs-controller/src/live.rs). Atomic publication replaces `Working.docx`. The [Word tab task](../apps/core/editors/docs-ui/src/word/live.rs) checks its tab and revision before applying updates. Receiving a document resets undo history.
 
 For new controls, follow the [shared UI test examples](../apps/core/crates/ui/tests/controls.rs). Wire commands in the host. The [design guide](../apps/core/DESIGN.md) covers interaction rules that span components.
 
@@ -19,7 +27,7 @@ Install [Bun 1.5.0](https://bun.sh/). From the repository root, run `bun install
 | `bun run build` | Build the desktop Cargo workspace, standalone CLI and Astro site. |
 | `bun run check` | Check the desktop, CLI, Astro site and build tools. |
 | `bun run test` | Test the desktop, CLI, CLI qualification tools and build tools. |
-| `bun run verify` | Check desktop package boundaries and run the build tools' formatting checks and tests. |
+| `bun run verify` | Check desktop package boundaries, format, lint and test every Rust workspace, and verify the native Word codecs. |
 | `bun run dev` | Start the Astro dev server and [desktop hot reload](#gpui-hot-reload). |
 
 | Turborepo workspace | Source |
@@ -63,9 +71,28 @@ During edits, start with `cargo check --locked -p skaf`, or pass `-p` with the p
 
 Cargo keeps intermediate files and executables in each Cargo workspace’s `target/` directory (or `CARGO_TARGET_DIR`). Set `CARGO_BUILD_BUILD_DIR` if you want to store intermediate build caches elsewhere.
 
-On macOS, `scripts/package-macos.sh` builds an ad-hoc-signed `dist/Skaf.app` and the standalone `dist/skaf-cli`. For the desktop build, a relative `CARGO_TARGET_DIR` starts from `apps/core`. The CLI packager runs in a separate Rust workspace. Use `scripts/package-macos.sh --cli-only` to replace just the CLI and its notices. Pass `debug` for a development build. The app is not notarized.
+On macOS, `scripts/package-macos.sh` builds `dist/Skaf.app` and the standalone `dist/skaf-cli`. Use `--desktop-only` for the app or `--cli-only` for the CLI and its notices. Pass `debug` for a development build or `--dmg` to create `dist/Skaf.dmg`. The desktop bundle gets its version from the desktop Cargo package. Set `SKAF_MAC_BUILD_VERSION` to override the bundle build number.
+
+The script uses ad-hoc signing by default. Set `SKAF_MAC_SIGN_IDENTITY` to a Developer ID Application identity installed in the local keychain for a hardened-runtime build. Set `SKAF_MAC_NOTARY_PROFILE` to a profile already stored with `notarytool` to submit the release disk image and staple the result. The script saves the finished package locally.
+
+On Linux, run `bash apps/core/scripts/package-linux.sh` to build a native desktop archive. Add `--deb` on Debian or Ubuntu with `dpkg-dev` installed to also build a Debian package. Run the portable archive on a compatible system with the [GPUI runtime dependencies](https://gpui.rs/docs/platforms/linux/).
+
+On Windows, run `pwsh -File apps/core/scripts/package-windows.ps1` from a native Rust build environment. The desktop archive contains `Skaf.exe` and its licenses. The Linux and Windows archives go to `dist`. Relative Cargo target directory overrides start from `apps/core`.
 
 Distribute the verified CLI archive `dist/skaf-cli-macos.tar.gz` or keep the executable with `dist/skaf-cli-licenses/`. Release packaging checks the executable and archive against [the qualification record](../apps/core/cli/QUALIFICATION.json). Changes to shipped bytes require [new qualification](../apps/core/cli/verification/src/preflight.rs). Replaced products are saved together under `target/package-rollback/`.
+
+For everyday compatibility checks, run `cargo test --locked --manifest-path cli/Cargo.toml --test compatibility candidate_commands_and_wire_contracts`. This compares the command list with the reviewed list and checks all 233 tool names, command IDs, read-only flags and input schemas against [the local development snapshot](../apps/core/cli/tests/automation/session/tools.json). The snapshot records the current candidate and runs without a reference executable or sandbox. Review each affected entry when changing a public contract. Release qualification still checks the pinned original independently.
+
+Run CLI release qualification on macOS with the native Rust toolchain, Xcode command-line tools, and the exact reference executable listed by SHA-256 in the qualification record. The verifier uses an offline Cargo build. Fetch the locked dependencies before running it. It also uses macOS's `sandbox-exec` for its isolated acceptance tests. Make OpenSSL and Tesseract available on `PATH` for the workflows that use them.
+
+From `apps/core`, run preflight with your local reference path and a path for the report.
+
+```sh
+cargo run --locked --manifest-path cli/verification/Cargo.toml -- \
+  preflight --reference /path/to/pinned/reference --output /path/to/preflight.json
+```
+
+Then run `exercise-matrix` with the passing report, the same reference, and a release candidate whose binary digest matches the report. Use `--summary` to write the resulting qualification record to a separate path for review. Use `package-macos release --check` in the verifier to check an assembled release against the reviewed record without installing it.
 
 ### GPUI hot reload
 
@@ -93,15 +120,74 @@ dist/skaf-cli split combined.pdf --every 2 --out-dir parts
 
 The CLI also supports `audit`, `check`, `batch`, `tools` and `run`. The last two expose the local tool catalogue and in-process scripts. Use `--help` for arguments. Use trusted scripts and `--root DIR` to constrain script file access.
 
+For a local CLI run, set `SKAF_OPENSSL` or `SKAF_TESSERACT` to the absolute path of a trusted executable to choose a provider. A missing or relative override disables that provider. With no override, Skaf searches absolute entries in `PATH`. Release verification requires both overrides to be unset so it can record and compare the same providers for both binaries.
+
+## Shared document commands
+
+The independent CLI can use the same local operations as MCP. Build both executables into one directory from `apps/core`. The CLI uses the adjacent `skaf-mcp` executable. Its original PDF commands and 233 standalone tools work without that executable.
+
+```sh
+cargo build --locked -p skaf-mcp --target-dir target
+cargo build --locked --manifest-path cli/Cargo.toml --target-dir target
+target/debug/skaf-cli tools --engine --root .
+echo '{"path":"sales.xlsx","sheet":1,"row":1,"column":1,"rows":10,"columns":2}' |
+  target/debug/skaf-cli run --engine workbook_range --root .
+echo '{"path":"sales.xlsx","output":"copy.xlsx","sheet":1,"row":1,"column":1,"values":[[3],[5]]}' |
+  target/debug/skaf-cli run --engine workbook_set_range --root . --write-root .
+echo '{"path":"copy.xlsx"}' | target/debug/skaf-cli run --engine workbook_verify --root .
+```
+
+Each invocation reads one JSON object from standard input and prints the result. The 128 KiB request limit, relative paths, output permissions and copy rules match the server. The desktop uses the same workbook and presentation editing sessions.
+
+### Check interoperability
+
+Run the following in `apps/core` with a Python 3.12 virtual environment active. The check creates temporary files with independent writers, exercises CLI and MCP, reopens saved packages with independent readers and compares original file hashes. It checks PDF pages, Word runs and tables, sparse cells, formula caches, slide positions and untouched media. CI runs this on each desktop platform and stores the timing report. The macOS job also runs the Docs controller against a generated Word file. The Linux job checks 103 DOCX, 158 binary Word, six Excel, four PowerPoint and one PDF file from the [pinned Apache POI data](https://github.com/apache/poi/tree/fbc525241500155221aab68dbf33749f6874372c/test-data). To include the Excel, PowerPoint and PDF samples locally, add `--poi /path/to/poi/test-data` to the Python command. See the [Word codec checks](../apps/core/engines/docs/README.md#local-word-codecs) for the Word fixture variables.
+
+```sh
+python -m pip install -r scripts/interop-requirements.txt
+cargo build --locked -p skaf-mcp --bins --example interop --target-dir target
+cargo build --locked --manifest-path cli/Cargo.toml --target-dir target
+python scripts/check-interop.py target/debug --word-session --report target/interop.json
+cargo test --locked -p skaf-sheets-engine --lib large_sparse_session -- --nocapture
+```
+
+## Local MCP server
+
+From `apps/core`, build the server for a local MCP client.
+
+```sh
+cargo build --locked -p skaf-mcp
+```
+
+Set the client command to the absolute path of `target/debug/skaf-mcp` (or `skaf-mcp.exe` on Windows). Supply `--root /absolute/path/to/input` as arguments. The server reads PDF properties and page text, Docs body text, worksheet values and formula states, and slide text from this folder. Use paths relative to the input folder in tool calls.
+
+Sheet, row, column, page and paragraph numbers start at one. Use `workbook_rows` for a compact preview with matching `row_numbers`. For XLSX and XLSM, use `workbook_cell` or `workbook_range` for absolute positions. A range includes blank cells, up to 64 rows and 64 columns. Continue from `next_row` or `next_column` until it is null. Read a single cell for a longer value if `truncated` is true.
+
+Each cell distinguishes its current value from a formula's saved cache. Use `workbook_verify` to count matches, differences, missing caches and formulas Skaf cannot evaluate. It reports the first 100 mismatches. See the [calculation limits](../apps/core/engines/sheets/README.md).
+
+Use `slides_layout` to inspect shape IDs, editable bounds and approximate previews. Positions and dimensions use 914,400 English Metric Units per inch. Use the returned ID with `slides_set_shape`, or supply new bounds and text to `slides_insert_text_box`.
+
+Add `--write-root /absolute/path/to/output` to enable `pdf_create`, `docs_create`, `workbook_set_cell`, `workbook_set_range`, `slides_set_paragraph`, `slides_set_shape` and `slides_insert_text_box`. A range write accepts a rectangle of literal values up to 64 by 64. Null clears a cell. One invalid destination rejects the entire batch. Output paths are relative to that folder. Keep the original workbook or presentation extension. The server refuses to overwrite files. Each input or output is limited to 64 MiB.
+
+To present a copy in a new desktop session, set the MCP client command to the desktop executable and pass `--mcp --root /absolute/path/to/input`. The connection uses standard input and output. It opens no network port. The optional output folder follows the same rules as the standalone server.
+
+- `desktop_present` opens a detached PDF or DOCX copy from the input folder with PDF JavaScript disabled.
+- `desktop_status` reports the file type, page number, page count and whether the copy has unsaved changes.
+- `desktop_go_to_page` navigates the copy. Both status and navigation require the most recently presented tab to be active. Finish any open dialog or edit first.
+
+## OpenDocument password protection
+
+Set `modernOdfEncryption` to `true` in the Docs `file.saveAs` command with a `password` and an `.odt` or `.ott` path to use the modern LibreOffice-compatible encryption profile. Skaf preserves the profile when saving an open OpenDocument file. Newly encrypted files use the legacy profile unless you opt in. Set `modernOdfEncryption` to `false` to write a file for older readers.
+
 ## Engine limits
 
 Document JavaScript starts disabled in desktop, CLI and automation sessions. Trusted automation can explicitly enable it within a script via `js_enabled`. See the [desktop engine notes](../apps/core/engines/pdf/README.md) and [CLI compatibility tests](../apps/core/cli/tests/) for limits on document processing, providers and file operations.
 
 ## Scope and verification
 
-This is a GPUI desktop implementation of core document workflows. Advanced prepress, certificate signing, OCR review, rich text reflow, and true redaction have no dedicated GUI here. The reader shows one page at a time. The CLI provides additional automation workflows.
+The desktop app provides page OCR, text redaction, certificate signing, comparison, and accessibility and PDF/A reports through the **PDF Tools** menu. The CLI provides additional batch and automation workflows. See the [editor guide](editor.md) for the desktop steps.
 
-Run `cargo xtask check` for desktop package boundaries and the bootstrap workspace checks. Run `cargo xtask check --full` for desktop formatting, Clippy and tests, plus tests in the standalone CLI and qualification workspaces. Add `--offline` to use cached sources for preparation and these checks. Run `cargo audit --deny unmaintained` separately when reviewing dependency advisories.
+Run `cargo xtask check` for desktop package boundaries and the bootstrap workspace checks. For the full matrix, install the Word engine's WebAssembly target with `rustup target add wasm32-unknown-unknown`, then run `cargo xtask check --full`. Add `--offline` to use cached sources for preparation and checks. GitHub Actions runs the full matrix on macOS, checks Linux and Windows compilation, and checks and builds the documentation site. Run `cargo audit --deny unmaintained` separately when reviewing dependency advisories.
 
 Run `cargo xtask --help` for the full task list. On macOS or Linux, `cargo xtask benchmark` measures the engine and writes `apps/core/target/benchmark.json`. Use `cargo xtask focused --baseline /path/to/previous/source` to compare word matching and OCR against a prepared source snapshot. Both commands use `/usr/bin/time` to measure peak memory.
 
