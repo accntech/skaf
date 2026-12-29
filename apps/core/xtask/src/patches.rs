@@ -258,7 +258,16 @@ impl Sources<'_> {
                 let store = self.git_store(repository, rev)?;
                 let output = Command::new("git")
                     .current_dir(store)
-                    .args(["archive", rev, "--"])
+                    // Archive uses checkout line endings unless explicitly configured.
+                    .args([
+                        "-c",
+                        "core.autocrlf=false",
+                        "-c",
+                        "core.eol=lf",
+                        "archive",
+                        rev,
+                        "--",
+                    ])
                     .args(SHARED)
                     .args(pkg.include.iter().map(|part| format!("{path}/{part}")))
                     .output()?;
