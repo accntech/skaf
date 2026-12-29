@@ -1,21 +1,9 @@
+# Keep __eh_frame below the macOS linker's 16 MiB limit for compact unwind
+# offsets across all workspace and external crates without disabling stack
+# unwinding, and preserve small stack frames for bounded PDF traversal and
+# FormCalc evaluation.
 [profile.dev]
 debug = 0
-
-# Keep __eh_frame below the macOS linker's 16 MiB limit for compact unwind
-# offsets while keeping most workspace crates unoptimized for fast rebuilds.
-[profile.dev.package."*"]
-opt-level = 1
-
-# Preserve the small stack frames used by bounded PDF object traversal and
-# FormCalc evaluation now that both crates are local workspace members.
-[profile.dev.package.organize]
-opt-level = 1
-
-[profile.dev.package.js]
-opt-level = 1
-
-# The combined Docs and PDF desktop binary also needs smaller unwind tables.
-[profile.dev.package.skaf-pdf]
 opt-level = 1
 
 # The desktop integration tests link the full editor and its GPUI fixtures.
@@ -24,47 +12,6 @@ opt-level = 1
 [profile.test.package.skaf-pdf]
 opt-level = "z"
 codegen-units = 16
-
-[profile.dev.package.skaf-pdf-engine]
-opt-level = 1
-
-[profile.dev.package.ui]
-opt-level = 1
-
-# Preserve the former dependency optimization level for the local Docs crates
-# to keep the desktop binary's unwind tables small.
-[profile.dev.package.docbin]
-opt-level = 1
-
-[profile.dev.package.docx]
-opt-level = 1
-
-[profile.dev.package.skaf-docs-engine]
-opt-level = 1
-
-[profile.dev.package.font-store]
-opt-level = 1
-
-[profile.dev.package.formats]
-opt-level = 1
-
-[profile.dev.package.units]
-opt-level = 1
-
-[profile.dev.package.layout]
-opt-level = 1
-
-[profile.dev.package.document]
-opt-level = 1
-
-[profile.dev.package.pdf-export]
-opt-level = 1
-
-[profile.dev.package.proof]
-opt-level = 1
-
-[profile.dev.package.page-render]
-opt-level = 1
 
 [profile.dev.package.hayro]
 opt-level = 3
