@@ -31,6 +31,17 @@ pub(in crate::word) fn word_choice_button(
 
 pub(in crate::word) use crate::ui::property_section;
 
+fn picker_pair(pickers: [AnyElement; 2]) -> Div {
+    row()
+        .w_full()
+        .flex_wrap()
+        .gap(px(6.))
+        .children(pickers.map(|picker| {
+            // Reserve space for the swatch, label, and chevron before pairing controls.
+            div().flex_1().flex_basis(px(116.)).min_w_0().child(picker)
+        }))
+}
+
 pub(in crate::word) trait WordInspectorFormattingExt: crate::Host {
     fn word_format_controls(
         &self,
@@ -287,13 +298,10 @@ pub(in crate::word) trait WordInspectorFormattingExt: crate::Host {
                         chr.vert_align == VertAlign::Subscript,
                     )),
             )
-            .child(
-                row()
-                    .w_full()
-                    .gap(px(6.))
-                    .child(palette.panel_swatch(ColorTool::Font { panel: true }))
-                    .child(palette.panel_swatch(ColorTool::Highlighter { panel: true })),
-            );
+            .child(picker_pair([
+                palette.panel_swatch(ColorTool::Font { panel: true }),
+                palette.panel_swatch(ColorTool::Highlighter { panel: true }),
+            ]));
 
         let active = para.align.visual(para.bidi);
         let alignment = toolbar::alignment_buttons(active, |label, id, align| {
@@ -423,19 +431,10 @@ pub(in crate::word) trait WordInspectorFormattingExt: crate::Host {
                     ),
             )
             .children(spacing_fields)
-            .child(
-                row()
-                    .w_full()
-                    .gap(px(6.))
-                    .child(palette.panel_swatch(ColorTool::Shading { panel: true }))
-                    .child(toolbar::panel_borders_button(
-                        id,
-                        tab,
-                        selected_para.borders,
-                        c,
-                        cx,
-                    )),
-            );
+            .child(picker_pair([
+                palette.panel_swatch(ColorTool::Shading { panel: true }),
+                toolbar::panel_borders_button(id, tab, selected_para.borders, c, cx),
+            ]));
         let pagination_custom = usize::from(para.keep_next)
             + usize::from(para.keep_lines)
             + usize::from(!para.widow_control)

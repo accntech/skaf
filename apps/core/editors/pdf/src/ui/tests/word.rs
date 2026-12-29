@@ -361,6 +361,48 @@ fn word_properties_and_tools_share_the_inspector(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn word_properties_pickers_wrap_to_fit_the_inspector(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    view.simulate_resize(size(px(1200.), px(1100.)));
+    view.update(|w, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.dispatch(
+                Command::Word(Action::Panel(crate::word::DocsPanel::Format)),
+                w,
+                cx,
+            );
+        });
+    });
+
+    for (width, stacked) in [(288., false), (224., true), (288., false)] {
+        view.update(|_, cx| {
+            editor.update(cx, |editor, cx| {
+                editor.prefs.panel_widths.inspector = Some(width);
+                cx.notify();
+            });
+        });
+        view.run_until_parked();
+        view.update(|w, cx| w.draw(cx).clear(cx));
+
+        for (first, second) in [
+            ("word-format-color-picker", "word-format-highlight-picker"),
+            ("word-format-shading-corner", "word-format-borders-corner"),
+        ] {
+            let first = view.debug_bounds(first).unwrap();
+            let second = view.debug_bounds(second).unwrap();
+            if stacked {
+                assert!(first.bottom() < second.top());
+                assert_eq!(first.left(), second.left());
+                assert_eq!(first.right(), second.right());
+            } else {
+                assert_eq!(first.top(), second.top());
+                assert!(first.right() < second.left());
+            }
+        }
+    }
+}
+
+#[gpui::test]
 fn word_properties_tabs_and_unified_controls_work(cx: &mut TestAppContext) {
     let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
     let draw = |view: &mut VisualTestContext| {
