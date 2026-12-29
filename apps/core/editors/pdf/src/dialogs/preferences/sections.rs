@@ -383,7 +383,7 @@ impl PanelView<'_> {
     }
 
     pub(super) fn accessibility(&self) -> Div {
-        let mut display = vec![
+        let display = [
             self.toggle("Reduce motion", self.setup.draft.reduce_motion, |p, v| {
                 p.reduce_motion = v
             }),
@@ -392,18 +392,18 @@ impl PanelView<'_> {
                 self.setup.draft.increase_contrast,
                 |p, v| p.increase_contrast = v,
             ),
+            #[cfg(target_os = "macos")]
+            self.choices(
+                "Markup crosshair",
+                self.setup.draft.crosshair,
+                [
+                    (None, "Use Caps Lock"),
+                    (Some(true), "Always"),
+                    (Some(false), "Never"),
+                ],
+                |p, v| p.crosshair = v,
+            ),
         ];
-        #[cfg(target_os = "macos")]
-        display.push(self.choices(
-            "Markup crosshair",
-            self.setup.draft.crosshair,
-            [
-                (None, "Use Caps Lock"),
-                (Some(true), "Always"),
-                (Some(false), "Never"),
-            ],
-            |p, v| p.crosshair = v,
-        ));
         let key = if cfg!(target_os = "macos") {
             "⌘"
         } else {
