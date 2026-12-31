@@ -262,32 +262,34 @@ impl Editor {
                     .child(self.selection.len().to_string()),
             )
             .child(
-                Checkbox::new("extract-delete")
-                    .debug_selector(|| "extract-delete".into())
-                    .w_full()
-                    .h(px(32.))
-                    .label("Delete pages after extracting")
-                    .checked(state.delete && can_delete)
-                    .disabled(busy || !can_delete)
-                    .on_change(cx.listener(|editor, value: &bool, _, cx| {
+                ::ui::Checkbox::new(
+                    "extract-delete",
+                    "Delete pages after extracting",
+                    state.delete && can_delete,
+                    cx.listener(|editor, value: &bool, _, cx| {
                         editor.organizer.delete = *value;
                         editor.organizer.extract_error = None;
                         cx.notify();
-                    })),
+                    }),
+                )
+                .w_full()
+                .h(px(32.))
+                .enabled(!busy && can_delete),
             )
             .child(
-                Checkbox::new("extract-separate")
-                    .debug_selector(|| "extract-separate".into())
-                    .w_full()
-                    .h(px(32.))
-                    .label("Extract pages as separate files")
-                    .checked(state.separate)
-                    .disabled(busy)
-                    .on_change(cx.listener(|editor, value: &bool, _, cx| {
+                ::ui::Checkbox::new(
+                    "extract-separate",
+                    "Extract pages as separate files",
+                    state.separate,
+                    cx.listener(|editor, value: &bool, _, cx| {
                         editor.organizer.separate = *value;
                         editor.organizer.extract_error = None;
                         cx.notify();
-                    })),
+                    }),
+                )
+                .w_full()
+                .h(px(32.))
+                .enabled(!busy),
             )
             .when(!can_delete, |card| {
                 card.child(

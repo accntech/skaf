@@ -1,7 +1,7 @@
 use super::*;
-use gpui_base::{Easing, Interpolate, Transition, transition};
+use gpui_base::{Easing, ElementExt as _, Interpolate, Transition, transition};
 use gpui_component::ActiveTheme as _;
-use std::time::Duration;
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 #[derive(Clone, Copy, PartialEq)]
 struct PaintColor(Hsla);
@@ -35,6 +35,7 @@ enum Variant {
     RowAction,
     TabAction,
     Outline,
+    ControlSegment,
     Primary,
     Danger,
     DangerOnHover { outlined: bool },
@@ -57,16 +58,16 @@ impl Variant {
                     hover,
                 )
             }
-            Self::Outline if c.dark => {
-                // shadcn's dark input is 15% white, at 30% or 50% opacity.
-                let input = rgb(0xffffff).alpha(0.15);
-                (
-                    input.opacity(if over { 0.5 } else { 0.3 }),
-                    text,
-                    input.opacity(0.7),
-                )
-            }
-            Self::Outline => (if over { c.hover } else { c.bg }, text, c.tint),
+            Self::Outline => (
+                if over { c.controls.hover } else { c.controls.background },
+                text,
+                c.controls.pressed,
+            ),
+            Self::ControlSegment => (
+                c.controls.hover.alpha(if over { 1. } else { 0. }),
+                text,
+                c.controls.pressed,
+            ),
             Self::RowAction => (
                 c.fg.opacity(if over { 0.08 } else { 0. }),
                 text,
@@ -84,10 +85,8 @@ impl Variant {
             Self::DangerOnHover { outlined } => {
                 let bg = if over {
                     c.danger.alpha(0.1)
-                } else if outlined && c.dark {
-                    rgb(0xffffff).alpha(0.15).opacity(0.3)
                 } else if outlined {
-                    c.bg
+                    c.controls.background
                 } else {
                     c.danger.alpha(0.)
                 };
@@ -130,6 +129,7 @@ pub struct Button {
     disclosure: Option<bool>,
     focus: Option<FocusHandle>,
     scroll: Option<ScrollHandle>,
+    tip: Option<(SharedString, gpui_base::Align)>,
     children: Vec<AnyElement>,
 }
 
@@ -212,6 +212,7 @@ impl Button {
             disclosure: None,
             focus: None,
             scroll: None,
+            tip: None,
             children: vec![],
         }
     }
@@ -250,6 +251,61 @@ impl Render for Tip {
     }
 }
 
+struct ButtonTip {
+    text: SharedString,
+    align: gpui_base::Align,
+    trigger: Rc<Cell<Bounds<Pixels>>>,
+}
+
+impl Render for ButtonTip {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let trigger = self.trigger.get();
+        let colors = palette(cx);
+        let fill = colors.fg;
+        let arrow = canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let below = bounds.center().y > trigger.center().y;
+                let edge = if below { bounds.top() } else { bounds.bottom() };
+                let direction = if below { -1. } else { 1. };
+                let margin = px(12.).min(bounds.size.width / 2.);
+                let x = trigger
+                    .center()
+                    .x
+                    .clamp(bounds.left() + margin, bounds.right() - margin);
+                let base = edge - px(1.) * direction;
+                let mut path = PathBuilder::fill();
+                path.move_to(point(x - px(4.), base));
+                path.line_to(point(x, edge + px(4.) * direction));
+                path.line_to(point(x + px(4.), base));
+                path.close();
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, fill);
+                }
+            },
+        )
+        .absolute()
+        .inset_0();
+        gpui_base::Positioner::side(trigger)
+            .placement(gpui_base::Placement::Bottom)
+            .align(self.align)
+            .offset(px(4.))
+            .child(
+                gpui_base::Tooltip::new("button-tooltip")
+                    .font_family(cx.theme().font_family.clone())
+                    .max_w((window.viewport_size().width - px(8.)).clamp(px(24.), px(320.)))
+                    .squircle(surface::CONTROL, fill)
+                    .child(arrow)
+                    .px(px(12.))
+                    .py(px(4.))
+                    .text_size(px(11.))
+                    .line_height(px(16.))
+                    .text_color(colors.bg)
+                    .child(div().min_w_0().overflow_hidden().child(self.text.clone())),
+            )
+    }
+}
+
 impl Button {
     /// Style an icon-only toolbar action with a tooltip.
     pub fn tool_icon(self, symbol: &str, tip: impl Into<SharedString>) -> Self {
@@ -269,9 +325,16 @@ impl Button {
             .child(label)
     }
 
-    pub fn tip(mut self, tip: impl Into<SharedString>) -> Self {
-        let tip = tip.into();
-        self.base = self.base.tooltip(move |_, cx| tooltip(tip.clone(), cx));
+    pub fn tip(self, tip: impl Into<SharedString>) -> Self {
+        self.tip_aligned(tip, gpui_base::Align::Start)
+    }
+
+    pub fn centered_tip(self, tip: impl Into<SharedString>) -> Self {
+        self.tip_aligned(tip, gpui_base::Align::Center)
+    }
+
+    fn tip_aligned(mut self, tip: impl Into<SharedString>, align: gpui_base::Align) -> Self {
+        self.tip = Some((tip.into(), align));
         self
     }
 
@@ -327,7 +390,18 @@ impl Button {
     pub fn segment(mut self, edge: surface::SegmentEdge, radius: Pixels) -> Self {
         self.base = self.base.rounded_none().border_0();
         self.shape = Shape::Segment(edge, radius);
+        if matches!(self.variant, Variant::Ghost) {
+            self.variant = Variant::ControlSegment;
+        }
         self
+    }
+
+    /// Fill the center of a framed segmented control on hover.
+    pub fn square_segment(mut self) -> Self {
+        if matches!(self.variant, Variant::Ghost) {
+            self.variant = Variant::ControlSegment;
+        }
+        self.square()
     }
 
     pub fn primary(mut self) -> Self {
@@ -483,11 +557,8 @@ impl RenderOnce for Button {
                 let hover = w.use_state(cx, |_, _| false);
                 let over = !disabled && (*hover.read(cx) || (row_action && focus_visible));
                 let outline = match self.variant {
-                    Variant::Outline if c.dark => white().alpha(0.15),
-                    Variant::Outline => c.line.into(),
                     Variant::DangerOnHover { outlined: true } if over => c.danger.alpha(0.4).into(),
-                    Variant::DangerOnHover { outlined: true } if c.dark => white().alpha(0.15),
-                    Variant::DangerOnHover { outlined: true } => c.line.into(),
+                    Variant::Outline | Variant::DangerOnHover { outlined: true } => c.controls.border.into(),
                     _ => transparent_black(),
                 };
                 let (fill, text, pressed) = self.variant.colors(c, over, idle_text);
@@ -591,7 +662,27 @@ impl RenderOnce for Button {
             .when(disabled, |b| b.cursor_default().opacity(0.5))
             .when(!disabled, |b| b.cursor_pointer())
             .when_some(self.scroll.filter(|_| !disabled), |base, scroll| {
-                super::control::reveal_focused(base, self.id, &scroll, focus)
+                super::control::reveal_focused(base, self.id.clone(), &scroll, focus)
+            })
+            .when_some(self.tip, |base, (text, align)| {
+                let trigger = window.with_element_namespace(self.id, |window| {
+                    window
+                        .use_keyed_state("tip-bounds", cx, |_, _| {
+                            Rc::new(Cell::new(Bounds::default()))
+                        })
+                        .read(cx)
+                        .clone()
+                });
+                let tooltip_trigger = trigger.clone();
+                base.tooltip(move |_, cx| {
+                    cx.new(|_| ButtonTip {
+                        text: text.clone(),
+                        align,
+                        trigger: tooltip_trigger.clone(),
+                    })
+                    .into()
+                })
+                .on_prepaint(move |bounds, _, _| trigger.set(bounds))
             })
     }
 }

@@ -181,6 +181,7 @@ impl ThemeValues {
             c.footer = mix(0.05);
             c.hover = mix(0.04 + 0.06 * strength);
             c.line = mix(0.08 + 0.28 * strength);
+            c.controls = ControlColors::new(bg, fg, c.line, dark, strength);
             c.muted = mix(0.54 + 0.40 * strength);
             if contrast_ratio(c.muted, bg) < 4.5 {
                 c.muted = fg;
@@ -211,6 +212,41 @@ impl ThemeValues {
 }
 
 #[derive(Clone, Copy)]
+pub struct ControlColors {
+    pub background: Rgba,
+    pub hover: Rgba,
+    pub pressed: Rgba,
+    pub border: Rgba,
+}
+
+impl ControlColors {
+    fn new(bg: Rgba, fg: Rgba, line: Rgba, dark: bool, contrast: f32) -> Self {
+        let mix = |amount| bg.blend(fg.alpha(amount));
+        let visible_fill = |amount| {
+            let fill = mix(amount);
+            if contrast_ratio(fill, fg) >= 4.5 {
+                fill
+            } else {
+                // Shade away from the text when the background is near the contrast limit.
+                let opposite = rgb(if dark { 0 } else { 0xffffff });
+                bg.blend(opposite.alpha(amount))
+            }
+        };
+        let adjustment = (contrast - 0.5) * 0.06;
+        Self {
+            background: if dark {
+                visible_fill(0.125 + adjustment)
+            } else {
+                bg
+            },
+            hover: visible_fill(if dark { 0.165 } else { 0.04 } + adjustment),
+            pressed: visible_fill(if dark { 0.205 } else { 0.105 } + adjustment),
+            border: if dark { mix(0.25 + adjustment) } else { line },
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 pub struct Colors {
     pub dark: bool,
     pub(crate) button_fg: Rgba,
@@ -230,12 +266,14 @@ pub struct Colors {
     pub file_icon: Rgba,
     pub tint: Rgba,
     pub danger: Rgba,
+    pub controls: ControlColors,
 }
 
 impl Colors {
     pub fn new(dark: bool) -> Self {
         let base = ThemeValues::base(dark);
         let c = |day, night| rgb(if dark { night } else { day });
+        let line = c(0xe5e5e5, 0x303030);
         Self {
             dark,
             // The live shadcn Base UI examples use black for light-mode buttons.
@@ -250,7 +288,7 @@ impl Colors {
             ring: c(0xa1a1a1, 0x737373),
             soft: c(0xfafafa, 0x171717),
             canvas: c(0xf2f2f2, 0x0a0a0a),
-            line: c(0xe5e5e5, 0x303030),
+            line,
             fg: rgb(base.foreground),
             muted: c(0x737373, 0xa1a1a1),
             hover: c(0xf5f5f5, 0x262626),
@@ -258,6 +296,13 @@ impl Colors {
             file_icon: rgb(0xe05243),
             tint: c(0xe5e5e5, 0x343434),
             danger: c(0xe7000b, 0xff6467),
+            controls: ControlColors::new(
+                rgb(base.background),
+                rgb(base.foreground),
+                line,
+                dark,
+                0.5,
+            ),
         }
     }
 }
@@ -342,7 +387,7 @@ pub fn set_theme(c: Colors, font_family: SharedString, window: &mut Window, cx: 
         t.background = c.bg.into();
         t.foreground = c.fg.into();
         t.border = c.line.into();
-        t.input = if dark { rgb(0x3a3a3a) } else { c.line }.into();
+        t.input = c.controls.border.into();
         t.primary = c.primary.into();
         t.primary_foreground = if c.primary == c.button_primary {
             c.button_primary_fg
@@ -367,6 +412,11 @@ pub fn set_theme(c: Colors, font_family: SharedString, window: &mut Window, cx: 
         }
         theme.radius = surface::CONTROL;
         theme.font_family = font_family;
+        theme.input_surface = Some(gpui_component::InputSurface {
+            background: c.controls.background.into(),
+            hover: c.controls.hover.into(),
+            pressed: c.controls.pressed.into(),
+        });
     });
 }
 

@@ -1055,12 +1055,19 @@ trait WordInspectorReviewLocal: crate::Host {
             let composer_ring =
                 (composer_focused && theme.focus_ring).then_some(theme.ring.opacity(0.5));
             let composer_box = col()
+                .id("review-comment-composer")
+                .group("review-comment-composer")
                 .relative()
                 .w_full()
                 .min_w_0()
                 .gap(px(4.))
                 .p(px(9.))
-                .squircle(surface::CONTROL, theme.input_background())
+                .rounded(surface::CONTROL)
+                .child(surface::control_background(
+                    surface::CONTROL,
+                    c.controls,
+                    Some("review-comment-composer"),
+                ))
                 .child(surface::outline(surface::CONTROL, px(1.), composer_edge).inset_0())
                 .when_some(composer_ring, |s, color| {
                     let band = px(3.);

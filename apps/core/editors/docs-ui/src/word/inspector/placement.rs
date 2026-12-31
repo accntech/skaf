@@ -738,7 +738,11 @@ pub(in crate::word) trait WordInspectorPlacementExt: crate::Host {
                 .child(
                     row()
                         .flex_shrink_0()
-                        .squircle_frame(::ui::surface::CONTROL, c.bg, c.line)
+                        .squircle_frame(
+                            ::ui::surface::CONTROL,
+                            c.controls.background,
+                            c.controls.border,
+                        )
                         .p(px(1.))
                         .children(
                             [
@@ -776,7 +780,7 @@ pub(in crate::word) trait WordInspectorPlacementExt: crate::Host {
                                     Align::Right => {
                                         button.segment(::ui::surface::SegmentEdge::Right, radius)
                                     }
-                                    _ => button.square(),
+                                    _ => button.square_segment(),
                                 };
                                 let button = button
                                     .tip(tip)

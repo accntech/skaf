@@ -96,13 +96,11 @@ impl RenderOnce for Field {
     fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
         let focused = self.state.read(cx).has_selection_focus(w, cx);
         let theme = cx.theme();
+        let controls = palette(cx).controls;
+        let hover_group =
+            (self.chrome != FieldChrome::Grid && !self.input.is_disabled()).then_some("field");
         let grid = self.chrome == FieldChrome::Grid;
         let flat = grid && !focused && !self.invalid;
-        let fill = if flat {
-            transparent_black()
-        } else {
-            theme.input_background()
-        };
         let (edge, alpha) = if self.invalid {
             (theme.danger, if theme.is_dark() { 0.4 } else { 0.2 })
         } else if focused && grid {
@@ -132,10 +130,15 @@ impl RenderOnce for Field {
             gpui_base::transition("border-color", edge, timing, w, cx)
         });
         div()
+            .id(("field", self.state.entity_id()))
+            .group("field")
             .relative()
             .w_full()
             .min_w_0()
-            .squircle(radius, fill)
+            .rounded(radius)
+            .when(!flat, |s| {
+                s.child(surface::control_background(radius, controls, hover_group))
+            })
             // Let the original input own its editor, padding, hit area and focus.
             .child(self.input.appearance(false).border_1())
             .child(surface::outline(radius, stroke, border).inset_0())

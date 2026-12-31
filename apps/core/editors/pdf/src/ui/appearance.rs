@@ -36,6 +36,7 @@ fn install(prefs: &Preferences, window: &mut Window, cx: &mut App) -> Colors {
     if prefs.increase_contrast {
         colors.muted = colors.fg;
         colors.line = colors.bg.blend(colors.fg.alpha(0.5));
+        colors.controls.border = colors.line;
         colors.ring = colors.fg;
     }
     set_theme(colors, prefs.font_family.clone().into(), window, cx);

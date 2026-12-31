@@ -150,6 +150,26 @@ pub fn fill(radius: Pixels, color: impl Into<Background>) -> Canvas<()> {
     .inset_0()
 }
 
+/// Paint the shared control fill behind the contents of a named hover group.
+pub fn control_background(
+    radius: Pixels,
+    colors: crate::theme::ControlColors,
+    hover_group: Option<&'static str>,
+) -> Stateful<Div> {
+    let face = face_layer(
+        colors.background.into(),
+        gpui::transparent_black(),
+        move |b, w, fill, _| {
+            paint_fill(w, b, radius, fill);
+        },
+    );
+    if let Some(group) = hover_group {
+        face.group_hover(group, move |s| s.text_color(colors.hover))
+    } else {
+        face
+    }
+}
+
 pub fn paint_fill(
     window: &mut Window,
     bounds: Bounds<Pixels>,

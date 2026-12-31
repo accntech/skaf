@@ -4,7 +4,7 @@ use crate::ui::{action_button, btn, labeled};
 use ::ui::surface::SurfaceExt as _;
 use document::range_text;
 use gpui_base::Popover;
-use gpui_component::{Disableable as _, checkbox::Checkbox, menu::PopupMenuItem};
+use gpui_component::menu::PopupMenuItem;
 
 pub(crate) const RAIL_WIDTH: f32 = 224.;
 

@@ -659,7 +659,6 @@ index 6980b6a..069192c 100644
              popup.placement(placement)
          })
 diff --git a/src/select.rs b/src/select.rs
-index 142a75d..0c85bf7 100644
 --- a/src/select.rs
 +++ b/src/select.rs
 @@ -1,5 +1,5 @@
@@ -669,7 +668,7 @@ index 142a75d..0c85bf7 100644
      FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement, Length, ParentElement, Render,
      RenderOnce, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window,
      deferred, div, prelude::FluentBuilder, px, rems,
-@@ -21,7 +21,6 @@ use crate::{
+@@ -21,7 +21,6 @@
          SearchableListChange, SearchableListDelegate, SearchableListItem, SearchableListState,
          state::menu_popup,
      },
@@ -677,7 +676,27 @@ index 142a75d..0c85bf7 100644
      v_flex,
  };
  use gpui_base::{GlobalState, Select as BaseSelect};
-@@ -642,7 +641,7 @@ where
+@@ -531,6 +530,9 @@
+         let outline_visible = self.state.open || (is_focused && !self.state.disabled);
+ 
+         let (bg, fg) = input_style(self.state.disabled, cx);
++        let hover = cx.theme().input_surface.filter(|_| {
++            !self.state.disabled && self.state.style.background.is_none()
++        });
+ 
+         self.state.list.update(cx, |list, cx| {
+             list.set_searchable(searchable, cx);
+@@ -566,6 +568,9 @@
+                         .border_color(cx.theme().transparent)
+                         .when(self.state.appearance, |this| {
+                             this.bg(bg)
++                                .when_some(hover, |this, surface| {
++                                    this.hover(|style| style.bg(surface.hover))
++                                })
+                                 .text_color(fg)
+                                 .when(self.state.disabled, |this| this.opacity(0.5))
+                                 .border_color(cx.theme().input)
+@@ -642,7 +647,7 @@
                                      Length::Auto => this.w(bounds.size.width),
                                      Length::Definite(w) => this.w(w),
                                  })
@@ -686,7 +705,7 @@ index 142a75d..0c85bf7 100644
                                  .child(
                                      List::new(&self.state.list)
                                          .when_some(
-@@ -657,7 +656,7 @@ where
+@@ -657,7 +662,7 @@
                                          .when_some(self.state.scroll_bounce, |list, on| {
                                              list.scroll_bounce(on)
                                          })
@@ -835,3 +854,123 @@ index 3444552..a804f21 100644
                                          .when(closing, |surface| {
                                              // The shield is painted after the content, so
                                              // descendant hitboxes cannot receive input.
+diff --git a/src/theme/mod.rs b/src/theme/mod.rs
+--- a/src/theme/mod.rs
++++ b/src/theme/mod.rs
+@@ -153,6 +153,14 @@
+     }
+ }
+ 
++/// Host-provided fills for ordinary framed controls.
++#[derive(Debug, Clone, Copy)]
++pub struct InputSurface {
++    pub background: Hsla,
++    pub hover: Hsla,
++    pub pressed: Hsla,
++}
++
+ /// The global theme configuration.
+ ///
+ /// Construct with [`Theme::default`] and assign fields; new fields may be
+@@ -213,6 +221,8 @@
+     #[serde(default = "default_true")]
+     pub focus_ring: bool,
+     pub transparent: Hsla,
++    #[serde(skip)]
++    pub input_surface: Option<InputSurface>,
+     /// Show the scrollbar mode, default: Scrolling
+     #[serde(alias = "scrollbar_show")]
+     pub scrollbar_mode: ScrollbarMode,
+@@ -508,11 +518,13 @@
+ 
+     /// Get the input background color.
+     ///
+-    /// For dark, use a transparent color mixed with the input border: `cx.theme().input`,
+-    /// otherwise use the `cx.theme().background` color.
++    /// Without a host override, dark mode mixes the input border with
++    /// transparency and light mode uses the theme background.
+     #[inline]
+     pub fn input_background(&self) -> Hsla {
+-        if self.is_dark() {
++        if let Some(surface) = self.input_surface {
++            surface.background
++        } else if self.is_dark() {
+             self.input.mix_oklab(self.transparent, 0.3)
+         } else {
+             self.background
+@@ -804,6 +816,7 @@
+         Theme {
+             mode: ThemeMode::default(),
+             transparent: Hsla::transparent_black(),
++            input_surface: None,
+             font_family: ".SystemUIFont".into(),
+             font_size: px(16.),
+             mono_font_family: mono_font::default_mono_font_family(),
+diff --git a/src/input/input.rs b/src/input/input.rs
+--- a/src/input/input.rs
++++ b/src/input/input.rs
+@@ -211,7 +211,10 @@
+ pub(crate) fn input_style(disabled: bool, cx: &App) -> (Hsla, Hsla) {
+     if disabled {
+         (
+-            cx.theme().input.mix_oklab(cx.theme().transparent, 0.8),
++            cx.theme()
++                .input_surface
++                .map(|surface| surface.background)
++                .unwrap_or_else(|| cx.theme().input.mix_oklab(cx.theme().transparent, 0.8)),
+             cx.theme().muted_foreground,
+         )
+     } else {
+@@ -383,7 +386,8 @@
+         &self.state
+     }
+ 
+-    pub(crate) fn is_disabled(&self) -> bool {
++    /// Whether this input is configured as disabled.
++    pub fn is_disabled(&self) -> bool {
+         self.disabled
+     }
+ 
+@@ -884,6 +888,11 @@
+                 .with_value_exposed(exposes_accessibility_value(content_type)),
+             cx,
+         );
++        let hover = cx.theme().input_surface.filter(|_| {
++            !presentation.is_disabled()
++                && !presentation.is_code_editor()
++                && self.style.background.is_none()
++        });
+         let id = self
+             .id
+             .unwrap_or_else(|| ("input", state.entity_id()).into());
+@@ -945,6 +954,7 @@
+             })
+             .when(self.appearance, |this| {
+                 this.bg(bg)
++                    .when_some(hover, |this, surface| this.hover(|style| style.bg(surface.hover)))
+                     .rounded(cx.theme().radius)
+                     .when(self.bordered, |this| {
+                         this.border_1().border_color(cx.theme().input)
+diff --git a/src/button/button.rs b/src/button/button.rs
+--- a/src/button/button.rs
++++ b/src/button/button.rs
+@@ -1030,13 +1030,15 @@
+             (Self::Default, ButtonStyleState::Normal) => cx.theme().input_background().into(),
+             (Self::Default, ButtonStyleState::Hovered) => cx
+                 .theme()
+-                .input
+-                .mix_oklab(cx.theme().transparent, 0.5)
++                .input_surface
++                .map(|surface| surface.hover)
++                .unwrap_or_else(|| cx.theme().input.mix_oklab(cx.theme().transparent, 0.5))
+                 .into(),
+             (Self::Default, ButtonStyleState::Active) => cx
+                 .theme()
+-                .input
+-                .mix_oklab(cx.theme().transparent, 0.7)
++                .input_surface
++                .map(|surface| surface.pressed)
++                .unwrap_or_else(|| cx.theme().input.mix_oklab(cx.theme().transparent, 0.7))
+                 .into(),
+             (Self::Primary, ButtonStyleState::Normal) => {
+                 cx.theme().tokens.primary.background.opacity(0.1)

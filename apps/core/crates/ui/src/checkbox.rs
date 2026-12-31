@@ -89,18 +89,36 @@ impl RenderOnce for Checkbox {
             .unwrap_or_else(|| surface::focus_handle(self.id, w, cx));
         let focused = self.enabled && focus.is_focused(w) && w.last_input_was_keyboard();
         let theme = cx.theme();
-        let (fill, border) = if self.checked || self.mixed {
-            (theme.primary, theme.primary)
-        } else {
-            (theme.input_background(), theme.input)
-        };
+        let selected = self.checked || self.mixed;
+        let border = if selected { theme.primary } else { theme.input };
+        let controls = palette(cx).controls;
         let radius = px(4.);
         let indicator = row()
             .relative()
             .flex_none()
             .size(px(16.))
             .justify_center()
-            .squircle_frame(radius, fill, if focused { theme.ring } else { border })
+            .rounded(radius)
+            .border_1()
+            .when_else(
+                selected,
+                |s| s.child(surface::fill(radius, theme.primary).inset(px(-1.))),
+                |s| {
+                    s.child(
+                        surface::control_background(
+                            radius,
+                            controls,
+                            self.enabled.then_some("checkbox"),
+                        )
+                        .inset(px(-1.)),
+                    )
+                },
+            )
+            .child(surface::outline(
+                radius,
+                px(1.),
+                if focused { theme.ring } else { border },
+            ))
             .when(focused, |s| {
                 // The absolute outline starts inside the 1 px layout border.
                 let band = px(3.);
@@ -109,11 +127,12 @@ impl RenderOnce for Checkbox {
                         .inset(-(band + px(1.))),
                 )
             })
-            .when(self.checked || self.mixed, |s| {
+            .when(selected, |s| {
                 let mark = if self.mixed { "minus" } else { "check" };
                 s.child(icon(mark, 14.).text_color(theme.primary_foreground))
             });
         self.base
+            .group("checkbox")
             .track_focus(&focus)
             .disabled(!self.enabled)
             .flex()

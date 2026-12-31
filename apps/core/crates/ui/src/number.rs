@@ -202,7 +202,7 @@ impl RenderOnce for NumberControl {
         } else if focused {
             c.ring
         } else {
-            c.line
+            c.controls.border
         };
         let width = if focused && !self.invalid {
             px(2.)
@@ -291,6 +291,7 @@ impl RenderOnce for NumberControl {
         );
         row()
             .id(("number", id))
+            .group("number")
             .role(Role::Group)
             .aria_label(label.clone())
             .debug_selector(|| format!("number-{label}"))
@@ -300,7 +301,10 @@ impl RenderOnce for NumberControl {
             .h(self.height)
             .rounded(corner)
             .border_1()
-            .child(surface::fill(corner, cx.theme().input_background()).inset(px(-1.)))
+            .child(
+                surface::control_background(corner, c.controls, self.enabled.then_some("number"))
+                    .inset(px(-1.)),
+            )
             .capture_action(move |_: &MoveUp, w, cx| up(0, w, cx))
             .capture_action(move |_: &MoveDown, w, cx| step(1, w, cx))
             .child(

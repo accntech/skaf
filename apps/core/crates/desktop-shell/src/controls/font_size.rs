@@ -112,7 +112,7 @@ impl Control<'_> {
         } else if focused {
             c.ring
         } else {
-            c.line
+            c.controls.border
         };
         let stroke = if focused && !invalid { px(2.) } else { px(1.) };
         let radius = surface::CONTROL + stroke - px(1.);
@@ -159,12 +159,10 @@ impl Control<'_> {
                 surface::segment_face(
                     surface::SegmentEdge::Right,
                     surface::CONTROL - px(1.),
-                    if is_open { c.hover.into() } else { transparent_black() },
+                    if is_open { c.controls.hover.into() } else { transparent_black() },
                     transparent_black(),
                 )
-                .when(enabled, |face| {
-                    face.group_hover(toggle_id.clone(), move |s| s.text_color(c.hover)).group_active(toggle_id, move |s| s.text_color(c.tint))
-                }),
+                .when(enabled, |face| face.group_active(toggle_id, move |s| s.text_color(c.controls.pressed))),
             )
             .child(icon("chevron-down", 13.))
             .on_mouse_down(MouseButton::Left, |_, w, cx| {
@@ -183,6 +181,7 @@ impl Control<'_> {
         let focus_field = field.clone();
         let trigger = row()
             .id(control_id.clone())
+            .group("font-size")
             .debug_selector(move || control_id.to_string())
             .role(Role::Group)
             .aria_label("Font size")
@@ -192,7 +191,7 @@ impl Control<'_> {
             .h(px(32.))
             .rounded(surface::CONTROL)
             .border_1()
-            .child(surface::fill(surface::CONTROL, cx.theme().input_background()).inset(px(-1.)))
+            .child(surface::control_background(surface::CONTROL, c.controls, enabled.then_some("font-size")).inset(px(-1.)))
             .when(!enabled, |s| s.opacity(0.5))
             .tooltip(|_, cx| ::ui::tooltip("Font size", cx))
             .capture_key_down(move |event: &KeyDownEvent, w, cx| {

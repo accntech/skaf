@@ -102,7 +102,7 @@ impl RenderOnce for ComboControl {
         } else if focused {
             c.ring
         } else {
-            c.line
+            c.controls.border
         };
         let width = if focused && !self.invalid {
             px(2.)
@@ -122,6 +122,7 @@ impl RenderOnce for ComboControl {
         let debug_id = self.id.clone();
         row()
             .id(self.id)
+            .group("combo")
             .debug_selector(move || debug_id.to_string())
             .role(Role::Group)
             .aria_label(self.label)
@@ -131,7 +132,14 @@ impl RenderOnce for ComboControl {
             .h(self.height)
             .rounded(surface::CONTROL)
             .border_1()
-            .child(surface::fill(surface::CONTROL, cx.theme().input_background()).inset(px(-1.)))
+            .child(
+                surface::control_background(
+                    surface::CONTROL,
+                    c.controls,
+                    self.enabled.then_some("combo"),
+                )
+                .inset(px(-1.)),
+            )
             .child(div().flex_1().min_w_0().child(input))
             .child(
                 row()

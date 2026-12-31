@@ -58,6 +58,130 @@ fn inspector_and_button_update_the_host_view(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn framed_controls_share_rest_and_hover_after_theme_changes(cx: &mut TestAppContext) {
+    use gpui::{Entity, Styled as _, div, point};
+    use gpui_component::select::{Select, SelectState};
+    use ui::{Button, ComboControl, Input, InputState, NumberControl};
+
+    const SELECTORS: [&str; 6] = [
+        "outline-proof",
+        "field-proof",
+        "combo-proof",
+        "number-proof",
+        "native-proof",
+        "select-proof",
+    ];
+
+    struct Controls {
+        fields: [Entity<InputState>; 4],
+        select: Entity<SelectState<Vec<String>>>,
+    }
+
+    impl Render for Controls {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let c = palette(cx);
+            let [field, combo, number, native] = &self.fields;
+            let controls = [
+                Button::new("outlined", "Button")
+                    .outline()
+                    .w_full()
+                    .h(px(32.))
+                    .into_any_element(),
+                ui::field(field, false, |input| ui::input_height(input, px(32.)))
+                    .m(px(-ui::FIELD_GUTTER))
+                    .into_any_element(),
+                ComboControl::new(
+                    "combo",
+                    combo,
+                    "Combo",
+                    ComboControl::trigger("toggle", "Options", true, c),
+                )
+                .build()
+                .m(px(-ui::FIELD_GUTTER))
+                .into_any_element(),
+                NumberControl::new(number, "Number", "")
+                    .height(px(32.))
+                    .build()
+                    .m(px(-ui::FIELD_GUTTER))
+                    .into_any_element(),
+                Input::new(native).into_any_element(),
+                Select::new(&self.select).into_any_element(),
+            ];
+            col().w(px(160.)).p(px(12.)).gap(px(6.)).children(
+                SELECTORS
+                    .into_iter()
+                    .zip(controls)
+                    .map(|(selector, control)| {
+                        div()
+                            .id(selector)
+                            .debug_selector(move || selector.into())
+                            .h(px(32.))
+                            .child(control)
+                    }),
+            )
+        }
+    }
+
+    cx.update(|cx| {
+        ui::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let window = cx.open_window(size(px(220.), px(260.)), |w, cx| {
+        let fields = std::array::from_fn(|_| cx.new(|cx| InputState::new(w, cx)));
+        let select = cx.new(|cx| SelectState::new(vec!["Option".into()], None, w, cx));
+        let view = cx.new(|_| Controls { fields, select });
+        Root::new(view, w, cx)
+    });
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    let assert_fill =
+        |view: &mut VisualTestContext, selector: &'static str, color: gpui::Rgba| {
+            let bounds = view.debug_bounds(selector).unwrap();
+            view.update(|w, cx| {
+                w.draw(cx).clear(cx);
+                let bounds = bounds.scale(w.scale_factor());
+                let matches = |painted: gpui::Bounds<gpui::ScaledPixels>| {
+                    painted.contains(&bounds.center()) && painted.size.width <= bounds.size.width
+                };
+                let color = Some(color.into());
+                let scene = w.rendered_scene();
+                let mut paints = Vec::new();
+                let mut curves = Vec::new();
+                let mut tiles = Vec::new();
+                for path in &scene.paths {
+                    path.append_to(&mut paints, &mut curves, &mut tiles);
+                }
+                assert!(
+                    paints
+                        .iter()
+                        .any(|paint| matches(paint.bounds) && paint.color.as_solid() == color)
+                        || scene.quads.iter().any(|quad| matches(quad.bounds)
+                            && quad.background.as_solid() == color),
+                    "{selector} did not paint {color:?}"
+                );
+            });
+        };
+    let custom = theme::ThemeValues {
+        background: 0x1e1e2e,
+        foreground: 0xcdd6f4,
+        contrast: 85,
+        ..theme::ThemeValues::base(true)
+    };
+    for colors in [Colors::new(true), custom.colors(true), Colors::new(false)] {
+        view.simulate_mouse_move(point(px(205.), px(250.)), None, Modifiers::default());
+        view.update(|w, cx| {
+            theme::set_theme(colors, theme::DEFAULT_FONT_FAMILY.into(), w, cx);
+            w.draw(cx).clear(cx);
+        });
+        for selector in SELECTORS {
+            assert_fill(&mut view, selector, colors.controls.background);
+            let center = view.debug_bounds(selector).unwrap().center();
+            view.simulate_mouse_move(center, None, Modifiers::default());
+            assert_fill(&mut view, selector, colors.controls.hover);
+        }
+    }
+}
+
+#[gpui::test]
 fn number_buttons_and_keys_edit_the_same_bounded_draft(cx: &mut TestAppContext) {
     use gpui::{Entity, Styled as _};
     use gpui_component::input::InputEvent;
