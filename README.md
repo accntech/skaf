@@ -62,7 +62,7 @@ cd skaf
 cargo xtask cargo run --locked -p skaf
 ```
 
-Drop a file into the window or choose **New**. **New PDF** opens the page setup dialog. **New document** opens a blank Word document. **New sheet** and **New slide** open separate editing windows. To try the sample PDF, run `cargo xtask guide "Alpine Field Notes.pdf"` from the repository root and open the generated file.
+Drop a file into the window or choose **New**. **New PDF** opens the page setup dialog. **New document**, **New sheet**, and **New slide** open editor tabs in the main window. To try the sample PDF, run `cargo xtask guide "Alpine Field Notes.pdf"` from the repository root and open the generated file.
 
 ## Editors and file formats
 
@@ -70,7 +70,7 @@ Drop a file into the window or choose **New**. **New PDF** opens the page setup 
 | --- | --- | --- | --- |
 | PDF | PDF (`.pdf`) | The original PDF | Available |
 | Docs | Word document (`.docx`) | Text, formatting, tables and review marks | Available with [limits](apps/core/engines/docs/README.md#local-word-codecs) |
-| Sheets | Excel workbook (`.xlsx`, `.xlsm`) | Literal cells, formula results and undo/redo | Save a copy |
+| Sheets | Excel workbook (`.xlsx`, `.xlsm`) | Cell values, supported formulas and undo/redo | Save a copy |
 | Slides | PowerPoint presentation (`.pptx`) | Text, shape layout, slide visibility and undo/redo | Save a copy |
 
 Docs opens and edits Word files locally. Sheets and Slides keep the original file unchanged. See [Opening Office files](docs/editor.md#opening-office-files) for setup.
@@ -92,6 +92,7 @@ Thank you to the teams and contributors behind these projects.
 - **[gpui-component](https://github.com/longbridge/gpui-kit)** from Longbridge’s GPUI Kit provides reusable interface components, including Skaf’s text inputs.
 - **[Solar Icon Set](https://github.com/480-Design/Solar-Icon-Set)** by 480 Design and Damir Tuarshe provides icons for Skaf’s toolbars, panels and cursors under [CC BY 4.0](apps/core/assets/LICENSE-SOLAR).
 - **[ArtCraft Team](https://github.com/storytold)** and the [PdfCraft](https://github.com/storytold/pdfcraft) and [WordCraft](https://github.com/storytold/wordcraft) contributors created the code that Skaf adapted for its PDF and Docs engines. Skaf’s engines began with [PdfCraft 0.23.1](apps/core/engines/pdf/NOTICE.md) and [WordCraft 0.21.0](apps/core/engines/docs/NOTICE), respectively. Skaf also uses their [Craft libraries](https://github.com/storytold/craft-libs) for document formats, fonts and image codecs.
+- **[DeckCraft 0.21.0](https://github.com/storytold/deckcraft/releases/tag/v0.21.0)** provides the read-only rendering engine for Skaf Slides playback.
 
 ## License
 

@@ -6,19 +6,29 @@ Choose **Open file** on Home, drop a file into the window or select a recent doc
 
 Home and **File → New** offer **New PDF**, **New document**, **New sheet** and **New slide**. The **New** button, the plus button in the tab bar and ⌘N open the same four choices. Use the arrow keys and Return to select a type.
 
-**New PDF** opens page setup. **New document** opens a blank document in Docs. **New sheet** opens a blank workbook. **New slide** opens a title slide with a subtitle. Each opens in its own window. You can also choose a startup action under **Settings → General → On launch**.
+**New PDF** opens page setup. **New document** opens a blank Word document, **New sheet** opens a blank workbook, and **New slide** opens a title slide. Each opens in a tab in the main window. You can also choose a startup action under **Settings → General → On launch**.
 
 ## Opening Office files
 
 To filter the file picker, search **Find a tool** for **Open Word**, **Open Excel** or **Open PowerPoint**.
 
-Word files open in Docs alongside PDF tabs. XLSX, XLSM and PPTX files open in separate windows. Install [LibreOffice](https://www.libreoffice.org/) to open older Excel and PowerPoint formats as local PDF copies. **Combine files** converts Word documents locally with the same engine as **Export PDF**. It uses the installed Office converter for workbooks and presentations.
+Word files, XLSX and XLSM workbooks, and PPTX presentations open alongside PDF tabs in the main window. Install [LibreOffice](https://www.libreoffice.org/) to open older Excel and PowerPoint formats as local PDF copies. **Combine files** converts Word documents locally with the same engine as **Export PDF**. It uses the installed Office converter for workbooks and presentations.
 
 ## Edit a workbook or presentation
 
-In Sheets, select a cell or use **Go to cell**. Choose a type, enter a value and select **Apply**. You can change text, numbers and booleans or clear a cell. Selecting a formula shows its definition and calculation status. Skaf recalculates supported formulas when you edit their inputs. A value marked **Last saved value** comes from the source file. If a cell shows `#RECALC!`, open the copy in a spreadsheet application to recalculate it. Existing formulas are read-only.
+In Sheets, select a cell or enter a cell address, range such as `A1:B2`, or defined name in the box above the grid. Use **Cell type** to choose Text, Number, or Boolean. Type a value or a formula starting with `=` in the formula bar. Press Return to apply the edit and move down, or click the checkmark to apply it and stay on the cell. Press Escape to cancel.
 
-In Slides, select a slide and a paragraph. Change the text and choose **Apply**. Use **Insert Text Box** for new text. Select an editable shape on the slide to move or resize it. Use **Hide Slide** or **Show Slide** to change visibility. The preview approximates some features, including grouped shapes, rotations and charts. The original objects stay in the file.
+Use **ƒx** to open the Function Library, then **Insert Function** to start a formula. Skaf updates supported formulas when their inputs change. **Last saved value** identifies a result read from the workbook. Use **Formula Audit** to find cells that need recalculation. Click a cell’s red corner or choose **Show Comment** from its context menu to read its comment. **More sheet commands → Clear Contents** clears the selected cells.
+
+While entering a formula, click a cell or drag over a range where a reference belongs. You can switch worksheet tabs to pick a reference on another sheet in the same workbook. Use the fill handle or **Fill → Fill Down** or **Fill Right** to copy a formula. Relative references move with the copy, and components marked with `$` stay fixed.
+
+Press **F6** to move between the grid and **All tools**. In the grid, Tab and Shift+Tab move between cells, **F2** edits the active cell, and **Alt+Enter** opens its editor. Use **Ctrl+D** or **Ctrl+R** to fill down or right. On macOS, **⌘D** and **⌘R** also work in the grid. Use the **All worksheets** button beside the worksheet tabs to pick a sheet by name.
+
+In Slides, select a thumbnail to open the slide. Open the thumbnail’s **Slide actions** menu to duplicate, move, hide or delete it. Drag a thumbnail to reorder slides. Use **New Slide** or **All tools → Layout** to choose from the presentation’s layouts. A new slide starts empty and inherits its layout.
+
+Double-click text on the canvas to edit its first editable paragraph. Press Return to apply the edit or Escape to cancel it. Use **All tools → Slide text** to edit other paragraphs. Select an object on the canvas or under **Layers**. Drag an editable object to move it, drag a selection handle to resize it, or enter a measurement under **Transform** and press Return. The writing toolbar formats the selected text box. From **All tools**, insert a text box, a PNG or JPEG picture, a rectangle or an ellipse.
+
+Use **Notes** to edit speaker notes and **Slide Sorter** to see the deck as thumbnails. Choose **All tools → Play from Start** or **Play from Current Slide** to play visible slides. Press Escape to return to editing. In **All tools**, choose **Export Slide as PNG** for the current slide or **Export Presentation as PDF** for one page per visible slide. The export includes applied edits. Slideshow playback and both exports use DeckCraft rendering. The editing canvas approximates some features, including grouped shapes, rotations and charts.
 
 Use **Undo** and **Redo** for applied changes. Choose **Save a Copy** and enter a new filename with the same extension. Skaf keeps the original and refuses to replace an existing file. To recover unsaved work after a crash, enable recovery under **Settings → Saving** before you start. Use **Show folder** to find a `.skaf-recovery` file. Open it in Skaf, check any pending input, then save a new copy.
 
