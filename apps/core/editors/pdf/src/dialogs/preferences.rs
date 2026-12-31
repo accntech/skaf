@@ -221,6 +221,7 @@ impl Editor {
         {
             dialog.error = None;
             setup.confirm = None;
+            setup.appearance.dismiss_font_picker();
             setup.section = section;
             setup.scroll.set_offset(Point::default());
             w.focus(&setup.nav_focus, cx);

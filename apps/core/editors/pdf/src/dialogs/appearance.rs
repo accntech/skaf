@@ -3,16 +3,15 @@ use super::*;
 use ::ui::chrome::ToolbarAlignment;
 use ::ui::color::parse_hex;
 use ::ui::theme::{DEFAULT_FONT_FAMILY, ThemeValues, system_font_names};
-use gpui_component::{
-    IndexPath, Sizable as _,
-    select::{SearchableVec, Select, SelectEvent, SelectState},
-    slider::{Slider, SliderState},
-};
+use desktop_shell::controls::font_family;
+use gpui_component::slider::{Slider, SliderState};
 
 pub(super) struct Setup {
     mode: ThemeMode,
     toolbar_alignment: ToolbarAlignment,
-    fonts: Entity<SelectState<SearchableVec<String>>>,
+    font_family: String,
+    font_names: Vec<String>,
+    font_picker: Option<font_family::Picker>,
     cards: [Card; 2],
 }
 
@@ -25,34 +24,14 @@ struct Card {
 
 impl Setup {
     pub(super) fn new(prefs: &Preferences, w: &mut Window, cx: &mut Context<Editor>) -> Self {
-        let mut names = system_font_names(cx);
-        names.retain(|name| name != DEFAULT_FONT_FAMILY);
-        names.insert(0, DEFAULT_FONT_FAMILY.into());
-        let selected = names.iter().position(|name| name == &prefs.font_family);
-        let fonts = cx.new(|cx| {
-            SelectState::new(
-                SearchableVec::new(names),
-                Some(IndexPath::new(selected.unwrap_or(0))),
-                w,
-                cx,
-            )
-            .searchable(true)
-        });
-        cx.subscribe_in(&fonts, w, |editor, select, _: &SelectEvent<_>, w, cx| {
-            if editor
-                .dialog
-                .as_ref()
-                .and_then(|dialog| dialog.body.settings())
-                .is_some_and(|settings| settings.appearance.fonts == *select)
-            {
-                editor.save_settings(w, cx);
-            }
-        })
-        .detach();
+        let mut font_names = system_font_names(cx);
+        font_names.push(DEFAULT_FONT_FAMILY.into());
         Self {
             mode: prefs.theme_mode(),
             toolbar_alignment: prefs.toolbar_alignment,
-            fonts,
+            font_family: prefs.font_family.clone(),
+            font_names,
+            font_picker: None,
             cards: [
                 Card::new(false, prefs.themes.light, w, cx),
                 Card::new(true, prefs.themes.dark, w, cx),
@@ -63,15 +42,74 @@ impl Setup {
     pub(super) fn update(&self, prefs: &mut Preferences, cx: &App) {
         prefs.set_theme_mode(self.mode);
         prefs.toolbar_alignment = self.toolbar_alignment;
-        if let Some(name) = self.fonts.read(cx).selected_value() {
-            prefs.font_family.clone_from(name);
-        }
+        prefs.font_family.clone_from(&self.font_family);
         for (card, theme) in self
             .cards
             .iter()
             .zip([&mut prefs.themes.light, &mut prefs.themes.dark])
         {
             *theme = card.valid_values(*theme, cx);
+        }
+    }
+
+    pub(super) fn dismiss_font_picker(&mut self) {
+        self.font_picker = None;
+    }
+
+    fn font_control(&self, width: Pixels, cx: &Context<Editor>) -> impl IntoElement {
+        let trigger = ::ui::chrome::toolbar_dropdown(
+            "app-font",
+            "App font",
+            self.font_family.clone(),
+            width,
+            true,
+        )
+        .text_size(px(13.));
+        font_family::popover("app-font-picker", trigger, self.font_picker.as_ref(), cx)
+            .on_open_change(cx.listener(move |editor, open: &bool, w, cx| {
+                let Some(setup) = editor.dialog.as_mut().and_then(|d| d.body.settings_mut()) else {
+                    return;
+                };
+                let appearance = &mut setup.appearance;
+                if *open {
+                    let picker = font_family::picker_from_families(
+                        "app-font".into(),
+                        appearance.font_family.clone(),
+                        false,
+                        font_family::PickerLayout {
+                            width,
+                            header_height: px(0.),
+                            height: font_family::picker_height,
+                        },
+                        appearance.font_names.clone(),
+                        w,
+                        cx,
+                    );
+                    cx.subscribe_in(&picker, w, Self::select_font).detach();
+                    w.focus(&picker.focus_handle(cx), cx);
+                    appearance.font_picker = Some(picker);
+                } else {
+                    appearance.dismiss_font_picker();
+                }
+                cx.notify();
+            }))
+    }
+
+    fn select_font(
+        editor: &mut Editor,
+        picker: &font_family::Picker,
+        family: &SharedString,
+        w: &mut Window,
+        cx: &mut Context<Editor>,
+    ) {
+        let Some(setup) = editor.dialog.as_mut().and_then(|d| d.body.settings_mut()) else {
+            return;
+        };
+        let appearance = &mut setup.appearance;
+        if appearance.font_picker.as_ref() == Some(picker) {
+            appearance.dismiss_font_picker();
+            appearance.font_family = family.to_string();
+            editor.save_settings(w, cx);
         }
     }
 
@@ -168,22 +206,7 @@ impl Setup {
                     .flex_wrap()
                     .gap(px(6.))
                     .child(div().font_weight(FontWeight::MEDIUM).child("App font"))
-                    .child(
-                        div()
-                            .id("app-font-frame")
-                            .debug_selector(|| "app-font".into())
-                            .w(px(220.))
-                            .max_w_full()
-                            .h(px(32.))
-                            .child(
-                                Select::new(&self.fonts)
-                                    .id("app-font")
-                                    .small()
-                                    .accessibility_label("App font")
-                                    .search_placeholder("Search fonts")
-                                    .size_full(),
-                            ),
-                    ),
+                    .child(self.font_control(px(width.min(220.)), cx)),
             )
             .child(
                 div()
@@ -426,10 +449,12 @@ impl Card {
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_FONT_FAMILY, Editor, Preferences, Root, SearchableVec, ToolbarAlignment};
+    use super::{DEFAULT_FONT_FAMILY, Editor, Preferences, Root, ToolbarAlignment};
     use crate::preferences::theme::Themes;
     use crate::{OpenSettings, ToggleTheme, menus};
+    use ::ui::Colors;
     use gpui::{AppContext as _, TestAppContext, VisualTestContext, px, rgb, size};
+    use gpui_component::ActiveTheme as _;
 
     #[test]
     fn legacy_preferences_use_default_themes() {
@@ -486,8 +511,6 @@ mod tests {
 
     #[gpui::test]
     fn app_font_picker_searches_applies_and_resets(cx: &mut TestAppContext) {
-        use gpui_component::ActiveTheme as _;
-
         cx.update(|cx| {
             ::ui::init(cx);
             menus::install(cx, Default::default());
@@ -511,33 +534,52 @@ mod tests {
         click(&mut view, "section-Appearance");
         view.update(|w, cx| {
             assert_eq!(cx.theme().font_family, DEFAULT_FONT_FAMILY);
-            let fonts = editor
-                .read(cx)
-                .dialog
-                .as_ref()
-                .unwrap()
-                .body
-                .settings()
-                .unwrap()
-                .appearance
-                .fonts
-                .clone();
             // Test platforms need not have any installed font families.
-            fonts.update(cx, |state, cx| {
-                state.set_items(
-                    SearchableVec::new(vec![DEFAULT_FONT_FAMILY.into(), "Arial".into()]),
-                    w,
-                    cx,
-                );
+            editor.update(cx, |editor, _| {
+                editor
+                    .dialog
+                    .as_mut()
+                    .unwrap()
+                    .body
+                    .settings_mut()
+                    .unwrap()
+                    .appearance
+                    .font_names
+                    .push("Arial".into());
             });
+            w.draw(cx).clear(cx);
         });
         click(&mut view, "app-font");
         view.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(view.debug_bounds("app-font-check").is_some());
+        view.simulate_input("no matching family");
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(view.debug_bounds("app-font-empty").is_some());
+        view.simulate_keystrokes("enter escape");
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(view.debug_bounds("app-font-list").is_none());
+        assert!(view.debug_bounds("app-font").is_some());
+        click(&mut view, "app-font");
+        view.update(|w, cx| w.draw(cx).clear(cx));
         view.simulate_input("Arial");
-        view.run_until_parked();
+        view.update(|_, cx| assert_eq!(cx.theme().font_family, DEFAULT_FONT_FAMILY));
         view.simulate_keystrokes("enter");
-        view.run_until_parked();
+        view.update(|w, cx| {
+            assert_eq!(cx.theme().font_family, "Arial");
+            w.draw(cx).clear(cx);
+        });
+        assert!(view.debug_bounds("app-font-list").is_none());
         assert_eq!(Preferences::load().font_family, "Arial");
+        click(&mut view, "app-font");
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(view.debug_bounds("app-font-check").is_some());
+        view.simulate_input("Geist");
+        click(&mut view, "app-font-option-0");
+        assert_eq!(Preferences::load().font_family, DEFAULT_FONT_FAMILY);
+        click(&mut view, "app-font");
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        view.simulate_input("Arial");
+        click(&mut view, "app-font-option-0");
         click(&mut view, "theme-mode-Dark");
         view.update(|_, cx| assert_eq!(cx.theme().font_family, "Arial"));
         click(&mut view, "reset-section");
@@ -608,6 +650,13 @@ mod tests {
             assert!(editor.dialog.is_none());
             assert_eq!(editor.colors().bg, rgb(0x202540));
             assert_eq!(editor.colors().fg, rgb(0xffffff));
+            let controls = editor.colors().controls;
+            assert_ne!(controls.background, Colors::new(true).controls.background);
+            assert_eq!(cx.theme().input_background(), controls.background.into());
+            assert_eq!(
+                cx.theme().input_surface.unwrap().hover,
+                controls.hover.into()
+            );
             assert_eq!(editor.prefs.themes, Preferences::load().themes);
             assert!(!editor.dirty());
         });

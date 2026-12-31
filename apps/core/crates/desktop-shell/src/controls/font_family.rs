@@ -293,6 +293,18 @@ pub fn new_picker(
     let mut names = ::ui::theme::system_font_names(cx);
     names.extend(["Inter", "Arial", "Georgia", "Times New Roman"].map(str::to_owned));
     names.extend(extra_families.iter().map(|name| (*name).to_owned()));
+    picker_from_families(id, current, panel, layout, names, w, cx)
+}
+
+pub fn picker_from_families(
+    id: SharedString,
+    current: String,
+    panel: bool,
+    layout: PickerLayout,
+    names: Vec<String>,
+    w: &mut Window,
+    cx: &mut App,
+) -> Picker {
     let fonts = FontList::new(names, current);
     cx.new(|cx| FontPicker::new(id, fonts, panel, layout, w, cx))
 }
@@ -317,11 +329,13 @@ pub fn panel(picker: &Picker, back: Option<::ui::Button>, cx: &App) -> Div {
         .text_color(::ui::palette(cx).fg)
         .child("Font family");
     let surfaces = cx.global::<MenuSurfaces>();
-    div().relative().w(layout.width).p(INSET).child((surfaces.panel)(cx, true)).child(col().child(header).child(picker.clone()).with_animation(
-        "font-family-reveal",
-        crate::motion::enter(110),
-        |body, t| body.opacity(0.6 + 0.4 * t),
-    ))
+    div().relative().w(layout.width).p(INSET).child((surfaces.panel)(cx, true)).child(
+        col().when(layout.header_height > px(0.), |s| s.child(header)).child(picker.clone()).with_animation(
+            "font-family-reveal",
+            crate::motion::enter(110),
+            |body, t| body.opacity(0.6 + 0.4 * t),
+        ),
+    )
 }
 
 pub fn popover(id: impl Into<ElementId>, trigger: ::ui::Button, picker: Option<&Picker>, cx: &App) -> Popover {
