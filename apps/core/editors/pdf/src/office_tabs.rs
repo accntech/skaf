@@ -22,9 +22,24 @@ impl Editor {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let host = cx.weak_entity();
         let view = cx.new(|cx| match format {
             FileFormat::Slides => OfficeView::presentation_tab(prepared, w, cx),
-            _ => OfficeView::workbook_tab(prepared, w, cx),
+            _ => {
+                let mut workbook = OfficeView::workbook_tab(prepared, w, cx);
+                workbook.on_open_workbook_tab(move |book, w, cx| {
+                    host.update(cx, |editor, cx| {
+                        editor.add_office(FileFormat::Sheets, Some(book), None, w, cx);
+                        if let Some(tab) = editor
+                            .active_office()
+                            .and_then(|id| editor.office_tabs.get(&id))
+                        {
+                            tab.view.update(cx, |book, cx| book.focus_tab(w, cx));
+                        }
+                    })
+                });
+                workbook
+            }
         });
         let id = self.next_office;
         self.next_office += 1;

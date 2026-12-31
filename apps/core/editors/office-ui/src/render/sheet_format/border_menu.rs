@@ -1,11 +1,8 @@
 use std::{cell::Cell, rc::Rc};
 
+use desktop_shell::controls::custom_color::draft_palette;
 use gpui_base::actions::Cancel;
-use gpui_component::{
-    Sizable as _, WindowExt as _,
-    dialog::{DialogClose, DialogFooter},
-    input::InputEvent,
-};
+use gpui_component::{Sizable as _, WindowExt as _, input::InputEvent};
 use skaf_sheets_engine::BorderStyle;
 use ui::{
     InputState,
@@ -93,7 +90,7 @@ impl SheetFormatting {
             let target = self.target.clone();
             menu = menu.item(border_item(flyout, label, symbol, move |w, cx| {
                 target.set_border_draw_mode(mode, w, cx);
-            }));
+            }).disabled(self.editing));
         }
         let color_target = self.target.clone();
         let style_target = self.target.clone();
@@ -366,23 +363,22 @@ fn open_more_colors(
     let input = color_input(&target, selected.or(Some(0)), w, cx);
     w.open_dialog(cx, move |dialog, _, cx| {
         let color = parse_hex(&input.read(cx).value());
+        let body = col()
+            .gap_2()
+            .child(color_field(&input, color, color.is_none(), c))
+            .child(draft_palette(&input, color, |_| true));
         let apply = target.clone();
-        dialog
-            .title("More line colors")
-            .centered()
+        let primary = action_button("border-color-apply", "Apply", move |_, w, cx| {
+            let Some(color) = color else { return };
+            w.close_dialog(cx);
+            apply.set_border_color(Some(color), w, cx);
+        })
+        .primary()
+        .enabled(color.is_some())
+        .labeled("", "Apply");
+        ui::dialog::form(dialog, "more-line-colors", "More line colors", body, primary, c)
             .width(px(300.))
-            .close_button(false)
-            .child(color_field(&input, color, color.is_none(), c).p(px(ui::FIELD_GUTTER)))
-            .footer(dialog_footer(
-                action_button("border-color-apply", "Apply", move |_, w, cx| {
-                    let Some(color) = color else { return };
-                    w.close_dialog(cx);
-                    apply.set_border_color(Some(color), w, cx);
-                })
-                .primary()
-                .enabled(color.is_some())
-                .child("Apply"),
-            ))
+            .overlay_closable(true)
     });
 }
 
@@ -541,16 +537,6 @@ fn color_field(input: &Entity<InputState>, color: Option<u32>, invalid: bool, c:
                     .child("Enter a hex color like #175AC7."),
             )
         })
-}
-
-fn dialog_footer(apply: Button) -> DialogFooter {
-    DialogFooter::new()
-        .child(
-            div()
-                .w(px(80.))
-                .child(DialogClose::new().trigger(|button| button.label("Cancel"))),
-        )
-        .child(apply.w(px(80.)).h(px(32.)))
 }
 
 type EdgeToggle = (

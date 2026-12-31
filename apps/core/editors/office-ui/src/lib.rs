@@ -20,6 +20,7 @@ use history::{Entry, History};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    rc::Rc,
     time::Duration,
 };
 use ui::{InputState, Root};
@@ -75,6 +76,26 @@ impl PreparedOffice {
         matches!(self.0.source.kind, Kind::Workbook)
     }
 
+    fn unsaved_workbook(bytes: Vec<u8>) -> Result<Self> {
+        let bytes: std::sync::Arc<[u8]> = bytes.into();
+        let book = skaf_sheets_engine::WorkbookSession::open(bytes.clone())?;
+        Ok(Self(Loaded {
+            source: Source {
+                kind: Kind::Workbook,
+                path: None,
+                extension: book.extension(),
+            },
+            opened: Opened {
+                bytes,
+                contents: Contents::Workbook {
+                    names: book.sheet_names().to_vec(),
+                },
+                edits: Edits::Workbook(book),
+            },
+            view: None,
+        }))
+    }
+
     pub fn open_window(self, cx: &mut App) {
         start(self.0.source.clone(), Some(self.0), cx);
     }
@@ -94,6 +115,21 @@ pub fn new_presentation(cx: &mut App) -> Result<()> {
 }
 
 fn start(source: Source, prepared: Option<Loaded>, cx: &mut App) {
+    let task = open_office_window(source, prepared, cx);
+    cx.spawn(async move |cx| match task.await {
+        Ok(handle) => {
+            let _ = handle.update(cx, |_, window, _| window.activate_window());
+        }
+        Err(error) => eprintln!("Could not open the Office editor. {error}"),
+    })
+    .detach();
+}
+
+fn open_office_window(
+    source: Source,
+    prepared: Option<Loaded>,
+    cx: &mut App,
+) -> Task<Result<WindowHandle<Root>>> {
     if cx.try_global::<OfficeBindings>().is_none() {
         let (save, close, undo, redo) = if cfg!(target_os = "macos") {
             ("cmd-shift-s", "cmd-w", "cmd-z", "cmd-shift-z")
@@ -131,7 +167,7 @@ fn start(source: Source, prepared: Option<Loaded>, cx: &mut App) {
         }),
         ..Default::default()
     };
-    let task = cx.open_window(options, move |window, cx| {
+    cx.open_window(options, move |window, cx| {
         let view = cx.new(|cx| OfficeView::build(source, prepared, false, window, cx));
         let weak = view.downgrade();
         window.on_window_should_close(cx, move |window, cx| {
@@ -139,15 +175,10 @@ fn start(source: Source, prepared: Option<Loaded>, cx: &mut App) {
                 .unwrap_or(true)
         });
         cx.new(|cx| Root::new(view, window, cx))
-    });
-    cx.spawn(async move |cx| match task.await {
-        Ok(handle) => {
-            let _ = handle.update(cx, |_, window, _| window.activate_window());
-        }
-        Err(error) => eprintln!("Could not open the Office editor. {error}"),
     })
-    .detach();
 }
+
+type OpenWorkbookTab = Rc<dyn Fn(PreparedOffice, &mut Window, &mut App) -> Result<()>>;
 
 pub struct OfficeView {
     source: Source,
@@ -163,6 +194,8 @@ pub struct OfficeView {
     show_inspector: bool,
     show_all_tools: bool,
     sheets: render::SheetsChrome,
+    sheet_comment: Option<render::SheetCommentCard>,
+    sheet_comment_close: Option<Task<()>>,
     sheet_views: BTreeMap<usize, SheetViewState>,
     formula_references: render::FormulaReferences,
     slides: slides_workspace::SlidesChrome,
@@ -177,6 +210,7 @@ pub struct OfficeView {
     output: Option<PathBuf>,
     embedded: bool,
     document_strip: Option<Div>,
+    open_workbook_tab: Option<OpenWorkbookTab>,
 }
 
 #[derive(Clone, Copy)]
@@ -259,6 +293,13 @@ impl OfficeView {
         self.document_strip = Some(strip);
     }
 
+    pub fn on_open_workbook_tab(
+        &mut self,
+        open: impl Fn(PreparedOffice, &mut Window, &mut App) -> Result<()> + 'static,
+    ) {
+        self.open_workbook_tab = Some(Rc::new(open));
+    }
+
     pub fn document_strip_width(&self, width: Pixels) -> Pixels {
         if self.source.kind == Kind::Presentation {
             return render::slide_document_width(
@@ -267,12 +308,7 @@ impl OfficeView {
                 !self.slides_sorting() && self.show_inspector,
             );
         }
-        render::sheet_document_width(
-            width,
-            self.show_navigation,
-            self.show_inspector,
-            self.opened.is_some(),
-        )
+        self.sheet_document_width(width)
     }
 
     pub fn focus_tab(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -374,6 +410,8 @@ impl OfficeView {
             show_inspector: source.kind == Kind::Workbook,
             show_all_tools: false,
             sheets,
+            sheet_comment: None,
+            sheet_comment_close: None,
             sheet_views: BTreeMap::new(),
             formula_references: render::FormulaReferences::default(),
             slides,
@@ -388,6 +426,7 @@ impl OfficeView {
             output: None,
             embedded,
             document_strip: None,
+            open_workbook_tab: None,
         };
         if let Some(prepared) = prepared {
             view.opened(prepared, window, cx);
@@ -433,6 +472,15 @@ impl OfficeView {
             inline_shape = restored.inline_shape;
         }
         self.opened = Some(loaded.opened);
+        if let Some(visible) = self.nearest_visible_worksheet(self.index)
+            && visible != self.index
+        {
+            self.index = visible;
+            self.origin = (0, 0);
+            first_cell = self.workbook_session().filter(|book| book.has_cell_grid(visible))
+                .map(|_| Target::Cell(visible, 0, 0));
+            draft = None;
+        }
         if let Some(book) = self.workbook_session() {
             let layout = book.sheet_layout(self.index);
             let zoom = layout.and_then(|l| l.zoom_percent).unwrap_or(100);
@@ -686,6 +734,7 @@ impl OfficeView {
             self.status = None;
         }
         self.selected_shape = None;
+        self.sheet_comment = None;
         self.selection = Some(target);
         self.sheets.grid.set_selection_end(None);
         if let Target::Cell(_, row, column) = target {
@@ -806,11 +855,34 @@ impl OfficeView {
     }
 
     fn switch_sheet(&mut self, tab: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if tab == self.index || tab >= self.tab_count() || !self.allow_navigation(cx) {
+        if tab == self.index || !self.worksheet_is_visible(tab) || !self.allow_navigation(cx) {
             return;
         }
+        self.set_worksheet_grouped(false);
         self.remember_sheet_view();
         self.restore_sheet_view(tab, window, cx);
+    }
+
+    fn remap_sheet_views(&mut self, old_names: &[String], new_names: &[String]) -> usize {
+        self.remember_sheet_view();
+        let positions: BTreeMap<_, _> = new_names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| (name, index))
+            .collect();
+        let new_index = |old| positions.get(old_names.get(old)?).copied();
+        self.sheets.grid.remap_sheet_sizes(new_index);
+        self.sheet_views = std::mem::take(&mut self.sheet_views)
+            .into_iter()
+            .filter_map(|(old, mut state)| {
+                let index = new_index(old)?;
+                if let Some(Target::Cell(_, row, column)) = state.selection {
+                    state.selection = Some(Target::Cell(index, row, column));
+                }
+                Some((index, state))
+            })
+            .collect();
+        new_index(self.index).unwrap_or_else(|| self.index.min(new_names.len().saturating_sub(1)))
     }
 
     fn remember_sheet_view(&mut self) {
@@ -829,6 +901,7 @@ impl OfficeView {
     fn show_sheet_grid(
         &mut self,
         tab: usize,
+        reveal: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<SheetViewState> {
@@ -845,12 +918,25 @@ impl OfficeView {
         self.sheets.gridlines = state.gridlines;
         self.set_sheet_zoom(state.zoom, window, cx);
         self.sheets.grid.restore_offset(state.offset);
-        self.sheets.reveal_tab(tab);
+        if reveal {
+            self.reveal_worksheet_tab(tab);
+        }
         Some(state)
     }
 
     fn restore_sheet_view(&mut self, tab: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(state) = self.show_sheet_grid(tab, window, cx) else {
+        self.restore_sheet_view_at(tab, true, window, cx);
+    }
+
+    fn restore_sheet_view_at(
+        &mut self,
+        tab: usize,
+        reveal: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.nearest_visible_worksheet(tab) else { return };
+        let Some(state) = self.show_sheet_grid(tab, reveal, window, cx) else {
             return;
         };
         let has_cells = self.workbook_session().is_some_and(|book| book.has_cell_grid(tab));
@@ -905,6 +991,7 @@ impl OfficeView {
 
     fn clear_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.slides.inline = None;
+        self.sheet_comment = None;
         self.selection = None;
         self.sheets.grid.set_selection_end(None);
         self.baseline = GridCell::default();
@@ -1011,6 +1098,11 @@ impl OfficeView {
         };
         let mut edits = opened.edits.clone();
         let index = self.index;
+        let grouped_sheets = if matches!(target, Target::Cell(sheet, ..) if sheet == index) {
+            self.grouped_worksheet_targets()
+        } else {
+            Vec::new()
+        };
         let editing_on_canvas = self.slides.inline.is_some();
         let editing_in_grid = self.sheets.grid.inline_active();
         let added = match target {
@@ -1021,7 +1113,23 @@ impl OfficeView {
             window,
             cx,
             move || {
-                edits.stage(target, value)?;
+                if grouped_sheets.len() > 1
+                    && let (Edits::Workbook(book), Target::Cell(_, row, column)) = (&mut edits, target)
+                {
+                    let value = value.cell_value()?;
+                    let changes = grouped_sheets
+                        .into_iter()
+                        .map(|sheet| skaf_sheets_engine::CellEdit {
+                            sheet,
+                            row,
+                            column,
+                            value,
+                        })
+                        .collect::<Vec<_>>();
+                    book.edit_cells(&changes)?;
+                } else {
+                    edits.stage(target, value)?;
+                }
                 let projection = edits.project(index)?;
                 Ok((edits, projection))
             },
@@ -1097,6 +1205,24 @@ impl OfficeView {
                 Ok((edits, projection))
             },
             move |view, (edits, projection), window, cx| {
+                if let (Edits::Workbook(next), Some(current), Some(group)) =
+                    (&edits, view.workbook_session(), view.sheets.worksheet_group.as_ref())
+                    && (!current.same_sheet_order(next)
+                        || group.clone().any(|sheet| {
+                            current.sheet_visibility(sheet) != next.sheet_visibility(sheet)
+                        }))
+                {
+                    view.set_worksheet_grouped(false);
+                }
+                let (index, sheet_order_changed) = match (&edits, view.workbook_session()) {
+                    (Edits::Workbook(next), Some(current))
+                        if !current.same_sheet_order(next) =>
+                    {
+                        let old_names = current.sheet_names().to_vec();
+                        (view.remap_sheet_views(&old_names, next.sheet_names()), true)
+                    }
+                    _ => (index, false),
+                };
                 if let Some(opened) = &mut view.opened {
                     if let Edits::Workbook(book) = &edits {
                         opened.contents = Contents::Workbook {
@@ -1110,7 +1236,7 @@ impl OfficeView {
                     if view.workbook_session().is_some() {
                         let count = view.tab_count();
                         view.sheet_views.retain(|sheet, _| *sheet < count);
-                        if view.index != index {
+                        if sheet_order_changed || view.index != index || !view.worksheet_is_visible(view.index) {
                             view.restore_sheet_view(index, window, cx);
                         } else if let Some(Target::Cell(sheet, row, column)) = view.selection {
                             let (anchor_row, anchor_column) = view.resolve_merge_anchor(row, column);
@@ -1344,7 +1470,10 @@ mod tests {
 
     #[gpui::test]
     fn office_document_tab_stays_between_the_docks(cx: &mut TestAppContext) {
-        cx.update(ui::init);
+        cx.update(|cx| {
+            ui::init(cx);
+            cx.set_reduce_motion(true);
+        });
         let directory = tempfile::tempdir().unwrap();
         for (name, width, bytes) in [
             (
@@ -1420,8 +1549,89 @@ mod tests {
     }
 
     #[gpui::test]
+    fn sheets_sidebars_slide_in_and_out(cx: &mut TestAppContext) {
+        use std::time::Duration;
+
+        cx.update(|cx| {
+            ui::init(cx);
+            cx.set_reduce_motion(false);
+        });
+        let window = cx.open_window(size(px(1080.), px(680.)), |w, cx| {
+            let book = cx.new(|cx| {
+                let mut book = OfficeView::workbook_tab(None, w, cx);
+                book.show_navigation = true;
+                book.show_inspector = true;
+                book
+            });
+            Root::new(book, w, cx)
+        });
+        let mut visual = VisualTestContext::from_window(window.into(), cx);
+        visual.run_until_parked();
+        let draw = |visual: &mut VisualTestContext| visual.update(|w, cx| w.draw(cx).clear(cx));
+        let advance = |visual: &mut VisualTestContext, ms| {
+            visual.executor().advance_clock(Duration::from_millis(ms));
+            draw(visual);
+        };
+        let viewport_width = visual.update(|w, _| w.viewport_size().width);
+        draw(&mut visual);
+
+        for (left, toggle, panel) in [
+            (true, "office-toggle-navigation", "office-navigation-panel"),
+            (false, "office-toggle-inspector", "office-properties-panel"),
+        ] {
+            let occupied = |visual: &mut VisualTestContext| {
+                let formula = visual.debug_bounds("sheets-formula-bar").unwrap();
+                if left {
+                    formula.left()
+                } else {
+                    viewport_width - formula.right()
+                }
+            };
+            let click = |visual: &mut VisualTestContext| {
+                let button = visual.debug_bounds(toggle).unwrap();
+                visual.simulate_click(button.center(), gpui::Modifiers::default());
+                draw(visual);
+            };
+            let full_width = occupied(&mut visual);
+            click(&mut visual);
+            advance(&mut visual, 45);
+            let closing = occupied(&mut visual);
+            assert!(closing > px(0.) && closing < full_width, "{panel}: {closing:?}");
+            assert!(visual.debug_bounds(panel).is_some());
+            advance(&mut visual, 195);
+            assert_eq!(occupied(&mut visual), px(0.));
+            assert!(visual.debug_bounds(panel).is_none());
+
+            click(&mut visual);
+            advance(&mut visual, 45);
+            let opening = occupied(&mut visual);
+            assert!(opening > px(0.) && opening < full_width, "{panel}: {opening:?}");
+            assert!(visual.debug_bounds(panel).is_some());
+            advance(&mut visual, 195);
+            assert_eq!(occupied(&mut visual), full_width);
+
+            click(&mut visual);
+            advance(&mut visual, 45);
+            let reversing = occupied(&mut visual);
+            click(&mut visual);
+            assert_eq!(occupied(&mut visual), reversing);
+            advance(&mut visual, 195);
+            assert_eq!(occupied(&mut visual), full_width);
+
+            visual.update(|_, cx| cx.set_reduce_motion(true));
+            click(&mut visual);
+            assert_eq!(occupied(&mut visual), px(0.));
+            assert!(visual.debug_bounds(panel).is_none());
+            visual.update(|_, cx| cx.set_reduce_motion(false));
+        }
+    }
+
+    #[gpui::test]
     fn sheets_compact_panels_and_status_controls(cx: &mut TestAppContext) {
-        cx.update(ui::init);
+        cx.update(|cx| {
+            ui::init(cx);
+            cx.set_reduce_motion(true);
+        });
         let window = cx.open_window(size(px(560.), px(440.)), |window, cx| {
             let view = cx.new(|cx| {
                 OfficeView::new(
@@ -1482,6 +1692,72 @@ mod tests {
         click(&mut visual, "sheets-focus");
         assert!(visual.debug_bounds("sheets-toolbar").is_some());
         assert!(visual.debug_bounds("office-properties-panel").is_some());
+    }
+
+    #[gpui::test]
+    fn worksheet_dragging_headers_selects_full_rows_and_columns(cx: &mut TestAppContext) {
+        use super::document::{GRID_COLUMNS, GRID_ROWS};
+        use gpui::{Modifiers, MouseButton, MouseMoveEvent, point};
+
+        cx.update(ui::init);
+        let mut editor = None;
+        let window = cx.open_window(size(px(1080.), px(680.)), |w, cx| {
+            let book = cx.new(|cx| OfficeView::workbook_tab(None, w, cx));
+            editor = Some(book.clone());
+            Root::new(book, w, cx)
+        });
+        let editor = editor.unwrap();
+        let mut view = VisualTestContext::from_window(window.into(), cx);
+        let draw = |view: &mut VisualTestContext| {
+            view.run_until_parked();
+            view.update(|w, cx| w.draw(cx).clear(cx));
+        };
+        let drag_to = |view: &mut VisualTestContext, position| {
+            view.simulate_event(MouseMoveEvent {
+                position,
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::default(),
+            });
+            draw(view);
+        };
+        let assert_range = |view: &mut VisualTestContext, first, last| {
+            view.update(|_, cx| {
+                let range = editor.read(cx).selected_range().unwrap();
+                assert_eq!((range.first, range.last), (first, last));
+            });
+        };
+        draw(&mut view);
+        let column_y = view.debug_bounds("sheet-column-headers").unwrap().center().y;
+        let row_x = view.debug_bounds("sheet-row-headers").unwrap().center().x;
+        let a1 = view.debug_bounds("sheet-cell-A1").unwrap();
+        let b1 = view.debug_bounds("sheet-cell-B1").unwrap();
+        let d1 = view.debug_bounds("sheet-cell-D1").unwrap();
+        let a2 = view.debug_bounds("sheet-cell-A2").unwrap();
+        let a4 = view.debug_bounds("sheet-cell-A4").unwrap();
+        let a5 = view.debug_bounds("sheet-cell-A5").unwrap();
+        let outside_grid = view.debug_bounds("sheets-formula-bar").unwrap().center();
+        let modifiers = Modifiers::default();
+
+        view.simulate_mouse_down(point(b1.center().x, column_y), MouseButton::Left, modifiers);
+        assert_range(&mut view, (0, 1), (GRID_ROWS - 1, 1));
+        drag_to(&mut view, point(d1.left() + px(1.), column_y));
+        assert_range(&mut view, (0, 1), (GRID_ROWS - 1, 3));
+        drag_to(&mut view, point(a1.center().x, column_y));
+        assert_range(&mut view, (0, 0), (GRID_ROWS - 1, 1));
+        view.simulate_mouse_up(outside_grid, MouseButton::Left, modifiers);
+        drag_to(&mut view, point(d1.center().x, column_y));
+        assert_range(&mut view, (0, 0), (GRID_ROWS - 1, 1));
+
+        view.simulate_mouse_down(point(row_x, a4.center().y), MouseButton::Left, modifiers);
+        assert_range(&mut view, (3, 0), (3, GRID_COLUMNS - 1));
+        drag_to(&mut view, a2.center());
+        assert_range(&mut view, (1, 0), (3, GRID_COLUMNS - 1));
+        let row_end = point(row_x, a5.center().y);
+        drag_to(&mut view, row_end);
+        view.simulate_mouse_up(row_end, MouseButton::Left, modifiers);
+        assert_range(&mut view, (3, 0), (4, GRID_COLUMNS - 1));
+        drag_to(&mut view, point(row_x, a2.center().y));
+        assert_range(&mut view, (3, 0), (4, GRID_COLUMNS - 1));
     }
 
     #[gpui::test]
@@ -2088,9 +2364,9 @@ mod tests {
         };
         draw(&mut view);
 
-        // Formula bar starts compact (28px) and expands when clicking the expand chevron.
+        // The compact formula bar expands from its trailing control.
         let bar_before = view.debug_bounds("sheets-formula-bar").unwrap();
-        assert_eq!(bar_before.size.height, px(28.));
+        assert_eq!(bar_before.size.height, px(32.));
         assert!(view.debug_bounds("sheets-name-box-menu").is_some());
         assert!(view.debug_bounds("sheets-insert-function").is_some());
         assert!(view.debug_bounds("sheet-fill-handle").is_some());
@@ -2211,14 +2487,20 @@ mod tests {
         let mut editor = None;
         let format_toolbar = std::env::var_os("SKAF_SHEETS_FORMAT_SCREENSHOT").is_some();
         let merge_menu = std::env::var_os("SKAF_SHEETS_MERGE_MENU").is_some();
+        let range = std::env::var_os("SKAF_SHEETS_RANGE_SCREENSHOT").is_some();
+        let dark = std::env::var_os("SKAF_SHEETS_DARK").is_some();
+        let colors = match std::env::var("SKAF_SHEETS_THEME") {
+            Ok(theme) => ui::theme::ThemeValues::import(&theme, dark)?.colors(dark),
+            Err(std::env::VarError::NotPresent) => ui::Colors::new(dark),
+            Err(error) => return Err(error.into()),
+        };
         let width = std::env::var("SKAF_SHEETS_SCREENSHOT_WIDTH")
             .ok()
             .and_then(|value| value.parse::<f32>().ok())
             .unwrap_or(1440.);
         let window = cx.open_window(size(px(width), px(820.)), |w, cx| {
-            let dark = std::env::var_os("SKAF_SHEETS_DARK").is_some();
             ui::theme::set_theme(
-                ui::Colors::new(dark),
+                colors,
                 ui::theme::DEFAULT_FONT_FAMILY.into(),
                 w,
                 cx,
@@ -2249,7 +2531,10 @@ mod tests {
                     } else if format_toolbar {
                         view.select(Target::Cell(0, 0, 0), w, cx);
                         view.sheets.grid.focus(w, cx);
-                    } else if std::env::var_os("SKAF_SHEETS_DARK").is_some() {
+                    } else if range {
+                        view.select(Target::Cell(0, 1, 1), w, cx);
+                        view.sheets.grid.set_selection_end(Some((15, 6)));
+                    } else if dark {
                         // Select full column G so the proof screenshot verifies column border + light paper in dark mode.
                         view.select(Target::Cell(0, 0, 6), w, cx);
                         view.sheets
@@ -2322,7 +2607,32 @@ mod tests {
                     .save(out.with_extension(format!("{:03}.png", index + 1)))?;
             }
         }
-        cx.capture_screenshot(window.into())?.save(out)?;
+        cx.capture_screenshot(window.into())?.save(&out)?;
+        if std::env::var_os("SKAF_SHEETS_FORMULA_HOVER_CAPTURE").is_some() {
+            let mut selector_app = TestAppContext::single();
+            selector_app.app = cx.app.clone();
+            let mut selectors = VisualTestContext::from_window(window.into(), &selector_app);
+            for (name, selector) in [
+                ("cancel", "office-revert"),
+                ("apply", "office-apply"),
+                ("functions", "sheets-insert-function"),
+            ] {
+                let position = selectors
+                    .debug_bounds(selector)
+                    .ok_or_else(|| anyhow::anyhow!("Missing {selector}"))?
+                    .center();
+                cx.update_window(window.into(), |_, w, cx| {
+                    w.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                        position,
+                        modifiers: gpui::Modifiers::default(),
+                        pressed_button: None,
+                    }), cx);
+                })?;
+                cx.run_until_parked();
+                cx.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))?;
+                cx.capture_screenshot(window.into())?.save(out.with_extension(format!("{name}.png")))?;
+            }
+        }
         Ok(())
     }
 }

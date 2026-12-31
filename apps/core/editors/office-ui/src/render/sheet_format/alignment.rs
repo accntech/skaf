@@ -2,15 +2,15 @@ use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use gpui::{prelude::*, *};
 use gpui_component::{
-    WindowExt as _,
-    dialog::{DialogClose, DialogFooter},
+    IndexPath, Sizable as _, WindowExt as _,
     input::InputEvent,
-    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
+    menu::{PopupMenu, PopupMenuItem},
+    select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState},
 };
 use skaf_sheets_engine::{
     CellAlignment, HorizontalAlign as H, TextOrientation, VerticalAlign as V,
 };
-use ui::{Button, InputState, action_button, col, icon, row};
+use ui::{InputState, action_button, col, icon, row};
 
 use super::{FormatChoice, SheetFormatting, flyout};
 
@@ -60,6 +60,28 @@ const VERTICAL: [(&str, V); 3] = [
     ("Middle", V::Center),
     ("Bottom", V::Bottom),
 ];
+
+const WRAP: [(&str, bool); 2] = [("Off", false), ("On", true)];
+
+#[derive(Clone, Copy)]
+struct AlignmentChoice<T> {
+    label: &'static str,
+    value: T,
+}
+
+impl<T: Copy + PartialEq + 'static> SelectItem for AlignmentChoice<T> {
+    type Value = T;
+
+    fn value(&self) -> &T {
+        &self.value
+    }
+
+    fn title(&self) -> SharedString {
+        self.label.into()
+    }
+}
+
+type AlignmentSelect<T> = SelectState<SearchableVec<AlignmentChoice<T>>>;
 
 /// A missing value represents a mixed selection or a field omitted from an edit.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -160,7 +182,9 @@ impl SheetFormatting {
         let target = self.target.clone();
         let initial = self.mixed.alignment;
         let c = self.c;
-        let fields = Rc::new(Cell::new(initial));
+        let horizontal = alignment_select(&HORIZONTAL, initial.horizontal, w, cx);
+        let vertical = alignment_select(&VERTICAL, initial.vertical, w, cx);
+        let wrap = alignment_select(&WRAP, initial.wrap_text, w, cx);
         let stacked = Rc::new(Cell::new(
             initial.orientation == Some(TextOrientation::Vertical),
         ));
@@ -174,6 +198,7 @@ impl SheetFormatting {
             cx,
         );
         w.open_dialog(cx, move |dialog, w, cx| {
+            let compact = w.viewport_size().width < px(380.);
             let (indent_value, invalid_indent) = read_number::<u8>(indent.read(cx).value().trim());
             let (degree_value, invalid_angle) = read_number::<i8>(degrees.read(cx).value().trim());
             let is_stacked = stacked.get();
@@ -186,9 +211,23 @@ impl SheetFormatting {
                 degree_value.map(TextOrientation::Degrees)
             };
             let draft = AlignmentFields {
+                horizontal: horizontal
+                    .read(cx)
+                    .selected_value()
+                    .copied()
+                    .or(initial.horizontal),
+                vertical: vertical
+                    .read(cx)
+                    .selected_value()
+                    .copied()
+                    .or(initial.vertical),
+                wrap_text: wrap
+                    .read(cx)
+                    .selected_value()
+                    .copied()
+                    .or(initial.wrap_text),
                 indent: indent_value,
                 orientation,
-                ..fields.get()
             };
             let changes = draft.changes_since(initial);
             let apply_target = target.clone();
@@ -196,50 +235,47 @@ impl SheetFormatting {
             let toggle_degrees = degrees.clone();
             let body = col()
                 .id("sheets-alignment-settings")
-                .max_h((w.viewport_size().height - px(160.)).max(px(80.)))
-                .overflow_y_scroll()
+                .text_size(px(14.))
                 .gap_3()
                 .child(
                     row()
                         .gap_3()
+                        .when(compact, |row| row.flex_col().items_stretch())
                         .child(choice_field(
                             "sheets-alignment-horizontal",
                             "Horizontal",
-                            &HORIZONTAL,
-                            fields.clone(),
-                            |f| f.horizontal,
-                            |f, v| f.horizontal = Some(v),
+                            &horizontal,
+                            initial.horizontal,
                         ))
                         .child(choice_field(
                             "sheets-alignment-vertical",
                             "Vertical",
-                            &VERTICAL,
-                            fields.clone(),
-                            |f| f.vertical,
-                            |f, v| f.vertical = Some(v),
+                            &vertical,
+                            initial.vertical,
                         )),
                 )
                 .child(
                     row()
                         .gap_3()
+                        .when(compact, |row| row.flex_col().items_stretch())
                         .child(field(
                             "Indent",
                             ui::field(&indent, invalid_indent, |input| {
                                 ui::input_height(input.aria_label("Indent"), px(32.))
-                            }),
+                            })
+                            .m(px(-ui::FIELD_GUTTER)),
                         ))
                         .child(choice_field(
                             "sheets-alignment-wrap",
                             "Wrap text",
-                            &[("Off", false), ("On", true)],
-                            fields.clone(),
-                            |f| f.wrap_text,
-                            |f, v| f.wrap_text = Some(v),
+                            &wrap,
+                            initial.wrap_text,
                         )),
                 )
                 .child(
                     row()
                         .gap_3()
+                        .when(compact, |row| row.flex_col().items_stretch())
                         .child(field(
                             "Angle (degrees)",
                             ui::field(&degrees, invalid_angle, |input| {
@@ -247,9 +283,11 @@ impl SheetFormatting {
                                     input.aria_label("Angle in degrees").disabled(is_stacked),
                                     px(32.),
                                 )
-                            }),
+                            })
+                            .m(px(-ui::FIELD_GUTTER)),
                         ))
-                        .child(
+                        .child(field(
+                            "Orientation",
                             action_button(
                                 "sheets-alignment-stacked",
                                 "Vertical text",
@@ -266,12 +304,9 @@ impl SheetFormatting {
                             )
                             .outline()
                             .selected(is_stacked)
-                            .child(icon("text-vertical", 16.))
-                            .child("Vertical text")
-                            .mt(px(21.))
-                            .h(px(32.))
-                            .flex_1(),
-                        ),
+                            .w_full()
+                            .labeled("text-vertical", "Vertical text"),
+                        )),
                 )
                 .when(invalid_indent || invalid_angle, |body| {
                     body.child(
@@ -285,39 +320,28 @@ impl SheetFormatting {
                             }),
                     )
                 });
-            dialog
-                .title("Format Cell Alignment")
-                .centered()
-                .width(px(402.))
-                .child(body)
-                .footer(
-                    DialogFooter::new()
-                        .child(
-                            div()
-                                .w(px(80.))
-                                .child(DialogClose::new().trigger(|button| button.label("Cancel"))),
-                        )
-                        .child(
-                            action_button("sheets-alignment-apply", "Apply", move |_, w, cx| {
-                                w.close_dialog(cx);
-                                apply_target.apply(
-                                    Arc::new(move |style| changes.apply(&mut style.alignment)),
-                                    w,
-                                    cx,
-                                );
-                            })
-                            .debug_selector(|| "sheets-alignment-apply".into())
-                            .primary()
-                            .w(px(80.))
-                            .h(px(32.))
-                            .enabled(
-                                changes != AlignmentFields::default()
-                                    && !invalid_indent
-                                    && !invalid_angle,
-                            )
-                            .child("Apply"),
-                        ),
-                )
+            let primary = action_button("sheets-alignment-apply", "Apply", move |_, w, cx| {
+                w.close_dialog(cx);
+                apply_target.apply(
+                    Arc::new(move |style| changes.apply(&mut style.alignment)),
+                    w,
+                    cx,
+                );
+            })
+            .debug_selector(|| "sheets-alignment-apply".into())
+            .primary()
+            .enabled(changes != AlignmentFields::default() && !invalid_indent && !invalid_angle)
+            .labeled("", "Apply");
+            ui::dialog::form(
+                dialog,
+                "format-cell-alignment",
+                "Format Cell Alignment",
+                body,
+                primary,
+                c,
+            )
+            .width(px(402.))
+            .overlay_closable(true)
         });
     }
 }
@@ -364,50 +388,46 @@ fn field(label: &'static str, control: impl IntoElement) -> Div {
         .child(control)
 }
 
+fn alignment_select<T: Copy + PartialEq + 'static>(
+    options: &'static [(&'static str, T)],
+    initial: Option<T>,
+    w: &mut Window,
+    cx: &mut App,
+) -> Entity<AlignmentSelect<T>> {
+    let selected = options
+        .iter()
+        .position(|&(_, value)| Some(value) == initial)
+        .map(IndexPath::new);
+    let items: Vec<_> = options
+        .iter()
+        .map(|&(label, value)| AlignmentChoice { label, value })
+        .collect();
+    let select = cx.new(|cx| SelectState::new(SearchableVec::new(items), selected, w, cx));
+    cx.subscribe(&select, |_, _: &SelectEvent<_>, cx| cx.refresh_windows())
+        .detach();
+    select
+}
+
 fn choice_field<T: Copy + PartialEq + 'static>(
     id: &'static str,
     label: &'static str,
-    options: &'static [(&'static str, T)],
-    fields: Rc<Cell<AlignmentFields>>,
-    get: fn(AlignmentFields) -> Option<T>,
-    set: fn(&mut AlignmentFields, T),
+    select: &Entity<AlignmentSelect<T>>,
+    initial: Option<T>,
 ) -> Div {
-    let current = get(fields.get());
-    let value = options
-        .iter()
-        .find_map(|&(label, value)| (Some(value) == current).then_some(label));
     field(
         label,
-        Button::new(id, label)
-            .outline()
-            .justify_between()
-            .w_full()
-            .h(px(32.))
-            .child(
-                div()
-                    .truncate()
-                    .child(value.unwrap_or(if current.is_some() {
-                        "From workbook"
-                    } else {
-                        "Mixed"
-                    })),
-            )
-            .child(icon("chevron-down", 11.))
-            .dropdown_menu(move |mut menu, _, _| {
-                for &(label, value) in options {
-                    let fields = fields.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(label)
-                            .checked(Some(value) == current)
-                            .on_click(move |_, w, _| {
-                                let mut next = fields.get();
-                                set(&mut next, value);
-                                fields.set(next);
-                                w.refresh();
-                            }),
-                    );
-                }
-                menu
-            }),
+        div().debug_selector(move || id.into()).h(px(32.)).child(
+            Select::new(select)
+                .id(id)
+                .accessibility_label(label)
+                .placeholder(if initial.is_some() {
+                    "From workbook"
+                } else {
+                    "Mixed"
+                })
+                .small()
+                .h(px(32.))
+                .w_full(),
+        ),
     )
 }

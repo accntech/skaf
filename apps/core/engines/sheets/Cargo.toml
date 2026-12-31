@@ -11,12 +11,16 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+calamine = "0.41"
+compound = { version = "0.1.0", path = "../../crates/compound" }
 formats.workspace = true
 gridcraft-engine = { git = "https://github.com/storytold/gridcraft", rev = "fc9fd456b70041e7beced6d295085b83349c3ea3" }
 opc = { version = "0.1.0", path = "../../crates/opc" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+time = { version = "0.3.55", features = ["formatting", "parsing"] }
+uuid = { version = "1", features = ["v4"] }
 xml-tree = { version = "0.1.0", path = "../../crates/xml-tree" }
 
 [dev-dependencies]

@@ -7,9 +7,13 @@ use crate::{Error, MAX_WORKBOOK_BYTES, Workbook};
 use style::CellStyle;
 use style_writer::{STYLES_TYPE, StyleWriter, starter_styles};
 
+pub(crate) mod comments;
 mod formula;
+mod formula_references;
+pub use formula_references::{FormulaReference, FormulaReferenceKind, FormulaReferenceSyntax, formula_reference_spans};
 mod grid;
 pub mod session;
+mod sheet_names;
 pub mod style;
 mod style_writer;
 
@@ -39,6 +43,11 @@ type CellEdits = BTreeMap<Coord, SavedCell>;
 struct SavedCell {
     value: Option<StoredValue>,
     style: Option<u32>,
+}
+
+enum StyleTarget {
+    Cell(formula::Address),
+    Column(usize, u32),
 }
 
 /// Copy an A1 formula between zero-based (row, column) positions. Relative
@@ -224,9 +233,11 @@ impl<'a> WorkbookEditor<'a> {
 #[derive(Debug)]
 struct Parts {
     date_1904: bool,
+    structure_locked: bool,
     main: String,
     extension: &'static str,
     sheets: Vec<Option<String>>,
+    visibility: Vec<session::SheetVisibility>,
     shared_strings: Option<String>,
     styles: Option<String>,
     theme: Option<String>,
@@ -276,6 +287,11 @@ impl Parts {
             return Err(Error::Edit("Worksheet order does not match the workbook."));
         }
         let mut seen = HashSet::new();
+        let visibility = entries.iter().map(|entry| match entry.attr("state") {
+            Some("hidden") => session::SheetVisibility::Hidden,
+            Some("veryHidden") => session::SheetVisibility::VeryHidden,
+            _ => session::SheetVisibility::Visible,
+        }).collect();
         let mut sheets = Vec::with_capacity(entries.len());
         for entry in entries {
             let relation = entry
@@ -356,9 +372,15 @@ impl Parts {
                 book.child("x:workbookPr").and_then(|e| e.attr("date1904")),
                 Some("1" | "true")
             ),
+            structure_locked: matches!(
+                book.child("x:workbookProtection")
+                    .and_then(|el| el.attr("lockStructure")),
+                Some("1" | "true")
+            ),
             main,
             extension,
             sheets,
+            visibility,
             shared_strings,
             styles,
             theme,
@@ -370,20 +392,28 @@ impl Parts {
         &self,
         bytes: &[u8],
         mut changes: BTreeMap<usize, CellEdits>,
-        styles: impl Iterator<Item = (formula::Address, u32, Option<&'a CellStyle>, &'a CellStyle)>,
+        styles: impl Iterator<Item = (StyleTarget, u32, Option<&'a CellStyle>, &'a CellStyle)>,
         layouts: &BTreeMap<usize, std::sync::Arc<style::SheetLayout>>,
+        tab_colors: &BTreeMap<usize, Option<u32>>,
+        visibility: &BTreeMap<usize, session::SheetVisibility>,
         added_sheets: &[String],
+        renamed_sheets: &[(&str, &str)],
+        order: Option<&session::SheetOrder>,
         refresh_formulas: bool,
+        comment_parts: &comments::PartEdits,
+        table_parts: impl Iterator<Item = (String, Vec<u8>)>,
+        inherits_column: impl Fn(formula::Address) -> bool,
         result: impl Fn(formula::Address) -> Option<formula::Scalar>,
     ) -> Result<Vec<u8>, Error> {
         let mut package = LazyPackage::open(bytes, &PACKAGE_LIMITS)?;
-        let mut replacements = BTreeMap::new();
+        let mut replacements: BTreeMap<_, _> = table_parts.collect();
         let mut additions = BTreeMap::new();
-        let mut recalculate = false;
+        let mut recalculate = !replacements.is_empty();
         let mut formula_changed = false;
         let mut removed_shared_reference = false;
         let empty = CellEdits::new();
         let mut styles = styles.peekable();
+        let mut column_styles = BTreeMap::<usize, BTreeMap<u32, u32>>::new();
         let mut new_styles = None;
         let dir = self.main.rsplit_once('/').map_or("", |(prefix, _)| prefix);
         if styles.peek().is_some() {
@@ -403,9 +433,16 @@ impl Parts {
                 starter_styles(namespace)
             };
             let mut writer = StyleWriter::new(root);
-            for ((sheet, row, column), id, base, style) in styles {
+            for (target, id, base, style) in styles {
                 let style_id = writer.apply(id, base.unwrap_or(&CellStyle::default()), style);
-                changes.entry(sheet).or_default().entry((row, column)).or_default().style = Some(style_id);
+                match target {
+                    StyleTarget::Cell((sheet, row, column)) => {
+                        changes.entry(sheet).or_default().entry((row, column)).or_default().style = Some(style_id);
+                    }
+                    StyleTarget::Column(sheet, column) => {
+                        column_styles.entry(sheet).or_default().insert(column, style_id);
+                    }
+                }
             }
             if let Some(part) = &self.styles {
                 replacements.insert(opc::normalize(part), writer.finish());
@@ -421,26 +458,60 @@ impl Parts {
                 }
             }
         }
+        for (&sheet, columns) in &column_styles {
+            if let Some(edits) = changes.get_mut(&sheet) {
+                for (&(row, column), edit) in edits {
+                    if edit.style.is_none()
+                        && !matches!(edit.value, None | Some(StoredValue::Blank))
+                        && let Some(&id) = columns.get(&column)
+                        && inherits_column((sheet, row, column))
+                    {
+                        edit.style = Some(id);
+                    }
+                }
+            }
+        }
         for (index, part) in self.sheets.iter().enumerate() {
             let Some(part) = part else {
                 continue;
             };
             let layout = layouts.get(&index);
-            if !refresh_formulas && !changes.contains_key(&index) && layout.is_none() {
+            let columns = column_styles.get(&index);
+            let tab_color = tab_colors.get(&index);
+            let grid_changed = refresh_formulas || changes.contains_key(&index)
+                || layout.is_some() || columns.is_some();
+            if !grid_changed && tab_color.is_none() && renamed_sheets.is_empty() {
                 continue;
             }
             let (mut original, canonical) = trees(&mut package, part)?;
-            let edits = changes.get(&index).unwrap_or(&empty);
-            let outcome = grid::rewrite(&mut original, &canonical, edits, refresh_formulas, |(row, col)| {
-                result((index, row, col))
-            })?;
-            recalculate |= outcome.formulas;
-            formula_changed |= outcome.formula_changed;
-            removed_shared_reference |= outcome.removed_shared_reference;
+            let mut changed = !renamed_sheets.is_empty()
+                && sheet_names::rewrite_elements(&mut original, renamed_sheets);
+            if grid_changed {
+                let edits = changes.get(&index).unwrap_or(&empty);
+                let outcome = grid::rewrite(
+                    &mut original, &canonical, edits, refresh_formulas,
+                    |(row, column)| {
+                        let id = *columns?.get(&column)?;
+                        inherits_column((index, row, column)).then_some(id)
+                    },
+                    |(row, column)| result((index, row, column)),
+                )?;
+                recalculate |= outcome.formulas;
+                formula_changed |= outcome.formula_changed;
+                removed_shared_reference |= outcome.removed_shared_reference;
+                changed |= outcome.changed;
+            }
             if let Some(layout) = layout {
                 grid::write_merges(&mut original, &layout.merges);
             }
-            if outcome.changed || layout.is_some() {
+            if let Some(columns) = columns {
+                grid::write_column_styles(&mut original, columns);
+            }
+            if let Some(&color) = tab_color {
+                grid::write_tab_color(&mut original, color);
+                changed = true;
+            }
+            if changed || layout.is_some() || columns.is_some() {
                 replacements.insert(opc::normalize(part), opc::encode_xml(&original));
             }
         }
@@ -556,7 +627,7 @@ impl Parts {
                 if !edits.is_empty() {
                     let raw = opc::encode_xml(&sheet_xml);
                     let (mut orig, canon) = opc::editable_xml(&part_path, &raw, &NAMES)?;
-                    let outcome = grid::rewrite(&mut orig, &canon, edits, refresh_formulas, |(row, col)| {
+                    let outcome = grid::rewrite(&mut orig, &canon, edits, refresh_formulas, |_| None, |(row, col)| {
                         result((sheet_index, row, col))
                     })?;
                     recalculate |= outcome.formulas;
@@ -564,6 +635,12 @@ impl Parts {
                 }
                 if let Some(layout) = layouts.get(&sheet_index) {
                     grid::write_merges(&mut sheet_xml, &layout.merges);
+                }
+                if let Some(columns) = column_styles.get(&sheet_index) {
+                    grid::write_column_styles(&mut sheet_xml, columns);
+                }
+                if let Some(&color) = tab_colors.get(&sheet_index) {
+                    grid::write_tab_color(&mut sheet_xml, color);
                 }
                 additions.insert(part_path.clone(), opc::encode_xml(&sheet_xml));
                 new_parts.push((name.clone(), rel_id, part_path));
@@ -597,15 +674,64 @@ impl Parts {
                 );
             }
         }
-        if recalculate || !new_parts.is_empty() {
+        if recalculate || !new_parts.is_empty() || order.is_some() || !renamed_sheets.is_empty() || !visibility.is_empty() {
             let (mut book, canonical) = trees(&mut package, &self.main)?;
+            if !renamed_sheets.is_empty() {
+                if let Some(sheets) = book.elements_mut().find(|element| element.is(Local("sheets"))) {
+                    for sheet in sheets.elements_mut().filter(|element| element.is(Local("sheet"))) {
+                        if let Some((_, new)) = renamed_sheets.iter().find(|(old, _)| sheet.attr("name") == Some(*old)) {
+                            sheet.set_attr("name", *new);
+                        }
+                    }
+                }
+                sheet_names::rewrite_elements(&mut book, renamed_sheets);
+            }
             if !new_parts.is_empty() {
                 append_workbook_sheets(&mut book, &canonical, &new_parts)?;
             }
-            if recalculate {
+            if !visibility.is_empty() {
+                let sheets = book.elements_mut().find(|child| child.is(Local("sheets")))
+                    .ok_or(Error::Edit("Workbook sheets list is missing."))?;
+                for (index, sheet) in sheets.elements_mut().filter(|sheet| sheet.is(Local("sheet"))).enumerate() {
+                    match visibility.get(&index) {
+                        Some(session::SheetVisibility::Visible) => { sheet.remove_attr("state"); }
+                        Some(session::SheetVisibility::Hidden) => { sheet.set_attr("state", "hidden"); }
+                        Some(session::SheetVisibility::VeryHidden) => { sheet.set_attr("state", "veryHidden"); }
+                        None => {}
+                    }
+                }
+            }
+            if let Some(order) = order {
+                reorder_workbook_sheets(&mut book, &canonical, order)?;
+            }
+            if recalculate || order.is_some() || !renamed_sheets.is_empty() {
                 mark_for_recalculation(&mut book, &canonical);
             }
+            if !visibility.is_empty() {
+                show_visible_sheet(&mut book);
+            }
             replacements.insert(opc::normalize(&self.main), opc::encode_xml(&book));
+        }
+        if !renamed_sheets.is_empty()
+            && let Some(types) = package.read_limited("[Content_Types].xml", 2 << 20)?
+        {
+            let types = opc::ContentTypes::parse(&types);
+            let parts = package.names().into_iter().filter(|part| matches!(types.of(part),
+                Some("application/vnd.openxmlformats-officedocument.drawingml.chart+xml"
+                    | "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"
+                    | "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml")
+            )).map(str::to_owned).collect::<Vec<_>>();
+            for part in parts {
+                let key = opc::normalize(&part);
+                let mut tree = if let Some(bytes) = replacements.get(&key) {
+                    opc::editable_xml(&part, bytes, &NAMES)?.0
+                } else {
+                    trees(&mut package, &part)?.0
+                };
+                if sheet_names::rewrite_elements(&mut tree, renamed_sheets) {
+                    replacements.insert(key, opc::encode_xml(&tree));
+                }
+            }
         }
         if removed_shared_reference {
             let part = self
@@ -620,6 +746,7 @@ impl Parts {
                 replacements.insert(opc::normalize(part), opc::encode_xml(&strings));
             }
         }
+        comment_parts.write_to_package(&mut package, &mut replacements, &mut additions)?;
         let bytes =
             opc::rewrite_parts_with_additions(bytes, &PACKAGE_LIMITS, replacements, additions)?;
         if bytes.len() > MAX_WORKBOOK_BYTES {
@@ -734,6 +861,23 @@ fn workbook_rels_path(part: &str) -> String {
     }
 }
 
+fn show_visible_sheet(book: &mut El) {
+    let Some(sheets) = book.child(Local("sheets")) else { return };
+    let visible: Vec<_> = sheets.elements().filter(|el| el.is(Local("sheet")))
+        .map(|sheet| !matches!(sheet.attr("state"), Some("hidden" | "veryHidden")))
+        .collect();
+    let Some(first) = visible.iter().position(|visible| *visible) else { return };
+    let Some(views) = book.elements_mut().find(|el| el.is(Local("bookViews"))) else { return };
+    for view in views.elements_mut().filter(|el| el.is(Local("workbookView"))) {
+        for attr in ["activeTab", "firstSheet"] {
+            let position = view.attr(attr).and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+            if visible.get(position) != Some(&true) {
+                view.set_attr(attr, first.to_string());
+            }
+        }
+    }
+}
+
 fn append_workbook_sheets(
     book: &mut El,
     canonical: &El,
@@ -769,6 +913,67 @@ fn append_workbook_sheets(
         sheets_el.children.push(el.into());
     }
     Ok(())
+}
+
+fn reorder_workbook_sheets(
+    book: &mut El,
+    canonical: &El,
+    order: &session::SheetOrder,
+) -> Result<(), Error> {
+    for (node, canonical) in book.children.iter_mut().zip(&canonical.children) {
+        let (Node::El(node), Node::El(canonical)) = (node, canonical) else {
+            continue;
+        };
+        match canonical.name.as_str() {
+            "x:sheets" => {
+                let mut slots: Vec<_> = node
+                    .children
+                    .iter_mut()
+                    .filter(|child| matches!(child, Node::El(el) if el.is(Local("sheet"))))
+                    .collect();
+                if slots.len() != order.by_position.len() {
+                    return Err(Error::Edit("Worksheet order does not match the workbook."));
+                }
+                let original: Vec<_> = slots.iter().map(|slot| (**slot).clone()).collect();
+                for (slot, &sheet) in slots.iter_mut().zip(&order.by_position) {
+                    **slot = original[sheet].clone();
+                }
+            }
+            "x:definedNames" => {
+                for child in &mut node.children {
+                    if let Node::El(name) = child
+                        && name.is(Local("definedName"))
+                    {
+                        remap_sheet_attribute(name, "localSheetId", None, &order.by_sheet);
+                    }
+                }
+            }
+            "x:bookViews" => {
+                for child in &mut node.children {
+                    if let Node::El(view) = child
+                        && view.is(Local("workbookView"))
+                    {
+                        remap_sheet_attribute(view, "activeTab", Some("0"), &order.by_sheet);
+                        remap_sheet_attribute(view, "firstSheet", None, &order.by_sheet);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn remap_sheet_attribute(el: &mut El, attribute: &str, default: Option<&str>, positions: &[usize]) {
+    if let Some(sheet) = el
+        .attr(attribute)
+        .or(default)
+        .and_then(|s| s.parse::<usize>().ok())
+        && let Some(&position) = positions.get(sheet)
+        && position != sheet
+    {
+        el.set_attr(attribute, position.to_string());
+    }
 }
 
 fn mark_for_recalculation(book: &mut El, canonical: &El) {

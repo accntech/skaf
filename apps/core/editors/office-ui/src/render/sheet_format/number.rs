@@ -279,7 +279,7 @@ impl SheetFormatting {
                 if !unchanged && let Some(code) = &code {
                     apply_target.apply(set_code(code.clone()), w, cx);
                 } else {
-                    apply_target.restore_grid_focus(w, cx);
+                    apply_target.restore_focus(w, cx);
                 }
             };
             let confirm = apply.clone();

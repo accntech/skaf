@@ -1,31 +1,67 @@
 use std::{cell::{Cell, RefCell}, collections::{HashMap, HashSet}, rc::Rc, time::Duration};
+use std::ops::RangeInclusive;
 
 use desktop_shell::controls::{PAGE_TOOLBAR_HEIGHT, flyout, property_section, section_list};
+use desktop_shell::motion;
+use desktop_shell::sidebar::{Sidebar, Widths};
 use gpui::{prelude::*, *};
 use gpui_component::{
-    Side, Sizable as _,
+    ActiveTheme as _, Icon, Side, Sizable as _,
     command::{Command, CommandItem, CommandState},
-    input::{Enter, InputEvent, Textarea},
+    input::{Enter, Input, InputEvent, Textarea},
     live_region::LiveRegion,
-    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
+    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem},
     popover::Popover,
     slider::{Slider, SliderEvent, SliderState},
 };
-use skaf_sheets_engine::{CellState, MergeMode, WorkbookSession};
+use skaf_sheets_engine::{CellState, MergeMode, SheetVisibility, WorkbookSession};
 use ui::{Button, Colors, InputState, action_button, col, icon, row, spacer};
+use ui::surface::{SegmentEdge, SurfaceExt as _};
 
-use super::grid::{SheetGrid, excel_accent};
-use super::ranges::{CellRange, FillDirection};
+use super::grid::SheetGrid;
+use super::ranges::{CellRange, CopyOutline, FillDirection};
+use super::references::reference_text_color;
 use super::sheet_format::{BorderInk, RecentFormatting, SheetFormatting, colors::ColorPickerState};
-use super::{OfficeView, WorkspaceWidths, short_text};
+use super::{OfficeView, SHEET_BACKGROUND, SHEET_FOREGROUND, WorkspaceWidths, short_text};
 use crate::document::{CellKind, Edits, Kind, Target, column_label};
+
+mod navigator;
+mod tab_drag;
+mod tab_menu;
+use navigator::NavigatorTarget;
+use tab_drag::SheetTabDragState;
+use tab_menu::SheetRename;
+#[cfg(test)]
+mod formula_bar_tests;
+#[cfg(test)]
+mod merge_menu_tests;
+#[cfg(test)]
+mod navigator_tests;
+#[cfg(test)]
+mod sidebar_tests;
 
 const MIN_ZOOM: f32 = 10.;
 const MAX_ZOOM: f32 = 400.;
 const MATCH_LIMIT: usize = 100;
 const FUNCTION_PAGE: usize = 40;
 const COMPACT_DOCK_WIDTH: f32 = 626.;
+const MIN_SHEET_CANVAS_WIDTH: f32 = 210.;
+const MIN_WORKBOOK_WIDTH: f32 = 132.;
+const MAX_WORKBOOK_WIDTH: f32 = 400.;
+const MIN_SHEET_TOOLS_WIDTH: f32 = 208.;
+const MAX_SHEET_TOOLS_WIDTH: f32 = 480.;
+const SIDEBAR_TRANSITION_MS: u64 = 195;
+const NAVIGATION_GUTTER: Pixels = px(10.);
+const NAVIGATION_ROW_INSET: Pixels = px(9.);
 const SHEET_COMMANDS_WIDTH: Pixels = px(1080.);
+const FORMULA_BAR_MIN: Pixels = px(32.);
+const FORMULA_BAR_DEFAULT_EXPANDED: Pixels = px(72.);
+const FORMULA_BAR_MAX: Pixels = px(152.);
+const FORMULA_BAR_STEP: Pixels = px(16.);
+const FORMULA_BAR_PADDING: Pixels = px(4.);
+const FORMULA_FIELD_RADIUS: Pixels = px(4.);
+const MIN_ACTIVE_TAB_WIDTH: Pixels = px(80.);
+const MAX_SHEET_TAB_WIDTH: Pixels = px(230.);
 const CELL_TYPES: [(CellKind, &str, &str); 3] = [
     (CellKind::Text, "Text", "office-text"),
     (CellKind::Number, "Number", "office-number"),
@@ -34,6 +70,32 @@ const CELL_TYPES: [(CellKind, &str, &str); 3] = [
 
 type Position = (usize, u32, u32);
 type SearchResults = Vec<(Position, String)>;
+
+fn selected_sheet_tab_surface(color: Option<Rgba>, edge: Rgba) -> Canvas<()> {
+    let paper = rgb(SHEET_BACKGROUND);
+    let fill = color.map_or_else(
+        || paper.into(),
+        |color| {
+            linear_gradient(
+                180.,
+                linear_color_stop(paper, 0.4),
+                linear_color_stop(paper.blend(color.alpha(0.55)), 1.),
+            )
+        },
+    );
+    ui::surface::bottom_tab(px(6.), fill, edge)
+}
+
+fn sheet_tab_color_rule(color: Rgba) -> Div {
+    div()
+        .absolute()
+        .left(px(6.))
+        .right(px(6.))
+        .bottom_0()
+        .h(px(2.))
+        .rounded(px(1.))
+        .bg(color)
+}
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum SheetPanel {
@@ -68,30 +130,49 @@ struct CommandChecks {
     reasons: HashMap<SheetTool, Option<SharedString>>,
 }
 
+#[derive(Clone, Copy)]
+struct FormulaResize {
+    start_y: Pixels,
+    height: Pixels,
+    touch_origin: Option<Point<Pixels>>,
+}
+
 pub(crate) struct SheetsChrome {
     navigation_query: Entity<InputState>,
+    navigation_highlight: Option<NavigatorTarget>,
+    navigation_scroll: ScrollHandle,
     query: Entity<InputState>,
     zoom_slider: Entity<SliderState>,
     zoom_input: Option<Entity<InputState>>,
     tabs: ScrollHandle,
     tabs_scroll_state: Rc<Cell<(bool, bool)>>,
+    tab_drag: SheetTabDragState,
+    rename: Option<SheetRename>,
+    pub(crate) worksheet_group: Option<RangeInclusive<usize>>,
+    tab_color_high_contrast: Rc<Cell<bool>>,
     picker: Entity<CommandState>,
     collapsed_groups: HashSet<&'static str>,
     expanded_function: Option<usize>,
     visible_functions: usize,
     panel: SheetPanel,
+    sidebar_widths: Widths,
     compact_dock: Option<SheetDock>,
+    rendered_dock: Cell<Option<SheetDock>>,
     command_checks: RefCell<CommandChecks>,
     pub(super) format_selection: RefCell<Option<super::sheet_format::FormatSelection>>,
     pub(super) recent_formatting: RecentFormatting,
     pub(super) border_ink: BorderInk,
     pub(super) color_picker: ColorPickerState,
+    pub(super) copy_outline: Option<CopyOutline>,
     search_task: Option<Task<()>>,
     results: SearchResults,
     pending: bool,
     focus: bool,
     focus_inspector: bool,
-    formula_expanded: bool,
+    formula_bar_height: Pixels,
+    formula_expanded_height: Pixels,
+    formula_resize_focus: FocusHandle,
+    formula_resize_origin: Option<FormulaResize>,
     input_wrap: bool,
     pub(crate) gridlines: bool,
     pub(crate) zoom: f32,
@@ -101,7 +182,7 @@ pub(crate) struct SheetsChrome {
 impl SheetsChrome {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<OfficeView>) -> Self {
         let navigation_query =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Sheets or ranges"));
+            cx.new(|cx| InputState::new(window, cx).placeholder("Find sheets or ranges"));
         let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search sheet tools"));
         let zoom_slider = cx.new(|_| {
             SliderState::new()
@@ -110,8 +191,18 @@ impl SheetsChrome {
                 .step(1.)
                 .default_value(100.)
         });
-        cx.observe(&navigation_query, |_, _, cx| cx.notify())
-            .detach();
+        cx.subscribe(&navigation_query, |view, _, event, cx| match event {
+            InputEvent::Change => {
+                view.sheets.navigation_highlight = None;
+                view.sheets.navigation_scroll.set_offset(point(px(0.), px(0.)));
+                cx.notify();
+            }
+            InputEvent::Blur if view.sheets.navigation_highlight.take().is_some() => {
+                cx.notify();
+            }
+            _ => {}
+        })
+        .detach();
         cx.subscribe_in(&query, window, |view, _, event, window, cx| match event {
             InputEvent::Change if view.sheets.panel == SheetPanel::Find => {
                 view.search_workbook(window, cx)
@@ -138,28 +229,40 @@ impl SheetsChrome {
         .detach();
         Self {
             navigation_query,
+            navigation_highlight: None,
+            navigation_scroll: ScrollHandle::new(),
             query,
             zoom_slider,
             zoom_input: None,
             tabs: ScrollHandle::new(),
             tabs_scroll_state: Rc::new(Cell::new((false, false))),
+            tab_drag: SheetTabDragState::default(),
+            rename: None,
+            worksheet_group: None,
+            tab_color_high_contrast: Rc::new(Cell::new(false)),
             picker: cx.new(|cx| CommandState::new(window, cx)),
             collapsed_groups: HashSet::from(["sheets-tools-format"]),
             expanded_function: None,
             visible_functions: FUNCTION_PAGE,
             panel: SheetPanel::Tools,
+            sidebar_widths: Widths::default(),
             compact_dock: None,
+            rendered_dock: Cell::new(None),
             command_checks: RefCell::default(),
             format_selection: RefCell::default(),
             recent_formatting: RecentFormatting::default(),
             border_ink: BorderInk::default(),
             color_picker: ColorPickerState::default(),
+            copy_outline: None,
             search_task: None,
             results: Vec::new(),
             pending: false,
             focus: false,
             focus_inspector: false,
-            formula_expanded: false,
+            formula_bar_height: FORMULA_BAR_MIN,
+            formula_expanded_height: FORMULA_BAR_DEFAULT_EXPANDED,
+            formula_resize_focus: cx.focus_handle().tab_stop(true),
+            formula_resize_origin: None,
             input_wrap: true,
             gridlines: true,
             zoom: 100.,
@@ -171,12 +274,10 @@ impl SheetsChrome {
         self.color_picker.focused_input(window, cx) || [&self.navigation_query, &self.query]
             .into_iter()
             .chain(self.zoom_input.as_ref())
+            .chain(self.rename.as_ref().map(|rename| &rename.input))
             .any(|input| input.read(cx).focus_handle(cx).is_focused(window))
     }
 
-    pub(crate) fn reveal_tab(&self, index: usize) {
-        self.tabs.scroll_to_item(index);
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -184,6 +285,7 @@ pub enum SheetTool {
     Redo,
     Copy,
     Paste,
+    FormatPainter,
     Clear,
     FillDown,
     FillRight,
@@ -209,7 +311,7 @@ impl SheetTool {
 
     pub const PALETTE: &'static [Self] = &[
         Self::AutoSum, Self::MergeCenter, Self::MergeAcross, Self::MergeCells, Self::UnmergeCells,
-        Self::Copy, Self::Paste, Self::Clear,
+        Self::Copy, Self::Paste, Self::FormatPainter, Self::Clear,
         Self::FillDown, Self::FillRight, Self::Find, Self::Workbook, Self::Address,
         Self::Cell, Self::Audit, Self::Functions, Self::Gridlines, Self::Zoom,
     ];
@@ -219,6 +321,7 @@ impl SheetTool {
             Self::Redo => "Redo",
             Self::Copy => "Copy",
             Self::Paste => "Paste Values",
+            Self::FormatPainter => "Format Painter",
             Self::Clear => "Clear Contents",
             Self::FillDown => "Fill Down",
             Self::FillRight => "Fill Right",
@@ -254,6 +357,7 @@ impl SheetTool {
             Self::Redo => "redo-2",
             Self::Copy => "copy",
             Self::Paste => "clipboard",
+            Self::FormatPainter => "paint-brush",
             Self::Clear => "eraser",
             Self::FillDown => "arrow-down",
             Self::FillRight => "arrow-right",
@@ -289,6 +393,8 @@ impl SheetTool {
             Self::Redo => editable && view.history.can_step(true),
             Self::Copy => !view.busy && range.is_some(),
             Self::Paste | Self::Clear => editable && range.is_some(),
+            Self::FormatPainter => editable && !view.sheets.grid.inline_active()
+                && !view.browsing_formula_sheet() && range.is_some_and(CellRange::can_drag),
             Self::FillDown => {
                 editable && range.is_some_and(|range| FillDirection::Down.fits(range))
             }
@@ -348,6 +454,7 @@ impl SheetTool {
             Self::Redo => view.step_history(true, w, cx),
             Self::Copy => view.copy_cells(w, cx),
             Self::Paste => view.paste_cells(w, cx),
+            Self::FormatPainter => view.toggle_format_painter(w, cx),
             Self::Clear => view.clear_cells(w, cx),
             Self::FillDown => view.fill_cells(FillDirection::Down, w, cx),
             Self::FillRight => view.fill_cells(FillDirection::Right, w, cx),
@@ -389,14 +496,49 @@ impl OfficeView {
         document_tab: Div,
         viewport: Size<Pixels>,
         c: Colors,
-        window: &Window,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Div {
         let compact = viewport.width < px(COMPACT_DOCK_WIDTH);
         let focused = self.sheets.focus;
         let navigation = self.sheet_navigation_visible(viewport.width);
         let inspector = self.sheet_inspector_visible_at(viewport.width);
-        let widths = WorkspaceWidths::new(viewport.width, navigation, inspector);
+        let view_id = cx.entity_id().as_u64() as usize;
+        let left_progress = motion::tween(
+            (view_id, "sheets-navigation-rail"),
+            if navigation { 1. } else { 0. },
+            SIDEBAR_TRANSITION_MS,
+            window,
+            cx,
+        );
+        let right_progress = motion::tween(
+            (view_id, "sheets-inspector-rail"),
+            if inspector { 1. } else { 0. },
+            SIDEBAR_TRANSITION_MS,
+            window,
+            cx,
+        );
+        let sidebar_space = f32::from(viewport.width) - MIN_SHEET_CANVAS_WIDTH;
+        let widths = self.sheet_sidebar_widths(viewport.width, left_progress, right_progress);
+        let left = widths.navigation * left_progress;
+        let right = widths.inspector * right_progress;
+        let dock_open = compact && (navigation || inspector);
+        let dock_progress = motion::tween(
+            (view_id, "sheets-bottom-dock"),
+            if dock_open { 1. } else { 0. },
+            SIDEBAR_TRANSITION_MS,
+            window,
+            cx,
+        );
+        // Keep the active dock's contents mounted while it slides closed.
+        if dock_open {
+            self.sheets.rendered_dock.set(self.sheets.compact_dock);
+        }
+        let canvas_width = if compact {
+            viewport.width
+        } else {
+            viewport.width - left - right
+        };
         let canvas = col()
             .flex_1()
             .min_w_0()
@@ -430,38 +572,92 @@ impl OfficeView {
                 }
             }))
             .when(!focused, |canvas| canvas.child(document_tab))
-            .child(self.sheet_formula_bar(c, window, cx))
+            .child(self.sheet_formula_bar(canvas_width, c, window, cx))
             .when_some(self.status.as_ref().filter(|(error, _)| *error), |canvas, (_, message)| {
                 canvas.child(self.sheet_command_error(message, c, cx))
             })
             .child(self.workbook(c, window, cx))
-            .child(self.sheet_tabs(names, c, cx));
-        let workspace = if compact && (navigation || inspector) {
+            .child(self.sheet_tabs(names, c, window, cx));
+        let workspace = if compact {
+            let dock_height = (viewport.height * 0.36).clamp(px(100.), px(260.));
             col()
                 .child(canvas)
-                .child(
-                    row()
-                        .items_stretch()
-                        .flex_none()
-                        .h((viewport.height * 0.36).clamp(px(100.), px(260.)))
-                        .border_t_1()
-                        .border_color(c.line)
-                        .when(navigation, |bar| {
-                            bar.child(self.sheet_navigator(names, viewport.width, c, cx))
-                        })
-                        .when(inspector, |bar| {
-                            bar.child(self.sheet_inspector(viewport.width, c, cx))
-                        }),
+                .when_some(
+                    self.sheets
+                        .rendered_dock
+                        .get()
+                        .filter(|_| dock_open || dock_progress > 0.),
+                    |workspace, dock| {
+                        let panel = match dock {
+                            SheetDock::Workbook => {
+                                self.sheet_navigator(viewport.width, c, cx)
+                            }
+                            SheetDock::Tools => self.sheet_inspector(viewport.width, c, window, cx),
+                        };
+                        workspace.child(
+                            col()
+                                .flex_none()
+                                .h(dock_height * dock_progress)
+                                .overflow_hidden()
+                                .child(
+                                    row()
+                                        .items_stretch()
+                                        .flex_none()
+                                        .h(dock_height)
+                                        .border_t_1()
+                                        .border_color(c.line)
+                                        .child(panel),
+                                ),
+                        )
+                    },
                 )
         } else {
             row()
+                .relative()
                 .items_stretch()
-                .when(navigation, |bar| {
-                    bar.child(self.sheet_navigator(names, widths.navigation, c, cx))
+                .when(navigation || left > px(0.), |workspace| {
+                    workspace.child(
+                        row()
+                            .items_stretch()
+                            .flex_none()
+                            .justify_end()
+                            .overflow_hidden()
+                            .w(left)
+                            .child(self.sheet_navigator(widths.navigation, c, cx)),
+                    )
                 })
                 .child(canvas)
-                .when(inspector, |bar| {
-                    bar.child(self.sheet_inspector(widths.inspector, c, cx))
+                .when(inspector || right > px(0.), |workspace| {
+                    workspace.child(
+                        row()
+                            .items_stretch()
+                            .flex_none()
+                            .overflow_hidden()
+                            .w(right)
+                        .child(self.sheet_inspector(widths.inspector, c, window, cx)),
+                    )
+                })
+                .when(navigation && left_progress == 1., |workspace| {
+                    workspace.child(Sidebar::Navigation.divider(
+                        "sheets-navigation-divider",
+                        left.into(),
+                        MIN_WORKBOOK_WIDTH
+                            ..=MAX_WORKBOOK_WIDTH.min(sidebar_space - f32::from(right)),
+                        c,
+                        cx,
+                        |view, width, cx| view.resize_sheet_sidebar(Sidebar::Navigation, width, cx),
+                    ))
+                })
+                .when(inspector && right_progress == 1., |workspace| {
+                    workspace.child(Sidebar::Inspector.divider(
+                        "sheets-inspector-divider",
+                        right.into(),
+                        MIN_SHEET_TOOLS_WIDTH
+                            ..=MAX_SHEET_TOOLS_WIDTH.min(sidebar_space - f32::from(left)),
+                        c,
+                        cx,
+                        |view, width, cx| view.resize_sheet_sidebar(Sidebar::Inspector, width, cx),
+                    ))
                 })
         };
         col()
@@ -469,7 +665,7 @@ impl OfficeView {
             .min_h_0()
             .overflow_hidden()
             .when(!focused, |layout| {
-                layout.child(self.sheet_toolbar(viewport, c, cx))
+                layout.child(self.sheet_toolbar(viewport, c, window, cx))
             })
             .child(
                 workspace
@@ -478,6 +674,50 @@ impl OfficeView {
                     .min_h_0(),
             )
             .child(self.sheet_status_bar(viewport.width, c, cx))
+    }
+
+    pub(crate) fn sheet_document_width(&self, width: Pixels) -> Pixels {
+        if width < px(COMPACT_DOCK_WIDTH) || self.opened.is_none() {
+            return width;
+        }
+        let left = if self.sheet_navigation_visible(width) {
+            1.
+        } else {
+            0.
+        };
+        let right = if self.sheet_inspector_visible_at(width) {
+            1.
+        } else {
+            0.
+        };
+        let widths = self.sheet_sidebar_widths(width, left, right);
+        width - widths.navigation * left - widths.inspector * right
+    }
+
+    fn sheet_sidebar_widths(&self, width: Pixels, left: f32, right: f32) -> WorkspaceWidths {
+        let defaults = WorkspaceWidths::new(width, true, true);
+        let preferred = self.sheets.sidebar_widths;
+        let budget = f32::from(width) - MIN_SHEET_CANVAS_WIDTH;
+        let navigation = preferred
+            .navigation
+            .unwrap_or_else(|| defaults.navigation.into())
+            .min(budget - MIN_SHEET_TOOLS_WIDTH * right)
+            .max(MIN_WORKBOOK_WIDTH);
+        let inspector = preferred
+            .inspector
+            .unwrap_or_else(|| defaults.inspector.into())
+            .min(budget - navigation * left)
+            .max(MIN_SHEET_TOOLS_WIDTH);
+        WorkspaceWidths {
+            navigation: px(navigation),
+            inspector: px(inspector),
+        }
+    }
+
+    fn resize_sheet_sidebar(&mut self, side: Sidebar, width: Option<f32>, cx: &mut Context<Self>) {
+        if self.sheets.sidebar_widths.set(side, width) {
+            cx.notify();
+        }
     }
 
     fn sheet_command_error(&self, message: &str, c: Colors, cx: &Context<Self>) -> Div {
@@ -500,7 +740,7 @@ impl OfficeView {
             })).tool_icon("x", "Dismiss error").size(px(22.)).flex_none())
     }
 
-    fn sheet_toolbar(&self, viewport: Size<Pixels>, c: Colors, cx: &Context<Self>) -> Div {
+    fn sheet_toolbar(&self, viewport: Size<Pixels>, c: Colors, w: &Window, cx: &Context<Self>) -> Div {
         use SheetTool::*;
 
         let width = viewport.width;
@@ -509,7 +749,7 @@ impl OfficeView {
         let show_sheet_commands = width >= SHEET_COMMANDS_WIDTH;
         let wide = width >= px(860.);
         let labels = width >= px(1500.);
-        let format = SheetFormatting::read(self, c, cx);
+        let format = SheetFormatting::read(self, c, w, cx);
         let nav = action_button(
             "office-toggle-navigation",
             "Workbook",
@@ -552,6 +792,9 @@ impl OfficeView {
         if !show_sheet_commands {
             overflow.push(&[AutoSum]);
         }
+        if !labels {
+            overflow.push(&[FormatPainter]);
+        }
         overflow.push(&[FillDown, FillRight, Clear]);
         overflow.push(&[Cell, Audit]);
         if width < px(390.) {
@@ -576,6 +819,9 @@ impl OfficeView {
         let editing = row().child(format.toolbar(viewport, merge)).when(show_sheet_commands, |bar| {
             bar.child(ui::rule(c))
                 .child(self.sheet_toolbar_button("sheets-autosum", AutoSum, cx))
+        }).when(labels, |bar| {
+            bar.child(self.sheet_toolbar_button("sheets-format-painter", FormatPainter, cx)
+                .selected(self.sheets.grid.format_painter_active()))
         }).child(div().relative().flex_none().child(more).children(format.color_overflow_popup()));
         let leading = row()
             .when(width >= px(390.), |bar| bar.child(nav).child(ui::rule(c)))
@@ -595,66 +841,6 @@ impl OfficeView {
                 .child(tools),
             wide.then(|| ui::rule(c)),
         )
-    }
-
-    fn sheet_type_dropdown(&self, width: Pixels, cx: &Context<Self>) -> AnyElement {
-        let cell = self
-            .selection
-            .filter(|target| matches!(target, Target::Cell(..)));
-        let formula = cell.is_some_and(|target| self.formula(target).is_some());
-        let enabled = self.can_edit_selected_cell() && !formula;
-        let current = self.cell_kind;
-        let value = if formula {
-            "Formula"
-        } else if cell.is_some() {
-            CELL_TYPES
-                .iter()
-                .find_map(|&(kind, label, _)| (kind == current).then_some(label))
-                .unwrap_or("Cell type")
-        } else {
-            "Cell type"
-        };
-        let width = px(if width >= px(540.) { 106. } else { 78. });
-        let label = if formula {
-            if self.can_edit_selected_cell() {
-                "Formula"
-            } else {
-                "Formula (read-only)"
-            }
-        } else {
-            "Cell type"
-        };
-        let trigger =
-            ui::chrome::toolbar_dropdown("sheets-cell-type", label, value, width, enabled)
-                .h(px(22.))
-                .text_xs();
-        if !enabled {
-            return trigger.into_any_element();
-        }
-
-        let editor = cx.weak_entity();
-        trigger
-            .dropdown_menu(move |mut menu, _, _| {
-                menu = menu
-                    .accessibility_label("Cell type")
-                    .check_side(Side::Right);
-                for (kind, label, _) in CELL_TYPES {
-                    let editor = editor.clone();
-                    menu = menu.item(PopupMenuItem::new(label).checked(kind == current).on_click(
-                        move |_, w, cx| {
-                            let _ = editor.update(cx, |view, cx| {
-                                if view.selection == cell && !view.busy {
-                                    view.cell_kind = kind;
-                                    cx.notify();
-                                    w.focus(&view.input.read(cx).focus_handle(cx), cx);
-                                }
-                            });
-                        },
-                    ));
-                }
-                menu
-            })
-            .into_any_element()
     }
 
     fn sheet_toolbar_button(
@@ -710,9 +896,10 @@ impl OfficeView {
     fn sheet_merge_menu(menu: PopupMenu, editor: &WeakEntity<Self>, cx: &App) -> PopupMenu {
         let Some(view) = editor.upgrade() else { return menu; };
         let view = view.read(cx);
-        SheetTool::MERGE_OPTIONS.into_iter().fold(menu.accessibility_label("Merge options"), |menu, tool| {
-            menu.item(view.sheet_tool_menu_item(tool, editor.clone(), cx))
-        })
+        SheetTool::MERGE_OPTIONS.into_iter().fold(
+            menu.accessibility_label("Merge options").min_w(px(210.)),
+            |menu, tool| menu.item(view.sheet_tool_menu_item(tool, editor.clone(), cx)),
+        )
     }
 
     fn sheet_toolbar_menu(
@@ -759,19 +946,33 @@ impl OfficeView {
 
     fn sheet_tool_menu_item(&self, tool: SheetTool, editor: WeakEntity<Self>, cx: &App) -> PopupMenuItem {
         let label = tool.label();
-        let item = match tool.unavailable_reason(self, cx) {
-            Some(reason) => {
-                let accessible = format!("{label}. {reason}");
-                PopupMenuItem::element(move |_, _| {
-                    col().w(px(225.)).py_1().debug_selector(|| label.to_owned())
-                        .child(label)
-                        .child(div().text_xs().child(reason.clone()))
-                }).accessibility_label(accessible)
+        let reason = tool.unavailable_reason(self, cx);
+        let item = if SheetTool::MERGE_OPTIONS.contains(&tool) {
+            PopupMenuItem::element(move |_, _| {
+                div()
+                    .flex_1()
+                    .debug_selector(|| label.to_owned())
+                    .child(label)
+            })
+            .accessibility_label(label)
+            .when_some(reason, |item, reason| {
+                item.unavailable_warning(
+                    reason,
+                    icon("triangle-alert", 14.).text_color(cx.theme().warning),
+                )
+            })
+        } else {
+            match reason {
+                Some(reason) => {
+                    let accessible = format!("{label}. {reason}");
+                    PopupMenuItem::element(move |_, _| {
+                        col().w(px(225.)).py_1().debug_selector(|| label.to_owned())
+                            .child(label)
+                            .child(div().text_xs().child(reason.clone()))
+                    }).accessibility_label(accessible)
+                }
+                None => PopupMenuItem::new(label),
             }
-            None if SheetTool::MERGE_OPTIONS.contains(&tool) => PopupMenuItem::element(move |_, _| {
-                div().debug_selector(|| label.to_owned()).child(label)
-            }).accessibility_label(label),
-            None => PopupMenuItem::new(label),
         };
         item.icon(icon(tool.symbol(), 16.))
             .disabled(!tool.enabled(self, cx))
@@ -799,24 +1000,259 @@ impl OfficeView {
         }
     }
 
-    fn sheet_formula_bar(&self, c: Colors, window: &Window, cx: &Context<Self>) -> Div {
+    fn set_formula_bar_height(&mut self, height: Pixels, cx: &mut Context<Self>) {
+        let height = height.clamp(FORMULA_BAR_MIN, FORMULA_BAR_MAX);
+        if height != self.sheets.formula_bar_height {
+            self.sheets.formula_bar_height = height;
+            if height > FORMULA_BAR_MIN && self.sheets.formula_resize_origin.is_none() {
+                self.sheets.formula_expanded_height = height;
+            }
+            cx.notify();
+        }
+    }
+
+    fn finish_formula_bar_resize(&mut self, cx: &mut Context<Self>) {
+        if self.sheets.formula_resize_origin.take().is_some() {
+            let height = self.sheets.formula_bar_height;
+            if height > FORMULA_BAR_MIN {
+                self.sheets.formula_expanded_height = height;
+            }
+            cx.notify();
+        }
+    }
+
+    fn begin_formula_bar_resize(
+        &mut self,
+        start: Point<Pixels>,
+        touch: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.sheets.formula_resize_origin = Some(FormulaResize {
+            start_y: start.y,
+            height: self.sheets.formula_bar_height,
+            touch_origin: touch.then_some(start),
+        });
+        cx.notify();
+    }
+
+    fn formula_bar_divider(
+        &self,
+        border: Rgba,
+        c: Colors,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let focus = &self.sheets.formula_resize_focus;
+        let active = self.sheets.formula_resize_origin.is_some()
+            || (focus.is_focused(w) && w.last_input_was_keyboard());
+        let highlight = if ui::theme::contrast_ratio(c.ring, c.bg) >= 3. {
+            c.ring
+        } else {
+            c.fg
+        };
+        let move_drag = cx.listener(|view, event: &MouseMoveEvent, _, cx| {
+            if let Some(drag) = view
+                .sheets
+                .formula_resize_origin
+                .filter(|drag| drag.touch_origin.is_none())
+            {
+                if event.pressed_button == Some(MouseButton::Left) {
+                    view.set_formula_bar_height(drag.height + event.position.y - drag.start_y, cx);
+                    cx.stop_propagation();
+                } else {
+                    view.finish_formula_bar_resize(cx);
+                }
+            }
+        });
+        let end_drag = cx.listener(|view, event: &MouseUpEvent, _, cx| {
+            if let Some(drag) = view
+                .sheets
+                .formula_resize_origin
+                .filter(|drag| drag.touch_origin.is_none())
+                && event.button == MouseButton::Left
+            {
+                view.set_formula_bar_height(drag.height + event.position.y - drag.start_y, cx);
+                view.finish_formula_bar_resize(cx);
+                cx.stop_propagation();
+            }
+        });
+        let exit =
+            cx.listener(|view, _: &MouseExitEvent, _, cx| view.finish_formula_bar_resize(cx));
+        let touch_drag = cx.listener(|view, event: &TouchDragEvent, w, cx| {
+            if event.phase == TouchPhase::Started {
+                view.begin_formula_bar_resize(event.start_position, true, cx);
+                w.prevent_default();
+            }
+            if let Some(drag) = view
+                .sheets
+                .formula_resize_origin
+                .filter(|drag| drag.touch_origin == Some(event.start_position))
+            {
+                let height = if event.phase == TouchPhase::Cancelled {
+                    drag.height
+                } else {
+                    drag.height + event.position.y - drag.start_y
+                };
+                view.set_formula_bar_height(height, cx);
+                if matches!(event.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                    view.finish_formula_bar_resize(cx);
+                }
+                cx.stop_propagation();
+            }
+        });
+        let tracker = canvas(
+            |bounds, w, _| w.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |_, hitbox, w, _| {
+                // Track the pointer across the worksheet and side panels after a border press.
+                w.on_mouse_event(move |event, phase, w, cx| {
+                    if phase.capture() {
+                        move_drag(event, w, cx);
+                    }
+                });
+                w.on_mouse_event(move |event, phase, w, cx| {
+                    if phase.capture() {
+                        end_drag(event, w, cx);
+                    }
+                });
+                w.on_mouse_event(move |event, phase, w, cx| {
+                    if phase.capture() {
+                        exit(event, w, cx);
+                    }
+                });
+                w.on_mouse_event(move |event: &TouchDragEvent, phase, w, cx| {
+                    if phase.bubble()
+                        && (event.phase != TouchPhase::Started
+                            || (!w.default_prevented()
+                                && hitbox.is_hovered_at(event.start_position, w)))
+                    {
+                        touch_drag(event, w, cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
+        let increase = cx.weak_entity();
+        let decrease = increase.clone();
+
+        div()
+            .id("sheets-formula-resize")
+            .debug_selector(|| "sheets-formula-resize".into())
+            .role(Role::Splitter)
+            .aria_label("Formula bar height")
+            .aria_description("Drag the bottom border or use the Up and Down arrow keys.")
+            .aria_orientation(Orientation::Horizontal)
+            .aria_numeric_value(f64::from(f32::from(self.sheets.formula_bar_height)))
+            .aria_min_numeric_value(f64::from(f32::from(FORMULA_BAR_MIN)))
+            .aria_max_numeric_value(f64::from(f32::from(FORMULA_BAR_MAX)))
+            .aria_numeric_value_step(f64::from(f32::from(FORMULA_BAR_STEP)))
+            .track_focus(focus)
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .h(FORMULA_BAR_PADDING)
+            .block_mouse_except_scroll()
+            .cursor(CursorStyle::ResizeUpDown)
+            .group("formula-bar-border")
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|view, event: &MouseDownEvent, w, cx| {
+                    view.begin_formula_bar_resize(event.position, false, cx);
+                    w.prevent_default();
+                    cx.stop_propagation();
+                }),
+            )
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, w, cx| {
+                if event.keystroke.modifiers.modified() {
+                    return;
+                }
+                let height = view.sheets.formula_bar_height;
+                let next = match event.keystroke.key.as_str() {
+                    "up" => height - FORMULA_BAR_STEP,
+                    "down" => height + FORMULA_BAR_STEP,
+                    "home" => FORMULA_BAR_MIN,
+                    "end" => FORMULA_BAR_MAX,
+                    _ => return,
+                };
+                view.set_formula_bar_height(next, cx);
+                w.prevent_default();
+                cx.stop_propagation();
+            }))
+            .on_a11y_action(AccessibleAction::Increment, move |_, _, cx| {
+                let _ = increase.update(cx, |view, cx| {
+                    view.set_formula_bar_height(
+                        view.sheets.formula_bar_height + FORMULA_BAR_STEP,
+                        cx,
+                    );
+                });
+            })
+            .on_a11y_action(AccessibleAction::Decrement, move |_, _, cx| {
+                let _ = decrease.update(cx, |view, cx| {
+                    view.set_formula_bar_height(
+                        view.sheets.formula_bar_height - FORMULA_BAR_STEP,
+                        cx,
+                    );
+                });
+            })
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .debug_selector(|| "sheets-formula-resize-line".into())
+                    .when(active, |line| line.h(px(3.)).bg(highlight))
+                    .when(!active, |line| {
+                        line.h(px(1.))
+                            .bg(border)
+                            .group_hover("formula-bar-border", |style| style.bg(c.muted))
+                    }),
+            )
+            .child(tracker)
+    }
+
+    fn sheet_formula_bar(
+        &self,
+        width: Pixels,
+        c: Colors,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
         let can_navigate = !self.busy && self.tab_count() > 0;
         let editable = self.can_edit_selected_cell();
-        let changed = editable && self.draft_changed(cx);
         let inline_active = self.sheets.grid.inline_active();
-        let active_edit = editable
-            && (changed || inline_active || self.input.read(cx).focus_handle(cx).is_focused(window));
-        let expanded = self.sheets.formula_expanded;
-        let bar_height = if expanded { px(68.) } else { px(28.) };
-        let accent = excel_accent();
+        let input = self.input.read(cx);
+        let input_focused = input.focus_handle(cx).is_focused(window);
+        let active_edit = editable && self.editing_cell(window, cx);
+        let functions_open = self.sheet_inspector_visible_at(window.viewport_size().width)
+            && self.sheets.panel == SheetPanel::Functions;
+        let confirm_green = rgb(if c.dark { 0x4ade80 } else { 0x15803d });
+        let bar_height = self.sheets.formula_bar_height;
+        let expanded = bar_height > FORMULA_BAR_MIN;
+        let field_height = bar_height - FORMULA_BAR_PADDING * 2.;
+        let field_border = c.controls.border;
         let bar_bg = if c.dark { c.bg } else { rgb(0xffffff) };
         let border_color = if c.dark { c.line } else { rgb(0xd4d4d4) };
+        let address_width = if let Some(Target::Cell(_, row, column)) = self.selection {
+            let address_len = column_label(column).len() + (row + 1).ilog10() as usize + 1;
+            px(28. + address_len as f32 * 7.)
+        } else {
+            px(60.)
+        };
+        let name_width = (width - px(260.))
+            .clamp(px(60.), px(96.))
+            .max(address_width);
+        let name_focused = self.go_to.read(cx).focus_handle(cx).is_focused(window);
 
         let ranges_editor = cx.weak_entity();
         let name_dropdown = Button::new("sheets-name-box-menu", "Named ranges")
             .debug_selector(|| "sheets-name-box-menu".into())
-            .tool_icon("chevron-down", "Named ranges")
-            .size(px(20.))
+            .segment(SegmentEdge::Right, FORMULA_FIELD_RADIUS)
+            .w(px(18.))
+            .h(px(22.))
+            .child(icon("chevron-down", 12.))
+            .tip("Named ranges")
             .flex_none()
             .enabled(can_navigate)
             .dropdown_menu(move |mut menu, _, cx| {
@@ -844,48 +1280,85 @@ impl OfficeView {
         let divider = || {
             div()
                 .w(px(1.))
-                .h(px(18.))
-                .my_auto()
+                .h(px(16.))
+                .mt(px(4.))
                 .flex_none()
                 .bg(border_color)
         };
 
+        let toggle_label = if expanded {
+            "Collapse formula bar"
+        } else {
+            "Expand formula bar"
+        };
+        let toggle = action_button(
+            "sheets-formula-expand",
+            toggle_label,
+            cx.listener(|view, _, _, cx| {
+                let height = if view.sheets.formula_bar_height > FORMULA_BAR_MIN {
+                    FORMULA_BAR_MIN
+                } else {
+                    view.sheets.formula_expanded_height
+                };
+                view.set_formula_bar_height(height, cx);
+            }),
+        )
+        .debug_selector(|| "sheets-formula-expand".into())
+        .expanded(expanded)
+        .segment(SegmentEdge::Right, FORMULA_FIELD_RADIUS)
+        .w(px(24.))
+        .h(px(22.))
+        .flex_none()
+        .child(icon(
+            if expanded {
+                "sort-ascending"
+            } else {
+                "sort-descending"
+            },
+            14.,
+        ))
+        .tip(toggle_label);
+
         row()
+            .relative()
             .debug_selector(|| "sheets-formula-bar".into())
             .h(bar_height)
             .px(px(4.))
-            .gap(px(2.))
+            .py(FORMULA_BAR_PADDING)
+            .gap(px(4.))
             .flex_none()
             .items_start()
             .bg(bar_bg)
-            .border_b_1()
-            .border_color(border_color)
-            // 1. Excel Name Box + named-range dropdown
             .child(
                 row()
-                    .h(px(26.))
-                    .w(px(102.))
+                    .relative()
+                    .debug_selector(|| "sheets-formula-name".into())
+                    .h(px(24.))
+                    .w(name_width)
                     .flex_none()
                     .items_center()
-                    .child(div().flex_1().min_w_0().child(ui::compact_field(
-                        &self.go_to,
-                        |input| {
-                            ui::input_height(
-                                input
-                                    .aria_label("Cell address or named range")
-                                    .disabled(!can_navigate),
-                                px(22.),
-                            )
-                        },
-                    )))
+                    .squircle_frame(
+                        FORMULA_FIELD_RADIUS,
+                        c.controls.background,
+                        if name_focused { c.ring } else { field_border },
+                    )
+                    .child(
+                        div().flex_1().min_w_0().child(ui::input_height(
+                            Input::new(&self.go_to)
+                                .appearance(false)
+                                .xsmall()
+                                .px(px(5.))
+                                .aria_label("Cell address or named range")
+                                .disabled(!can_navigate),
+                            px(22.),
+                        )),
+                    )
                     .child(name_dropdown),
             )
             .child(divider())
-            // 2. Editing actions and the function library.
             .child(
                 row()
-                    .h(px(26.))
-                    .px(px(2.))
+                    .h(px(24.))
                     .gap(px(1.))
                     .flex_none()
                     .items_center()
@@ -898,9 +1371,17 @@ impl OfficeView {
                                 view.sheets.grid.focus(w, cx);
                             }),
                         )
-                        .tool_icon("x", "Cancel")
+                        .tip("Cancel")
+                        .plain()
+                        .text_color(c.danger)
                         .size(px(22.))
                         .flex_none()
+                        .child(
+                            Icon::default()
+                                .data(include_bytes!("../../assets/formula-cancel.svg"))
+                                .size(px(16.))
+                                .flex_none(),
+                        )
                         .enabled(active_edit),
                     )
                     .child(
@@ -912,10 +1393,17 @@ impl OfficeView {
                                 view.sheets.grid.focus(w, cx);
                             }),
                         )
-                        .tool_icon("check", "Enter")
+                        .tip("Enter")
+                        .plain()
+                        .text_color(confirm_green)
                         .size(px(22.))
                         .flex_none()
-                        .when(changed, |btn| btn.text_color(accent))
+                        .child(
+                            Icon::default()
+                                .data(include_bytes!("../../assets/formula-apply.svg"))
+                                .size(px(16.))
+                                .flex_none(),
+                        )
                         .enabled(active_edit),
                     )
                     .child(
@@ -928,109 +1416,106 @@ impl OfficeView {
                         )
                         .tip(SheetTool::Functions.label())
                         .debug_selector(|| "sheets-insert-function".into())
-                        .panel_selected(
-                            self.sheet_inspector_visible_at(window.viewport_size().width)
-                                && self.sheets.panel == SheetPanel::Functions,
-                        )
-                        .h(px(22.))
-                        .px(px(5.))
+                        .panel_selected(functions_open)
+                        .plain()
+                        .when(functions_open, |btn| {
+                            btn.rounded(ui::surface::CONTROL).bg(c.fg.alpha(0.11))
+                        })
+                        .size(px(22.))
                         .flex_none()
                         .child(
-                            div()
-                                .text_size(px(12.))
-                                .italic()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(c.muted)
-                                .child("ƒx"),
+                            Icon::default()
+                                .data(include_bytes!("../../assets/formula-functions.svg"))
+                                .w(px(18.))
+                                .h(px(20.))
+                                .flex_none(),
                         ),
                     ),
             )
             .child(divider())
-            // 3. Flat formula / value editor
-            .child(if inline_active {
-                div()
+            .child(
+                row()
+                    .relative()
+                    .debug_selector(|| "sheets-formula-field".into())
                     .flex_1()
                     .min_w_0()
-                    .h_full()
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .bg(bar_bg)
-                    .text_size(px(12.))
+                    .h(field_height)
+                    .items_start()
+                    .squircle_frame(
+                        FORMULA_FIELD_RADIUS,
+                        c.controls.background,
+                        if input_focused { c.ring } else { field_border },
+                    )
+                    .child(if inline_active {
+                        let draft = StyledText::new(input.value().to_string()).with_highlights(
+                            input.decorations().iter().enumerate().map(|(index, decoration)| {
+                                let style = HighlightStyle {
+                                    color: Some(reference_text_color(index, c.dark).into()),
+                                    ..decoration.style
+                                };
+                                (decoration.range.clone(), style)
+                            }),
+                        );
+                        action_button(
+                            "sheets-focus-formula",
+                            "Edit in formula bar",
+                            cx.listener(|view, _, w, cx| {
+                                if view.can_edit_selected_cell() {
+                                    // Move the shared editor without replacing its draft or selection.
+                                    view.sheets.grid.finish_edit();
+                                    view.input.update(cx, |input, cx| input.focus(w, cx));
+                                    cx.notify();
+                                }
+                            }),
+                        )
+                        .debug_selector(|| "sheets-focus-formula".into())
+                        .plain()
+                        .enabled(editable)
+                        .flex_1()
+                        .min_w_0()
+                        .h(field_height - px(2.))
+                        .items_start()
+                        .justify_start()
+                        .px(px(6.))
+                        .py(px(3.))
+                        .text_size(px(12.))
+                        .child(div().min_w_0().truncate().child(draft))
+                        .into_any_element()
+                    } else {
+                        div().flex_1().min_w_0().child(
+                            Textarea::new(&self.input)
+                                .appearance(false)
+                                .aria_label("Formula or cell value")
+                                .xsmall()
+                                .text_size(px(12.))
+                                .h(field_height - px(2.))
+                                .disabled(!editable),
+                        )
+                        .into_any_element()
+                    })
                     .child(
                         div()
-                            .truncate()
-                            .child(self.input.read(cx).value().to_string()),
-                    )
-            } else {
-                div().flex_1().min_w_0().h_full().py(px(2.)).child(
-                    Textarea::new(&self.input)
-                        .aria_label("Formula or cell value")
-                        .xsmall()
-                        .text_size(px(12.))
-                        .h(if expanded { px(62.) } else { px(23.) })
-                        .disabled(!editable),
-                )
-            })
-            .child(row().h(px(26.)).flex_none().child(self.sheet_type_dropdown(window.viewport_size().width, cx)))
-            // 4. Expand / collapse multiline formula bar button
-            .child(
-                action_button(
-                    "sheets-formula-expand",
-                    if expanded {
-                        "Collapse formula bar"
-                    } else {
-                        "Expand formula bar"
-                    },
-                    cx.listener(|view, _, _, cx| {
-                        view.sheets.formula_expanded = !view.sheets.formula_expanded;
-                        cx.notify();
-                    }),
-                )
-                .debug_selector(|| "sheets-formula-expand".into())
-                .tool_icon(
-                    if expanded {
-                        "chevron-up"
-                    } else {
-                        "chevron-down"
-                    },
-                    if expanded {
-                        "Collapse formula bar"
-                    } else {
-                        "Expand formula bar"
-                    },
-                )
-                .size(px(22.))
-                .my(px(2.))
-                .flex_none(),
+                            .flex_none()
+                            .border_l_1()
+                            .border_color(field_border)
+                            .when(expanded, |segment| segment.border_b_1())
+                            .child(toggle),
+                    ),
             )
+            .child(self.formula_bar_divider(border_color, c, window, cx))
     }
 
     fn sheet_navigator(
         &self,
-        names: &[String],
         width: Pixels,
         c: Colors,
         cx: &Context<Self>,
     ) -> Div {
-        let query = self
-            .sheets
-            .navigation_query
-            .read(cx)
-            .value()
-            .trim()
-            .to_lowercase();
-        let ranges = self
-            .workbook_session()
-            .map_or(&[][..], WorkbookSession::named_ranges);
-        let sheet_matches = names
-            .iter()
-            .enumerate()
-            .filter(|(_, name)| name.to_lowercase().contains(&query));
-        let range_matches = ranges
-            .iter()
-            .filter(|range| range.name.to_lowercase().contains(&query));
-        col()
+        let matches = self.navigator_matches(cx);
+        let book = self.workbook_session();
+        let displayed_sheet = self.displayed_sheet();
+        let empty = matches.sheets.is_empty() && matches.ranges.is_empty();
+        let panel = col()
             .debug_selector(|| "office-navigation-panel".into())
             .w(width)
             .flex_none()
@@ -1039,57 +1524,153 @@ impl OfficeView {
             .border_r_1()
             .border_color(c.line)
             .child(self.sheet_heading("Workbook", true, c, cx))
-            .child(Self::sheet_search_field(
-                &self.sheets.navigation_query,
-                "Find a sheet or named range",
-                c,
-            ))
+            .child(
+                div()
+                    .debug_selector(|| "sheets-navigator-input".into())
+                    .px(NAVIGATION_GUTTER - px(ui::FIELD_GUTTER))
+                    .child(ui::compact_field(&self.sheets.navigation_query, |input| {
+                        Self::sheet_search_input(input, "Find sheets or named ranges", c)
+                    })),
+            );
+        Self::navigator_key_handlers(panel, cx)
             .child(
                 col()
                     .id("sheets-navigator-items")
                     .overflow_y_scroll()
+                    .track_scroll(&self.sheets.navigation_scroll)
                     .min_h_0()
                     .flex_1()
-                    .px_2()
-                    .child(Self::group_caption("Sheets", c))
-                    .children(sheet_matches.map(|(index, name)| {
-                        action_button(
-                            ("sheets-navigator-tab", index),
-                            name.clone(),
-                            cx.listener(move |view, _, w, cx| view.select_sheet(index, w, cx)),
+                    .px(NAVIGATION_GUTTER)
+                    .pb_2()
+                    .when(empty, |items| {
+                        items.child(
+                            div()
+                                .debug_selector(|| "sheets-navigator-empty".into())
+                                .px_2()
+                                .py_3()
+                                .text_sm()
+                                .text_color(c.muted)
+                                .child("No matching sheets or named ranges."),
                         )
-                        .h(px(30.))
-                        .justify_start()
-                        .panel_selected(self.displayed_sheet() == index)
-                        .enabled(!self.busy)
-                        .child(div().min_w_0().truncate().child(name.clone()))
-                    }))
-                    .when(!ranges.is_empty(), |items| {
-                        items
-                            .child(Self::group_caption("Named ranges", c))
-                            .children(range_matches.enumerate().map(|(index, range)| {
-                                let (first, last) = (range.first_cell, range.last_cell);
-                                action_button(
-                                    ("sheets-named-range", index),
-                                    range.name.clone(),
-                                    cx.listener(move |view, _, w, cx| {
-                                        view.go_to_range(first, last, w, cx)
-                                    }),
-                                )
-                                .h(px(30.))
-                                .justify_start()
-                                .enabled(!self.busy)
-                                .child(
+                    })
+                    .when(!matches.sheets.is_empty(), |items| {
+                        items.child(Self::navigator_caption("sheets-navigator-sheets", "Sheets", c))
+                    })
+                    .children(matches.sheets.into_iter().map(|(index, name)| {
+                        let current = displayed_sheet == index;
+                        let color = book.and_then(|book| book.sheet_tab_color(index)).map(rgb);
+                        self.navigator_row(NavigatorTarget::Sheet(index), name, c, cx)
+                            .h(px(29.))
+                            .selected(current)
+                            .tip(name.to_owned())
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(c.fg)
+                                    .when(current, |label| label.font_weight(FontWeight::SEMIBOLD))
+                                    .child(name.to_owned()),
+                            )
+                            .when(current, |button| {
+                                button.child(
                                     div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .flex_1()
-                                        .child(range.name.clone()),
+                                        .debug_selector(|| "sheets-navigator-current".into())
+                                        .absolute()
+                                        .left(px(2.))
+                                        .top(px(6.))
+                                        .bottom(px(6.))
+                                        .w(px(2.))
+                                        .rounded(px(1.))
+                                        .bg(c.accent),
                                 )
-                                .child(div().text_color(c.muted).child(cell_label(first)))
-                            }))
-                    }),
+                            })
+                            .when_some(color, |button, color| {
+                                let surface = if current { c.tint } else { c.bg };
+                                button.child(
+                                    div()
+                                        .debug_selector(move || format!("sheets-navigator-swatch-{index}"))
+                                        .flex_none()
+                                        .size(px(8.))
+                                        .rounded(px(2.))
+                                        .bg(color)
+                                        .when(ui::theme::contrast_ratio(color, surface) < 3., |swatch| {
+                                            swatch.border_1().border_color(c.muted)
+                                        }),
+                                )
+                            })
+                    }))
+                    .when(!matches.ranges.is_empty(), |items| {
+                        items.child(Self::navigator_caption(
+                            "sheets-navigator-ranges",
+                            "Named ranges",
+                            c,
+                        ))
+                    })
+                    .children(matches.ranges.into_iter().map(|range| {
+                        let index = range.index;
+                        self.navigator_row(NavigatorTarget::Range(index), range.name, c, cx)
+                            .h(px(41.))
+                            .description(range.destination.clone())
+                            .tip(format!("{} · {}", range.name, range.destination))
+                            .child(
+                                col()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(div().truncate().child(range.name.to_owned()))
+                                    .child(
+                                        div()
+                                            .debug_selector(move || format!("sheets-navigator-range-destination-{index}"))
+                                            .truncate()
+                                            .text_size(px(11.))
+                                            .text_color(c.muted)
+                                            .child(range.destination),
+                                    ),
+                            )
+                    })),
             )
+    }
+
+    fn navigator_row(
+        &self,
+        target: NavigatorTarget,
+        name: &str,
+        c: Colors,
+        cx: &Context<Self>,
+    ) -> Button {
+        let (id, kind, index) = match target {
+            NavigatorTarget::Sheet(index) => ("sheets-navigator-tab", "sheet", index),
+            NavigatorTarget::Range(index) => ("sheets-navigator-range", "range", index),
+        };
+        action_button(
+            (id, index),
+            name.to_owned(),
+            cx.listener(move |view, _, w, cx| view.open_navigator_target(target, w, cx)),
+        )
+        .debug_selector(move || format!("{id}-{index}"))
+        .relative()
+        .px(NAVIGATION_ROW_INSET)
+        .gap(px(6.))
+        .justify_start()
+        .text_size(px(13.))
+        .text_color(c.fg)
+        .enabled(!self.busy)
+        .when(self.sheets.navigation_highlight == Some(target), |button| {
+            button.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .debug_selector(move || format!("sheets-navigator-highlight-{kind}-{index}"))
+                    .child(ui::surface::outline(ui::surface::CONTROL, px(1.5), c.ring).inset_0()),
+            )
+        })
+    }
+
+    fn navigator_caption(id: &'static str, label: &'static str, c: Colors) -> Div {
+        Self::group_caption(label, c)
+            .debug_selector(move || id.into())
+            .px(px(1.) + NAVIGATION_ROW_INSET)
+            .pt(px(10.))
     }
 
     fn group_caption(label: &'static str, c: Colors) -> Div {
@@ -1120,6 +1701,11 @@ impl OfficeView {
             .flex_none()
             .pl_3()
             .pr_2()
+            .when(navigation, |header| {
+                header.pl(NAVIGATION_GUTTER + NAVIGATION_ROW_INSET + px(1.))
+                    .pr(NAVIGATION_GUTTER)
+                    .text_size(px(14.))
+            })
             .when(!navigation && self.sheets.panel != SheetPanel::Tools, |header| {
                 header.child(
                     action_button(
@@ -1158,19 +1744,21 @@ impl OfficeView {
     }
 
     fn sheet_search_field(input: &Entity<InputState>, label: &'static str, c: Colors) -> Div {
-        ui::field(input, false, |input| {
-            ui::input_height(
-                input
-                    .aria_label(label)
-                    .text_size(ui::SEARCH_TEXT_SIZE)
-                    .cleanable(true)
-                    .prefix(icon("search", 16.).text_color(c.muted)),
-                px(32.),
-            )
-        })
+        ui::field(input, false, |input| Self::sheet_search_input(input, label, c))
     }
 
-    fn sheet_inspector(&self, width: Pixels, c: Colors, cx: &Context<Self>) -> Div {
+    fn sheet_search_input(input: Input, label: &'static str, c: Colors) -> Input {
+        ui::input_height(
+            input
+                .aria_label(label)
+                .text_size(ui::SEARCH_TEXT_SIZE)
+                .cleanable(true)
+                .prefix(icon("search", 16.).text_color(c.muted)),
+            px(32.),
+        )
+    }
+
+    fn sheet_inspector(&self, width: Pixels, c: Colors, w: &Window, cx: &Context<Self>) -> Div {
         let title = match self.sheets.panel {
             SheetPanel::Tools => "All tools",
             SheetPanel::Find => "Find",
@@ -1199,7 +1787,7 @@ impl OfficeView {
                     .px_2()
                     .pb_2()
                     .child(match self.sheets.panel {
-                        SheetPanel::Tools => self.sheet_tools(c, cx),
+                        SheetPanel::Tools => self.sheet_tools(c, w, cx),
                         SheetPanel::Find | SheetPanel::Audit => self.sheet_results(c, cx),
                         SheetPanel::Cell => self.sheet_cell_properties(c, cx),
                         SheetPanel::Functions => self.sheet_functions(c, cx),
@@ -1364,7 +1952,7 @@ impl OfficeView {
         })
     }
 
-    fn sheet_tools(&self, c: Colors, cx: &Context<Self>) -> Div {
+    fn sheet_tools(&self, c: Colors, w: &Window, cx: &Context<Self>) -> Div {
         use SheetTool::*;
         let query = self.sheets.query.read(cx).value().trim().to_lowercase();
         let groups: [(&str, &str, u32, &[SheetTool]); 7] = [
@@ -1392,7 +1980,7 @@ impl OfficeView {
             ("sheets-tools-workbook", "Workbook", 0x546474, &[Save]),
         ];
         let mut list = section_list();
-        let format = SheetFormatting::read(self, c, cx).sidebar(&query);
+        let format = SheetFormatting::read(self, c, w, cx).sidebar(&query);
         let mut empty = format.is_none();
         if let Some(items) = format {
             list = list.child(self.sheet_tool_section("sheets-tools-format", "Format", &query, items, cx));
@@ -1600,13 +2188,15 @@ impl OfficeView {
     fn sheet_picker(&self, names: &[String], c: Colors, cx: &Context<Self>) -> impl IntoElement {
         let sheet_editor = cx.weak_entity();
         let selected_sheet = self.displayed_sheet();
-        let sheet_names = names.to_vec();
+        let sheet_names = self.visible_worksheet_indices()
+            .filter_map(|index| names.get(index).map(|name| (index, name.clone())))
+            .collect::<Vec<_>>();
         let picker = self.sheets.picker.clone();
         let trigger = Button::new("sheets-all-tabs", "All worksheets")
             .tool_icon("list", "All worksheets")
             .size(px(26.))
             .flex_none()
-            .enabled(!self.busy && !names.is_empty());
+            .enabled(!self.busy && !sheet_names.is_empty());
         Popover::new("sheets-picker-popover")
             .anchor(Anchor::BottomLeft)
             .trigger(trigger)
@@ -1631,10 +2221,10 @@ impl OfficeView {
                             .placeholder("Search sheets")
                             .bordered(false)
                             .max_h(px(260.))
-                            .items(sheet_names.iter().enumerate().map(|(index, name)| {
+                            .items(sheet_names.iter().map(|(index, name)| {
                                 CommandItem::new()
                                     .label(name.clone())
-                                    .checked(index == selected_sheet)
+                                    .checked(*index == selected_sheet)
                             }))
                             .empty(move |_, _, _| {
                                 div()
@@ -1644,38 +2234,31 @@ impl OfficeView {
                                     .text_color(c.muted)
                                     .child("No matching sheets")
                             })
-                            .on_confirm(move |index, w, cx| {
+                            .on_confirm({ let sheet_names = sheet_names.clone(); move |index, w, cx| {
                                 let _ = popover.update(cx, |popover, cx| popover.dismiss(w, cx));
-                                let _ =
-                                    editor.update(cx, |view, cx| view.select_sheet(index.row, w, cx));
-                            }),
+                                if let Some(&(sheet, _)) = sheet_names.get(index.row) {
+                                    let _ = editor.update(cx, |view, cx| view.select_sheet(sheet, w, cx));
+                                }
+                            }}),
                     )
             })
     }
 
-    fn sheet_tabs(&self, names: &[String], c: Colors, cx: &Context<Self>) -> Div {
+    fn sheet_tabs(&self, names: &[String], c: Colors, window: &Window, cx: &Context<Self>) -> Div {
         const TAB_FADE_WIDTH: f32 = 24.;
-        let accent = excel_accent();
-        let (strip_bg, active_bg, border_color, inactive_fg, hover_bg) = if c.dark {
-            (
-                rgb(0x222222),
-                rgb(0xffffff),
-                rgb(0x3a3a3a),
-                rgb(0xc8c8c8),
-                rgb(0xffffff).opacity(0.08),
-            )
+        let active_bg = rgb(SHEET_BACKGROUND);
+        let active_fg = if ui::theme::contrast_ratio(c.accent, active_bg) >= 4.5 {
+            c.accent
         } else {
-            (
-                rgb(0xefefef),
-                rgb(0xffffff),
-                rgb(0xc8c8c8),
-                rgb(0x4a4a4a),
-                rgb(0x000000).opacity(0.06),
-            )
+            rgb(SHEET_FOREGROUND)
         };
+        let strip_bg = c.bg;
         let book = self.workbook_session();
         let (can_scroll_left, can_scroll_right) = self.sheets.tabs_scroll_state.get();
         let selected_sheet = self.displayed_sheet();
+        let visible = self.visible_worksheet_indices().collect::<Vec<_>>();
+        let can_drag = self.can_drag_sheet_tabs(cx);
+        let settling = self.sheets.tab_drag.settle_progress(window, cx);
         let scroll = self.sheets.tabs.clone();
         let scroll_state = self.sheets.tabs_scroll_state.clone();
         let fade_editor = cx.weak_entity();
@@ -1732,13 +2315,13 @@ impl OfficeView {
                     .h_full()
                     .flex_none()
                     .border_t_1()
-                    .border_color(border_color)
+                    .border_color(c.line)
                     .gap(px(2.))
                     .pl(px(4.))
                     .pr(px(2.))
                     .child(self.sheet_picker(names, c, cx))
-                    .child(self.sheet_scroll_button(false, can_scroll_left, c.dark, cx))
-                    .child(self.sheet_scroll_button(true, can_scroll_right, c.dark, cx)),
+                    .child(self.sheet_scroll_button(false, can_scroll_left, c, cx))
+                    .child(self.sheet_scroll_button(true, can_scroll_right, c, cx)),
             )
             .child(
                 div()
@@ -1758,73 +2341,88 @@ impl OfficeView {
                             .items_stretch()
                             .overflow_x_scroll()
                             .track_scroll(&self.sheets.tabs)
-                            .children(names.iter().enumerate().map(|(index, name)| {
+                            .on_drag_move(cx.listener(OfficeView::move_sheet_tab_drag))
+                            .on_drop(cx.listener(OfficeView::drop_sheet_tab))
+                            .children(visible.iter().enumerate().filter_map(|(slot, &index)| {
+                                let name = names.get(index)?;
                                 let active = index == selected_sheet;
-                                let next_active = index + 1 == selected_sheet;
+                                let next_active = visible.get(slot + 1) == Some(&selected_sheet);
+                                let grouped = self.worksheet_is_grouped(index);
                                 let tab_color = book
-                                    .and_then(|b| b.sheet_layout(index))
-                                    .and_then(|l| l.tab_color)
+                                    .and_then(|b| b.sheet_tab_color(index))
                                     .map(rgb);
                                 let show_right_divider = !active && !next_active;
-                                let press_bg = hover_bg;
-                                div()
-                                    .id(("sheets-tab-slot", index))
+                                let press_bg = c.controls.pressed;
+                                let dragging = self.sheets.tab_drag.is_dragging(index);
+                                let tab_id = ElementId::NamedInteger("worksheet-tab".into(), index as u64);
+                                let menu = self.sheet_tab_menu(index, c, cx);
+                                Some(div()
+                                    .id(tab_id.clone())
                                     .h_full()
                                     .flex_none()
                                     .flex()
                                     .items_stretch()
                                     .when(!active, |slot| {
                                         slot.border_t_1()
-                                            .border_color(border_color)
+                                            .border_color(c.line)
                                             .active(move |s| s.bg(press_bg))
                                     })
-                                    .when(active, |slot| slot.pb(px(3.)))
-                                    .child(
+                                    .when(active && tab_color.is_none(), |slot| slot.pb(px(3.)))
+                                    .child(if let Some(rename) = self.sheets.rename.as_ref().filter(|rename| rename.sheet == index) {
+                                        self.sheet_rename_field(rename, c, tab_color, cx).into_any_element()
+                                    } else {
                                         action_button(
-                                            ("sheets-tab", index),
+                                            tab_id,
                                             name.clone(),
-                                            cx.listener(move |view, _, w, cx| {
-                                                view.select_sheet(index, w, cx)
+                                            cx.listener(move |view, event: &ClickEvent, w, cx| {
+                                                if event.modifiers().shift {
+                                                    view.extend_worksheet_group(index, w, cx);
+                                                } else if event.click_count() == 2 {
+                                                    view.begin_sheet_rename(index, true, w, cx);
+                                                } else {
+                                                    view.select_sheet(index, w, cx);
+                                                    if view.can_edit_sheet_tabs(cx) {
+                                                        view.sheets.grid.focus(w, cx);
+                                                    }
+                                                }
                                             }),
                                         )
                                         .debug_selector(move || format!("worksheet-tab-{index}"))
                                         .relative()
+                                        .when_some(settling, |tab, progress| {
+                                            tab.left(self.sheets.tab_drag.offset(index, progress))
+                                        })
+                                        .when(dragging, |tab| tab.opacity(0.32))
                                         .h_full()
-                                        .max_w(px(230.))
-                                        .min_w(if active { px(80.) } else { px(64.) })
+                                        .max_w(MAX_SHEET_TAB_WIDTH)
+                                        .min_w(if active { MIN_ACTIVE_TAB_WIDTH } else { px(64.) })
                                         .flex_none()
                                         .border_0()
                                         .px(if active { px(20.) } else { px(16.) })
                                         .text_size(px(12.))
                                         .enabled(!self.busy)
-                                        .panel_selected(active)
-                                        .tab_role(active)
+                                        .focusable(false)
+                                        .cursor_default()
+                                        .panel_selected(active || grouped)
+                                        .tab_role(active || grouped)
                                         .when(active, |tab| {
+                                            let foreground = if tab_color.is_some() {
+                                                rgb(SHEET_FOREGROUND)
+                                            } else {
+                                                active_fg
+                                            };
                                             tab.plain()
-                                                .text_color(accent)
+                                                .text_color(foreground)
                                                 .font_weight(FontWeight::BOLD)
-                                                .child(ui::surface::bottom_tab(
-                                                    px(6.),
-                                                    active_bg,
-                                                    border_color,
-                                                ))
+                                                .child(selected_sheet_tab_surface(tab_color, c.line))
                                         })
                                         .when(!active, |tab| {
                                             tab.plain()
                                                 .rounded_none()
-                                                .text_color(inactive_fg)
+                                                .text_color(c.fg)
                                                 .font_weight(FontWeight::MEDIUM)
-                                        })
-                                        .when_some(tab_color, |tab, tab_color| {
-                                            tab.child(
-                                                div()
-                                                    .absolute()
-                                                    .left_0()
-                                                    .right_0()
-                                                    .bottom(px(if active { 3. } else { 0. }))
-                                                    .h(px(2.))
-                                                    .bg(tab_color),
-                                            )
+                                                .when(grouped, |tab| tab.bg(c.controls.hover).border_b_2().border_color(c.accent))
+                                                .when_some(tab_color, |tab, color| tab.child(sheet_tab_color_rule(color)))
                                         })
                                         .when(show_right_divider, |tab| {
                                             tab.child(
@@ -1834,14 +2432,20 @@ impl OfficeView {
                                                     .top_0()
                                                     .bottom(px(5.))
                                                     .w(px(1.))
-                                                    .bg(border_color),
+                                                    .bg(c.line),
                                             )
                                         })
-                                        .child(div().min_w_0().truncate().child(name.clone())),
-                                    )
+                                        .child(div().min_w_0().truncate().child(name.clone()))
+                                        .when(can_drag, |tab| {
+                                            self.draggable_sheet_tab(tab, index, name, c, cx)
+                                        })
+                                        .into_any_element()
+                                    })
+                                    .context_menu(menu))
                             })),
                     )
-                    .child(edge_fades),
+                    .child(edge_fades)
+                    .children(self.sheet_tab_drop_marker(&visible, c)),
             )
             .child(
                 row()
@@ -1849,7 +2453,7 @@ impl OfficeView {
                     .flex_none()
                     .items_center()
                     .border_t_1()
-                    .border_color(border_color)
+                    .border_color(c.line)
                     .px(px(6.))
                     .child(
                         action_button(
@@ -1863,8 +2467,8 @@ impl OfficeView {
                         .size(px(22.))
                         .rounded(px(4.))
                         .flex_none()
-                        .hover(move |s| s.bg(hover_bg))
-                        .child(icon("plus", 14.).text_color(inactive_fg))
+                        .hover(move |s| s.bg(c.controls.hover))
+                        .child(icon("plus", 14.).text_color(c.fg))
                         .enabled(!self.busy),
                     ),
             )
@@ -1874,7 +2478,7 @@ impl OfficeView {
                     .flex_1()
                     .min_w_0()
                     .border_t_1()
-                    .border_color(border_color),
+                    .border_color(c.line),
             )
     }
 
@@ -1882,7 +2486,7 @@ impl OfficeView {
         &self,
         right: bool,
         enabled: bool,
-        dark: bool,
+        c: Colors,
         cx: &Context<Self>,
     ) -> Button {
         let (id, label) = if right {
@@ -1890,17 +2494,7 @@ impl OfficeView {
         } else {
             ("sheets-tabs-left", "Scroll sheet tabs left")
         };
-        let arrow_color = match (dark, enabled) {
-            (true, true) => rgb(0xc8c8c8),
-            (true, false) => rgb(0x555555),
-            (false, true) => rgb(0x6e6e6e),
-            (false, false) => rgb(0xc6c6c6),
-        };
-        let hover_bg = if dark {
-            rgb(0xffffff).opacity(0.08)
-        } else {
-            rgb(0x000000).opacity(0.06)
-        };
+        let arrow_color = if enabled { c.fg } else { c.muted };
         action_button(
             id,
             label,
@@ -1919,7 +2513,7 @@ impl OfficeView {
         .rounded(px(4.))
         .flex_none()
         .enabled(enabled)
-        .when(enabled, |btn| btn.hover(move |s| s.bg(hover_bg)))
+        .when(enabled, |btn| btn.hover(move |s| s.bg(c.controls.hover)))
         .child(
             canvas(
                 |_, _, _| (),
@@ -1971,6 +2565,11 @@ impl OfficeView {
                     .to_owned(),
                 c.muted,
             )
+        };
+        let label = if self.sheets.worksheet_group.is_some() {
+            format!("{label} · Worksheets grouped")
+        } else {
+            label
         };
         let focus_label = if self.sheets.focus {
             "Exit Focus mode"
@@ -2214,6 +2813,21 @@ impl OfficeView {
     }
 
     pub(super) fn sheet_focus_key(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key == "escape" && self.cancel_sheet_tab_drag(w, cx) {
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        if event.keystroke.key == "escape"
+            && self.sheets.grid.border_draw_mode().is_none()
+            && !self.focused_input(w, cx)
+            && self.sheets.copy_outline.take().is_some()
+        {
+            w.prevent_default();
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if self.source.kind != Kind::Workbook || event.keystroke.key != "f6" {
             return;
         }
@@ -2351,6 +2965,13 @@ impl OfficeView {
     }
 
     fn select_sheet(&mut self, sheet: usize, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.worksheet_is_visible(sheet) {
+            return;
+        }
+        if self.sheets.worksheet_group.is_some() && self.allow_navigation(cx) {
+            self.set_worksheet_grouped(false);
+            cx.notify();
+        }
         if self.displayed_sheet() != sheet && !self.try_show_reference_sheet(sheet, w, cx) {
             self.select_tab(sheet, w, cx);
         }
@@ -2367,9 +2988,15 @@ impl OfficeView {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if sheet >= self.tab_count()
-            || !self.allow_navigation(cx)
-            || !self.workbook_session().is_some_and(|book| book.has_cell_grid(sheet))
+        if !self.allow_navigation(cx) {
+            return;
+        }
+        if !self.worksheet_is_visible(sheet) {
+            self.status = Some((true, "Unhide this worksheet before opening its cells.".into()));
+            cx.notify();
+            return;
+        }
+        if !self.workbook_session().is_some_and(|book| book.has_cell_grid(sheet))
         {
             return;
         }
@@ -2394,6 +3021,62 @@ impl OfficeView {
         match &self.opened.as_ref()?.edits {
             Edits::Workbook(book) => Some(book),
             Edits::Slides(_) => None,
+        }
+    }
+
+    pub(crate) fn worksheet_is_visible(&self, sheet: usize) -> bool {
+        self.workbook_session().and_then(|book| book.sheet_visibility(sheet)) == Some(SheetVisibility::Visible)
+    }
+
+    fn visible_worksheet_indices(&self) -> impl Iterator<Item = usize> + '_ {
+        let count = self.workbook_session().map_or(0, |book| book.sheet_names().len());
+        (0..count).filter(|&sheet| self.worksheet_is_visible(sheet))
+    }
+
+    pub(crate) fn nearest_visible_worksheet(&self, sheet: usize) -> Option<usize> {
+        self.visible_worksheet_indices().find(|&index| index >= sheet)
+            .or_else(|| self.visible_worksheet_indices().last())
+    }
+
+    pub(crate) fn reveal_worksheet_tab(&self, sheet: usize) {
+        if let Some(slot) = self.visible_worksheet_indices().position(|index| index == sheet) {
+            self.sheets.tabs.scroll_to_item(slot);
+        }
+    }
+
+    pub(crate) fn grouped_worksheet_targets(&self) -> Vec<usize> {
+        let mut targets = vec![self.index];
+        if self.sheets.worksheet_group.is_some() {
+            targets.extend(self.visible_worksheet_indices()
+                .filter(|&sheet| sheet != self.index && self.worksheet_is_grouped(sheet)));
+        }
+        targets
+    }
+
+    fn worksheet_is_grouped(&self, sheet: usize) -> bool {
+        self.sheets.worksheet_group.as_ref().is_some_and(|group| group.contains(&sheet))
+            && self.workbook_session().is_some_and(|book| book.has_cell_grid(sheet))
+    }
+
+    pub(crate) fn set_worksheet_grouped(&mut self, grouped: bool) {
+        let group = grouped.then(|| 0..=self.tab_count().saturating_sub(1));
+        self.set_worksheet_group(group);
+    }
+
+    fn set_worksheet_group(&mut self, group: Option<RangeInclusive<usize>>) {
+        let group = group.filter(|group| {
+            self.workbook_session().is_some_and(|book| {
+                book.has_cell_grid(self.index)
+                    && self.visible_worksheet_indices()
+                        .filter(|sheet| group.contains(sheet) && book.has_cell_grid(*sheet))
+                        .nth(1)
+                        .is_some()
+            })
+        });
+        if self.sheets.worksheet_group != group {
+            self.sheets.worksheet_group = group;
+            self.sheets.grid.set_autofill_options(None);
+            self.sheets.command_checks.get_mut().reasons.clear();
         }
     }
 
@@ -2437,19 +3120,6 @@ fn cell_label((_, row, column): Position) -> String {
     format!("{}{}", column_label(column), row + 1)
 }
 
-pub(crate) fn sheet_document_width(
-    width: Pixels,
-    navigation: bool,
-    inspector: bool,
-    loaded: bool,
-) -> Pixels {
-    if width < px(COMPACT_DOCK_WIDTH) || !loaded {
-        return width;
-    }
-    let widths = WorkspaceWidths::new(width, navigation, inspector);
-    width - widths.navigation - widths.inspector
-}
-
 fn formula_status(state: CellState) -> &'static str {
     match state {
         CellState::Calculated => "Calculated",
@@ -2464,7 +3134,7 @@ fn formula_status(state: CellState) -> &'static str {
 #[cfg(test)]
 mod function_tests {
     use super::{OfficeView, Target};
-    use crate::{CellKind, Root};
+    use crate::Root;
     use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, px, size};
 
     #[gpui::test]
@@ -2568,17 +3238,12 @@ mod function_tests {
     }
 
     #[gpui::test]
-    fn sheet_toolbar_keeps_cell_type_and_undo_visible_and_applies_the_chosen_type(
-        cx: &mut TestAppContext,
-    ) {
+    fn sheet_toolbar_controls_fit_across_window_widths(cx: &mut TestAppContext) {
         cx.update(ui::init);
-        let mut editor = None;
         let window = cx.open_window(size(px(1080.), px(680.)), |w, cx| {
             let book = cx.new(|cx| OfficeView::workbook_tab(None, w, cx));
-            editor = Some(book.clone());
             Root::new(book, w, cx)
         });
-        let editor = editor.unwrap();
         let mut view = VisualTestContext::from_window(window.into(), cx);
         view.run_until_parked();
 
@@ -2591,15 +3256,28 @@ mod function_tests {
             let undo = view.debug_bounds("office-undo").unwrap();
             let font = view.debug_bounds("sheets-font").unwrap();
             let size = view.debug_bounds("sheets-font-size").unwrap();
-            let cell_type = view.debug_bounds("sheets-cell-type").unwrap();
             let more = view.debug_bounds("sheets-more").unwrap();
             let find = view.debug_bounds("sheets-find").unwrap();
             let tools = view.debug_bounds("office-toggle-inspector").unwrap();
+            let expand = view.debug_bounds("sheets-formula-expand").unwrap();
+            let field = view.debug_bounds("sheets-formula-field").unwrap();
+            let name = view.debug_bounds("sheets-formula-name").unwrap();
+            let divider = view.debug_bounds("sheets-formula-resize").unwrap();
+            let bar = view.debug_bounds("sheets-formula-bar").unwrap();
             assert!(undo.right() <= font.left(), "{width}px");
             assert!(font.right() <= size.left() && size.right() <= more.left(), "{width}px");
-            assert!(more.bottom() <= cell_type.top(), "{width}px");
             assert!(more.right() <= find.left(), "{width}px");
             assert!(tools.right() <= px(width), "{width}px");
+            assert!(expand.right() <= px(width), "{width}px");
+            assert!(field.contains(&expand.center()), "{width}px");
+            assert!(name.right() < field.left(), "{width}px");
+            assert!(field.bottom() <= divider.top(), "{width}px");
+            assert_eq!(field.top() - bar.top(), bar.bottom() - field.bottom(), "{width}px");
+            if width == 320. {
+                assert_eq!(name.size.width, px(60.));
+                assert!(field.size.width >= px(150.));
+            }
+            assert!(view.debug_bounds("sheets-cell-type").is_none(), "{width}px");
             if let Some(number) = view.debug_bounds("sheets-number-format") {
                 assert_eq!(number.size.height, size.size.height, "{width}px");
                 assert!((number.center().y - size.center().y).abs() <= px(1.), "{width}px");
@@ -2627,20 +3305,6 @@ mod function_tests {
                 assert!(wrap.is_none() && merge.is_none(), "{width}px");
             }
         }
-
-        let cell_type = view.debug_bounds("sheets-cell-type").unwrap();
-        view.simulate_click(cell_type.center(), Modifiers::default());
-        view.update(|w, cx| w.draw(cx).clear(cx));
-        view.simulate_keystrokes("down down enter");
-        view.update(|_, cx| assert_eq!(editor.read(cx).cell_kind, CellKind::Number));
-        view.simulate_keystrokes("4 2 enter");
-        view.run_until_parked();
-        view.update(|_, cx| {
-            let book = editor.read(cx);
-            let cell = book.value(Target::Cell(0, 0, 0)).unwrap();
-            assert_eq!(cell.kind, CellKind::Number);
-            assert_eq!(cell.text, "42");
-        });
     }
 
     #[gpui::test]
@@ -2785,6 +3449,34 @@ mod function_tests {
 
         click(&mut view, "sheets-orientation-corner");
         click(&mut view, "Format Cell Alignment");
+        assert!(view.debug_bounds("format-cell-alignment").is_some());
+        view.simulate_resize(size(px(350.), px(640.)));
+        draw(&mut view);
+        let horizontal = view.debug_bounds("Horizontal").unwrap();
+        let vertical = view.debug_bounds("Vertical").unwrap();
+        assert!(horizontal.bottom() < vertical.top());
+        assert_eq!(horizontal.size.width, vertical.size.width);
+        view.simulate_resize(size(px(1680.), px(800.)));
+        draw(&mut view);
+        click(&mut view, "sheets-alignment-horizontal");
+        view.simulate_keystrokes("down escape");
+        draw(&mut view);
+        assert!(view.debug_bounds("format-cell-alignment").is_some());
+
+        let assert_wrap = |view: &mut VisualTestContext, expected| {
+            view.update(|_, cx| {
+                let book = editor.read(cx).workbook_session().unwrap();
+                for column in 0..=1 {
+                    let alignment = book.resolved_cell_style(0, 0, column).unwrap().alignment;
+                    assert_eq!(alignment.wrap_text, expected);
+                }
+            });
+        };
+        click(&mut view, "sheets-alignment-wrap");
+        view.simulate_keystrokes("down enter");
+        draw(&mut view);
+        assert_wrap(&mut view, false);
+
         let angle = view.debug_bounds("Angle (degrees)").unwrap();
         view.simulate_click(gpui::point(angle.center().x, angle.bottom() - px(16.)), Modifiers::default());
         view.simulate_keystrokes("secondary-a");
@@ -2792,8 +3484,10 @@ mod function_tests {
         draw(&mut view);
         click(&mut view, "sheets-alignment-apply");
         assert_alignment(&mut view, TextOrientation::Degrees(-30), [1, 0]);
+        assert_wrap(&mut view, true);
         click(&mut view, "office-undo");
         assert_alignment(&mut view, TextOrientation::Degrees(0), [1, 0]);
+        assert_wrap(&mut view, false);
         click(&mut view, "office-redo");
         assert_alignment(&mut view, TextOrientation::Degrees(-30), [1, 0]);
 
@@ -3121,7 +3815,7 @@ mod function_tests {
         view.update(|_, cx| assert_eq!(editor.read(cx).selection, Some(Target::Cell(0, 0, 0))));
         view.simulate_resize(size(px(430.), px(680.)));
         view.update(|w, cx| w.draw(cx).clear(cx));
-        assert!(view.debug_bounds("sheets-cell-type").is_some());
+        assert!(view.debug_bounds("sheets-formula-expand").is_some());
         assert!(view.debug_bounds("office-undo").is_some());
         assert!(view.debug_bounds("sheets-more").is_some());
     }

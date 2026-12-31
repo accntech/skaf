@@ -1,3 +1,5 @@
+mod comments;
+pub(crate) use comments::SheetCommentCard;
 mod grid;
 mod ranges;
 mod references;
@@ -7,7 +9,6 @@ mod workspace;
 pub(crate) use grid::SheetResize;
 pub(crate) use sheets::SheetsChrome;
 pub use sheets::SheetTool;
-pub(crate) use sheets::sheet_document_width;
 pub(crate) use references::FormulaReferences;
 
 use gpui::{prelude::*, *};
@@ -21,6 +22,18 @@ use crate::{
 
 use workspace::WorkspaceWidths;
 
+// Keep the worksheet paper light in both themes so workbook colors render as stored.
+const SHEET_BACKGROUND: u32 = 0xffffff;
+const SHEET_FOREGROUND: u32 = 0x111111;
+
+fn sheet_selection_colors(colors: Colors) -> (Rgba, Rgba) {
+    if ui::theme::contrast_ratio(colors.accent, colors.tint) >= 4.5 {
+        (colors.tint, colors.accent)
+    } else {
+        (colors.button_primary, colors.button_primary_fg)
+    }
+}
+
 pub(crate) fn slide_document_width(width: Pixels, navigation: bool, inspector: bool) -> Pixels {
     let widths = WorkspaceWidths::new(width, navigation, inspector);
     width - widths.navigation - widths.inspector
@@ -31,7 +44,11 @@ pub(crate) const PARAGRAPHS: usize = 24;
 impl Render for OfficeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_sheet_input_wrap(window, cx);
+        self.sync_sheet_tab_drag(window, cx);
         let colors = palette(cx);
+        if self.workbook_session().is_some() {
+            self.sync_formula_references(colors.dark, window, cx);
+        }
         let source = self.source.title();
         let unsaved = self.tab_dirty(cx);
         let viewport = window.viewport_size();

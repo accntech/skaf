@@ -68,7 +68,7 @@ use Tool::*;
 
 const EMPHASIS: [Tool; 4] = [Bold, Italic, Underline, Strike];
 const ALIGNMENT: [Tool; 3] = [Left, Center, Right];
-const NUMBER_ACTIONS: [Tool; 3] = [Percent, IncreaseDecimal, DecreaseDecimal];
+const NUMBER_ACTIONS: [Tool; 3] = [Percent, DecreaseDecimal, IncreaseDecimal];
 const SIDEBAR: [Tool; 23] = [
     Font,
     Size,
@@ -243,16 +243,16 @@ impl StyleTarget {
 
     fn apply_choice(&self, choice: FormatChoice, w: &mut Window, cx: &mut App) {
         let _ = self.editor.update(cx, |view, cx| {
-            if self.matches(view) && view.can_format_sheet(cx) {
+            if self.matches(view) && view.can_format_sheet(w, cx) {
                 view.apply_format_choice(choice, w, cx);
             }
         });
     }
 
-    fn restore_grid_focus(&self, w: &mut Window, cx: &mut App) {
+    fn restore_focus(&self, w: &mut Window, cx: &mut App) {
         let _ = self.editor.update(cx, |view, cx| {
             if self.matches(view) {
-                view.sheets.grid.focus(w, cx);
+                view.restore_sheet_format_focus(w, cx);
             }
         });
     }
@@ -330,11 +330,12 @@ pub(super) struct SheetFormatting {
     border_draw_mode: Option<BorderDrawMode>,
     palette: Option<colors::PaletteSnapshot>,
     enabled: bool,
+    editing: bool,
     c: Colors,
 }
 
 impl SheetFormatting {
-    pub(super) fn read(view: &OfficeView, c: Colors, cx: &Context<OfficeView>) -> Self {
+    pub(super) fn read(view: &OfficeView, c: Colors, w: &Window, cx: &Context<OfficeView>) -> Self {
         let range = view.selected_range();
         let style = match view.selection {
             Some(Target::Cell(sheet, row, column)) => view
@@ -363,7 +364,8 @@ impl SheetFormatting {
             border_theme: view.workbook_session().map(|book| *book.theme_colors()).unwrap_or_default(),
             border_draw_mode: view.sheets.grid.border_draw_mode(),
             palette: colors::PaletteSnapshot::read(view),
-            enabled: view.can_format_sheet(cx),
+            enabled: view.can_format_sheet(w, cx),
+            editing: view.editing_cell(w, cx),
             c,
         }
     }
@@ -913,9 +915,9 @@ fn number_symbol(tool: Tool) -> Div {
         Percent => div().child(ui::formatting_icon("percent")),
         IncreaseDecimal | DecreaseDecimal => {
             let (value, arrow) = if tool == IncreaseDecimal {
-                (".0", "arrow-left")
-            } else {
                 (".00", "arrow-right")
+            } else {
+                (".0", "arrow-left")
             };
             col()
                 .items_center()
@@ -952,8 +954,16 @@ fn stepped_size(size: f32, grow: bool) -> f32 {
 
 impl OfficeView {
     pub(super) fn show_format_cells(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let format = SheetFormatting::read(self, ui::palette(cx), cx);
+        let format = SheetFormatting::read(self, ui::palette(cx), w, cx);
         w.defer(cx, move |w, cx| format.open_number_dialog(w, cx));
+    }
+
+    fn restore_sheet_format_focus(&self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.editing_cell(w, cx) {
+            self.input.update(cx, |input, cx| input.focus(w, cx));
+        } else {
+            self.sheets.grid.focus(w, cx);
+        }
     }
 
     fn apply_format_choice(
@@ -966,13 +976,18 @@ impl OfficeView {
         self.apply_sheet_style(Arc::new(move |style| choice.apply(style)), true, w, cx);
     }
 
-    fn can_format_sheet(&self, cx: &App) -> bool {
+    fn can_format_sheet(&self, w: &Window, cx: &App) -> bool {
         !self.busy
-            && !self.draft_changed(cx)
-            && !self.sheets.grid.inline_active()
             && !self.browsing_formula_sheet()
+            && !self.editing_formula(w, cx)
             && matches!(self.selection, Some(Target::Cell(sheet, row, column))
-                if self.workbook_session().is_some_and(|book| book.can_format_cell(sheet, row, column)))
+                if self.workbook_session().is_some_and(|book| {
+                    if let Some(range) = self.selected_range().filter(|range| range.whole_columns()) {
+                        book.can_format_columns(sheet, range.first.1, range.last.1)
+                    } else {
+                        book.can_format_cell(sheet, row, column)
+                    }
+                }))
     }
 
     fn apply_sheet_style(
@@ -982,21 +997,39 @@ impl OfficeView {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.can_format_sheet(cx) {
+        if !self.can_format_sheet(w, cx) {
             return;
         }
         let Some(range) = self.selected_range() else {
             return;
         };
         if refocus {
-            self.sheets.grid.focus(w, cx);
+            self.restore_sheet_format_focus(w, cx);
         }
-        self.commit_sheet_format(w, cx, move |book, sheet| {
+        self.commit_grouped_sheet_format(w, cx, move |book, sheet| {
             book.format_cells(sheet, range.first, range.last, |style| change(style))
         });
     }
 
-    fn commit_sheet_format(
+    fn commit_grouped_sheet_format(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+        mut apply: impl FnMut(&mut WorkbookSession, usize) -> Result<bool, skaf_sheets_engine::Error>
+            + Send
+            + 'static,
+    ) {
+        let sheets = self.grouped_worksheet_targets();
+        self.run_sheet_format(w, cx, move |book| {
+            let mut changed = false;
+            for sheet in sheets {
+                changed |= apply(book, sheet)?;
+            }
+            Ok(changed)
+        });
+    }
+
+    pub(super) fn commit_sheet_format(
         &mut self,
         w: &mut Window,
         cx: &mut Context<Self>,
@@ -1004,15 +1037,26 @@ impl OfficeView {
             + Send
             + 'static,
     ) {
+        let sheet = self.index;
+        self.run_sheet_format(w, cx, move |book| apply(book, sheet));
+    }
+
+    fn run_sheet_format(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+        apply: impl FnOnce(&mut WorkbookSession) -> Result<bool, skaf_sheets_engine::Error>
+            + Send
+            + 'static,
+    ) {
         let Some(mut book) = self.workbook_session().cloned() else {
             return;
         };
-        let sheet = self.index;
         self.run(
             w,
             cx,
             move || {
-                let changed = apply(&mut book, sheet)?;
+                let changed = apply(&mut book)?;
                 Ok(changed.then_some(book))
             },
             |view, result, _, _| {

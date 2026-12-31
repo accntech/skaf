@@ -103,7 +103,7 @@ impl SheetFormatting {
             let _ = target.editor.update(cx, |view, cx| {
                 if target.matches(view)
                     && view.sheets.color_picker.active.is_none()
-                    && view.can_format_sheet(cx)
+                    && view.can_format_sheet(w, cx)
                 {
                     let allowed = match choice {
                         FormatChoice::FontColor(Some(color))
@@ -116,7 +116,7 @@ impl SheetFormatting {
                     if allowed {
                         view.apply_format_choice(choice, w, cx);
                     } else {
-                        view.open_sheet_colors(anchor, tool, target.clone(), false, cx);
+                        view.open_sheet_colors(anchor, tool, target.clone(), false, w, cx);
                     }
                 }
             });
@@ -125,18 +125,25 @@ impl SheetFormatting {
             "Apply {} · Hold or right-click for options",
             label.to_lowercase()
         ))
-        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+        .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+            let window = w.window_handle();
             let _ = hold.editor.update(cx, |view, cx| {
                 let target = hold.clone();
-                view.sheets.color_picker.hold = Some(flyout::after_hold(cx, move |view, cx| {
-                    view.open_sheet_colors(anchor, tool, target, true, cx);
+                view.sheets.color_picker.hold = Some(flyout::after_hold(cx, move |_, cx| {
+                    cx.defer(move |cx| {
+                        let _ = cx.update_window(window, |_, w, cx| {
+                            let _ = target.editor.update(cx, |view, cx| {
+                                view.open_sheet_colors(anchor, tool, target.clone(), true, w, cx);
+                            });
+                        });
+                    });
                 }));
             });
         })
-        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+        .on_mouse_down(MouseButton::Right, move |_, w, cx| {
             cx.stop_propagation();
             let _ = right_click.editor.update(cx, |view, cx| {
-                view.open_sheet_colors(anchor, tool, right_click.clone(), false, cx);
+                view.open_sheet_colors(anchor, tool, right_click.clone(), false, w, cx);
             });
         })
         .on_mouse_up(MouseButton::Left, move |_, _, cx| {
@@ -185,9 +192,9 @@ impl SheetFormatting {
         label: &'static str,
     ) -> Button {
         let target = self.target.clone();
-        action_button(id, label, move |_, _, cx| {
+        action_button(id, label, move |_, w, cx| {
             let _ = target.editor.update(cx, |view, cx| {
-                view.open_sheet_colors(Anchor::Sidebar(tool), tool, target.clone(), false, cx);
+                view.open_sheet_colors(Anchor::Sidebar(tool), tool, target.clone(), false, w, cx);
             });
         })
     }
@@ -203,9 +210,9 @@ impl SheetFormatting {
         .accessibility_label(label)
         .icon(icon(symbol, 16.))
         .disabled(!self.enabled)
-        .on_click(move |_, _, cx| {
+        .on_click(move |_, w, cx| {
             let _ = target.editor.update(cx, |view, cx| {
-                view.open_sheet_colors(Anchor::Overflow, tool, target.clone(), false, cx);
+                view.open_sheet_colors(Anchor::Overflow, tool, target.clone(), false, w, cx);
             });
         })
     }
@@ -277,11 +284,11 @@ impl RenderOnce for ColorPopup {
             })
             .open(palette.is_some())
             .trigger(trigger.expanded(palette.is_some()))
-            .on_open_change(move |open, _, cx| {
+            .on_open_change(move |open, w, cx| {
                 let _ = target.editor.update(cx, |editor, cx| {
                     if *open {
                         if let Some(tool) = tool {
-                            editor.open_sheet_colors(anchor, tool, target.clone(), false, cx);
+                            editor.open_sheet_colors(anchor, tool, target.clone(), false, w, cx);
                         }
                     } else if editor
                         .sheets
@@ -320,9 +327,10 @@ impl OfficeView {
         tool: Tool,
         target: StyleTarget,
         dragging: bool,
+        w: &Window,
         cx: &mut Context<Self>,
     ) {
-        if !target.matches(self) || !self.can_format_sheet(cx) {
+        if !target.matches(self) || !self.can_format_sheet(w, cx) {
             return;
         }
         self.sheets.color_picker.hold = None;
@@ -341,7 +349,7 @@ impl OfficeView {
         let Some(panel) = self.sheets.color_picker.active.as_ref() else {
             return;
         };
-        if !panel.target.matches(self) || !self.can_format_sheet(cx) {
+        if !panel.target.matches(self) || !self.can_format_sheet(w, cx) {
             return;
         }
         let choice = if panel.tool == FontColor {
@@ -602,7 +610,7 @@ fn custom_body(
     )
 }
 
-pub(super) fn theme_color(color: u32, shade: usize) -> u32 {
+pub(in crate::render) fn theme_color(color: u32, shade: usize) -> u32 {
     if shade == 0 {
         return color;
     }

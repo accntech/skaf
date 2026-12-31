@@ -7,13 +7,19 @@ pub use new::new_workbook;
 
 mod editing;
 mod gridcraft;
-pub use editing::session::{CellEdit, CellInfo, CellState, MergeMode, NamedRange, WorkbookSession};
+pub use editing::comments::{CellComment, CommentMessage};
+pub use editing::session::{AutofillMode, AutofillValue};
+pub use editing::session::SheetVisibility;
+pub use editing::session::{CellEdit, CellHyperlink, CellInfo, CellState, HyperlinkDestination, MergeMode, NamedRange, SheetTable, WorkbookSession};
 pub use editing::style::{
     BorderEdge, BorderStyle, CellAlignment, CellBorders, CellMerge, CellStyle,
     DEFAULT_COL_WIDTH_PX, DEFAULT_ROW_HEIGHT_PX, FontStyle, FormattedCell, HorizontalAlign,
     SheetLayout, TextOrientation, VerticalAlign,
 };
-pub use editing::{CellKind, CellValue, GridCell, WorkbookEditor, translate_formula};
+pub use editing::{
+    CellKind, CellValue, FormulaReference, FormulaReferenceKind, FormulaReferenceSyntax, GridCell,
+    WorkbookEditor, formula_reference_spans, translate_formula,
+};
 pub use gridcraft::{FunctionHelp, function_library};
 
 const MAX_WORKBOOK_BYTES: usize = 256 << 20;

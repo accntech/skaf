@@ -90,6 +90,7 @@ fn editable_book(formula_type: &str) -> Vec<u8> {
             "xl/workbook.xml",
             r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
             xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+            <bookViews><workbookView activeTab="0" firstSheet="1"/></bookViews>
             <sheets><sheet name="Income" sheetId="1" r:id="first"/>
             <sheet name="Output" sheetId="2" r:id="second"/>
             <sheet name="Untouched" sheetId="3" r:id="untouched"/></sheets>
@@ -1003,6 +1004,71 @@ fn merge_across_keeps_each_row_and_unmerge_selection_preserves_other_merges() ->
 }
 
 #[test]
+fn whole_column_formatting_round_trips_sparse_styles_and_column_properties() -> Result<(), Error> {
+    use std::collections::BTreeMap;
+    use xml_tree::{El, Local};
+
+    const LAST_ROW: u32 = 1_048_575;
+    const SHEET: &str = "xl/worksheets/sheet1.xml";
+    let limits = opc::Limits::new(100, 1 << 20, 1 << 20);
+    let worksheet = |bytes: &[u8]| -> Result<El, Error> {
+        let raw = opc::LazyPackage::open(bytes, &limits)?.read(SHEET)?.unwrap();
+        Ok(xml_tree::parse(&raw).unwrap())
+    };
+    let mut book = WorkbookSession::open(new_workbook()?.into())?;
+    book.format_cells(0, (0, 2), (LAST_ROW, 4), |style| style.set_number_format("0.0"))?;
+    book.format_cells(0, (1, 3), (1, 3), |style| style.font.italic = true)?;
+    book.edit_cell(0, LAST_ROW, 3, CellValue::Number(8.25))?;
+    let saved = book.save_bytes()?;
+    let mut sheet = worksheet(&saved)?;
+    let group = sheet.child_mut(Local("cols")).unwrap().child_mut(Local("col")).unwrap();
+    assert_eq!((group.attr("min"), group.attr("max")), (Some("3"), Some("5")));
+    group.set_attr("width", 22);
+    group.set_attr("outlineLevel", 1);
+    sheet.child_mut(Local("sheetData")).unwrap().children.insert(1,
+        El::new("row").with_attr("r", 3)
+            .with_child(El::new("c").with_attr("r", "D3").with_child(El::new("v").with_text("4.25")))
+            .into(),
+    );
+    let source = opc::rewrite_parts(&saved, &limits, BTreeMap::from([(SHEET.to_owned(), opc::encode_xml(&sheet))]))?;
+    let mut book = WorkbookSession::open(source.into())?;
+    let before = book.clone();
+    assert!(book.format_cells(0, (0, 3), (LAST_ROW, 3), |style| style.font.bold = true)?);
+    assert!(!book.format_cells(0, (0, 3), (LAST_ROW, 3), |style| style.font.bold = true)?);
+    assert!(book.format_cells(0, (0, 2), (LAST_ROW - 1, 2), |style| style.font.bold = true).is_err());
+    assert!(!before.resolved_cell_style(0, LAST_ROW, 3).unwrap().font.bold);
+    book.edit_cell(0, 20, 3, CellValue::Number(9.25))?;
+    let recovery = WorkbookSession::open(book.save_recovery_base()?.into())?;
+    assert!(recovery.resolved_cell_style(0, 20, 3).unwrap().font.bold);
+    assert!(recovery.grid_cell(0, 20, 3)?.is_none());
+
+    let saved = book.save_bytes()?;
+    let sheet = worksheet(&saved)?;
+    let columns = sheet.child(Local("cols")).unwrap().children(Local("col")).collect::<Vec<_>>();
+    assert_eq!(columns.len(), 3);
+    for (column, number) in columns.into_iter().zip(["3", "4", "5"]) {
+        assert_eq!((column.attr("min"), column.attr("max")), (Some(number), Some(number)));
+        assert_eq!(column.attr("width"), Some("22"));
+        assert_eq!(column.attr("outlineLevel"), Some("1"));
+    }
+    assert_eq!(sheet.child(Local("sheetData")).unwrap().children(Local("row")).count(), 4);
+    let mut reopened = WorkbookSession::open(saved.into())?;
+    for row in [1, 2, 20, LAST_ROW] {
+        assert!(reopened.cell_style(0, row, 3).unwrap().font.bold);
+    }
+    assert!(reopened.cell_style(0, 1, 3).unwrap().font.italic);
+    assert!(!reopened.resolved_cell_style(0, 800_000, 2).unwrap().font.bold);
+    assert_eq!(reopened.formatted_cell(0, LAST_ROW, 3)?.unwrap().text, "8.3");
+    let blank_style = reopened.resolved_cell_style(0, 800_000, 3).unwrap();
+    assert!(blank_style.font.bold);
+    assert_eq!(blank_style.number_format_code(), "0.0");
+    reopened.edit_cell(0, 800_000, 3, CellValue::Number(2.5))?;
+    let reopened = WorkbookSession::open(reopened.save_bytes()?.into())?;
+    assert!(reopened.cell_style(0, 800_000, 3).unwrap().font.bold);
+    Ok(())
+}
+
+#[test]
 fn range_formatting_targets_whole_merges_once() -> Result<(), crate::Error> {
     use crate::CellMerge;
     use std::cell::Cell;
@@ -1058,4 +1124,190 @@ fn add_sheet_edits_and_round_trips_on_save() {
         reopened.cell(1, 0, 0).unwrap().value.unwrap().text,
         "New tab cell"
     );
+}
+
+#[test]
+fn rename_sheet_validates_names_and_keeps_references_through_save_and_recovery() -> Result<(), Error> {
+    let mut book = WorkbookSession::open(editable_book("").into())?;
+    let original = book.clone();
+    for name in ["", "  ", "output", "HiStOrY", "'Leading", "Trailing'", "Slash/Name", "a\\b", "a?b", "a*b", "a:b", "a[b", "a]b", "bad\u{ffff}", &"x".repeat(32)] {
+        assert!(book.rename_sheet(0, name).is_err(), "accepted {name:?}");
+    }
+    assert_eq!(book.sheet_names(), original.sheet_names());
+    assert!(!book.rename_sheet(0, "Income")?);
+    assert!(book.rename_sheet(0, &"é".repeat(31))?);
+    assert!(book.rename_sheet(0, "Income")?);
+    assert!(book.move_sheet(0, 2)?);
+    book.edit_cell(0, 0, 1, CellValue::Formula("Income!A1+A1"))?;
+    assert!(book.rename_sheet(2, "Team's Income")?);
+    assert!(book.rename_sheet(0, "Report")?);
+    assert_eq!(book.sheet_names(), ["Report", "Untouched", "Team's Income"]);
+    assert_eq!(original.sheet_names(), ["Income", "Output", "Untouched"]);
+    assert_eq!(book.cell(0, 0, 0)?.formula.as_deref(), Some("'Team''s Income'!A1*2"));
+    assert_eq!(book.cell(0, 0, 1)?.formula.as_deref(), Some("'Team''s Income'!A1+A1"));
+    assert_eq!(book.cell(0, 0, 1)?.value.unwrap().text, "6");
+
+    let saved = WorkbookSession::open(book.save_bytes()?.into())?;
+    assert_eq!(saved.sheet_names(), book.sheet_names());
+    assert_eq!(saved.named_ranges()[0].first_cell, (0, 0, 0));
+    assert_eq!(saved.cell(0, 0, 1)?.value.unwrap().text, "6");
+    let mut recovery = WorkbookSession::open(book.save_recovery_base()?.into())?;
+    recovery.edit_cells(&book.draft_cells().collect::<Vec<_>>())?;
+    assert_eq!(recovery.sheet_names(), book.sheet_names());
+    assert_eq!(recovery.cell(0, 0, 1)?.value.unwrap().text, "6");
+    Ok(())
+}
+
+#[test]
+fn move_sheet_preserves_formulas_layout_and_recovery_positions() -> Result<(), Error> {
+    let mut book = WorkbookSession::open(editable_book("").into())?;
+    let extra = book.add_sheet()?;
+    book.set_cell(extra, 0, 0, CellValue::Text("Scratch"))?;
+    book.set_cell(0, 0, 0, CellValue::Number(7.))?;
+    let original = book.clone();
+
+    assert!(book.move_sheet(0, 3)?);
+    assert_eq!(
+        book.sheet_names(),
+        ["Output", "Untouched", "Sheet4", "Income"]
+    );
+    assert_eq!(
+        original.sheet_names(),
+        ["Income", "Output", "Untouched", "Sheet4"]
+    );
+    assert!(!book.move_sheet(3, 3)?);
+    assert!(matches!(book.move_sheet(3, 4), Err(Error::SheetIndex(4))));
+    assert_eq!(book.cell(0, 0, 0)?.value.unwrap().text, "14");
+    assert_eq!(book.formula_positions().next(), Some((0, 0, 0)));
+    assert_eq!(book.named_ranges()[0].first_cell, (0, 0, 0));
+    assert_eq!(book.named_ranges()[1].scope, Some(3));
+    assert!(book.is_merged_follower(3, 2, 2));
+    assert!(book.can_edit_cell(2, 2, 2));
+    assert_eq!(book.find_cells("scratch", 1)[0].0, (2, 0, 0));
+
+    book.edit_cell(3, 0, 0, CellValue::Number(9.))?;
+    book.format_cells(3, (0, 0), (0, 0), |style| style.font.bold = true)?;
+    book.edit_cell(0, 0, 1, CellValue::Formula("Income!A1+A1"))?;
+    assert_eq!(book.cell(0, 0, 1)?.value.unwrap().text, "27");
+    assert!(
+        !book
+            .cell_style(2, 0, 0)
+            .is_some_and(|style| style.font.bold)
+    );
+    assert!(book.cell_style(3, 0, 0).unwrap().font.bold);
+    assert_eq!(book.add_sheet()?, 4);
+    assert!(book.move_sheet(4, 1)?);
+
+    let mut recovery = WorkbookSession::open(book.save_recovery_base()?.into())?;
+    recovery.edit_cells(&book.draft_cells().collect::<Vec<_>>())?;
+    assert_eq!(recovery.sheet_names(), book.sheet_names());
+    assert_eq!(recovery.cell(0, 0, 1)?.value.unwrap().text, "27");
+    assert_eq!(recovery.cell(3, 0, 0)?.value.unwrap().text, "Scratch");
+
+    let bytes = book.save_bytes()?;
+    let saved = WorkbookSession::open(bytes.clone().into())?;
+    assert_eq!(
+        saved.sheet_names(),
+        ["Output", "Sheet5", "Untouched", "Sheet4", "Income"]
+    );
+    assert_eq!(saved.named_ranges()[1].scope, Some(4));
+    assert_eq!(saved.cell(0, 0, 1)?.value.unwrap().text, "27");
+    assert!(saved.cell_style(4, 0, 0).unwrap().font.bold);
+    let limits = opc::Limits::new(100, 1 << 20, 1 << 20);
+    let mut package = opc::LazyPackage::open(&bytes, &limits)?;
+    let xml = String::from_utf8(package.read("xl/workbook.xml")?.unwrap()).unwrap();
+    assert!(xml.contains(r#"activeTab="4""#) && xml.contains(r#"firstSheet="0""#));
+    assert!(xml.contains(r#"name="Income" sheetId="1" r:id="first""#));
+    Ok(())
+}
+
+#[test]
+fn sheet_comments_keep_authors_replies_and_edits_through_recovery() {
+    let bytes = include_bytes!("../testdata/cell-comments.xlsx");
+    let original = WorkbookSession::open(bytes.as_slice().into()).unwrap();
+    let thread = original.cell_comment_thread(0, 5, 3).unwrap();
+    assert!(thread.is_thread());
+    assert_eq!(thread.root.author.as_deref(), Some("Alex Rivera"));
+    assert_eq!(thread.root.text, "Why are desk sales higher in the west region?");
+    assert_eq!(thread.root.timestamp.unwrap().year(), 2023);
+    assert!(original.can_reply_to_comment(0, 5, 3));
+    assert!(thread.replies.is_empty());
+    let resolved = original.cell_comment_thread(0, 7, 10).unwrap();
+    assert_eq!(resolved.replies[0].text, "Matched the ledger.");
+    assert!(!original.can_reply_to_comment(0, 7, 10));
+    let note = original.cell_comment_thread(0, 3, 2).unwrap();
+    assert_eq!(note.root.author.as_deref(), Some("Alex Rivera"));
+    assert!(note.root.timestamp.is_none());
+    assert!(original.can_reply_to_comment(0, 3, 2));
+
+    let mut edited = original.clone();
+    assert!(edited.edit_cell_comment(0, 5, 3, "Confirm the west region total.").unwrap());
+    assert!(edited.reply_to_cell_comment(0, 5, 3, "Two orders arrived in September.").unwrap());
+    assert!(edited.reply_to_cell_comment(0, 5, 3, "Cross-checked the _x0020_ code.").unwrap());
+    assert!(edited.edit_cell_comment(0, 3, 2, "Checked against the report.").unwrap());
+    assert!(edited.has_layout_edits());
+    assert!(edited.reply_to_cell_comment(0, 3, 2, "The source matches.").unwrap());
+    assert!(edited.reply_to_cell_comment(0, 7, 10, "Invalid reply").is_err());
+    assert!(original.cell_comment_thread(0, 5, 3).unwrap().replies.is_empty());
+
+    for saved in [edited.save_bytes().unwrap(), edited.save_recovery_base().unwrap()] {
+        let reopened = WorkbookSession::open(saved.into()).unwrap();
+        let thread = reopened.cell_comment_thread(0, 5, 3).unwrap();
+        assert_eq!(thread.root.text, "Confirm the west region total.");
+        assert_eq!(thread.root.author.as_deref(), Some("Alex Rivera"));
+        assert_eq!(thread.replies.len(), 2);
+        assert_eq!(thread.replies[0].author.as_deref(), Some("Skaf"));
+        assert_eq!(thread.replies[1].text, "Cross-checked the _x0020_ code.");
+        assert!(thread.replies[0].timestamp.is_some());
+        let converted = reopened.cell_comment_thread(0, 3, 2).unwrap();
+        assert!(converted.is_thread());
+        assert_eq!(converted.root.text, "Checked against the report.");
+        assert_eq!(converted.root.author.as_deref(), Some("Alex Rivera"));
+        assert_eq!(converted.replies[0].text, "The source matches.");
+        assert_eq!(reopened.cell_comment_thread(0, 7, 10).unwrap().replies.len(), 1);
+    }
+}
+
+#[test]
+fn note_replies_create_workbook_parts_and_reopen_with_other_edits() -> Result<(), Error> {
+    let bytes = include_bytes!("../testdata/cell-notes.xlsx");
+    let mut book = WorkbookSession::open(bytes.as_slice().into())?;
+    assert!(book.can_reply_to_comment(0, 3, 2));
+    assert!(!book.cell_comment_thread(0, 3, 2).unwrap().is_thread());
+    assert!(book.reply_to_cell_comment(0, 3, 2, "Checked the source.")?);
+    assert!(book.reply_to_cell_comment(0, 3, 2, "Added the reference.")?);
+    book.add_sheet()?;
+    book.set_cell(1, 0, 0, CellValue::Text("Summary"))?;
+    let saved = book.save_bytes()?;
+    let mut package = opc::LazyPackage::open(&saved, &opc::Limits::new(100, 2 << 20, 8 << 20))?;
+    let persons = package.rels("xl/workbook.xml")?.list.into_iter()
+        .find(|rel| rel.kind() == "person").unwrap();
+    let comments = package.rels("xl/worksheets/sheet1.xml")?.list.into_iter()
+        .find(|rel| rel.kind() == "threadedComment").unwrap();
+    assert_eq!(package.canonical(&persons.target).as_deref(), Some(persons.target.as_str()));
+    assert_eq!(package.canonical(&comments.target).as_deref(), Some(comments.target.as_str()));
+    let types = String::from_utf8(package.read("[Content_Types].xml")?.unwrap()).unwrap();
+    assert!(types.contains(&format!("/{}", persons.target)));
+    assert!(types.contains(&format!("/{}", comments.target)));
+    let legacy = String::from_utf8(package.read("xl/comments1.xml")?.unwrap()).unwrap();
+    assert!(legacy.contains("tc={") && legacy.contains("uid=") && legacy.contains("Source "));
+    assert!(legacy.contains("Other note"));
+
+    let mut reopened = WorkbookSession::open(saved.into())?;
+    assert_eq!(reopened.sheet_names().len(), 2);
+    assert_eq!(reopened.grid_cell(1, 0, 0)?.unwrap().text, "Summary");
+    let thread = reopened.cell_comment_thread(0, 3, 2).unwrap();
+    assert_eq!(thread.root.author.as_deref(), Some("Alex Rivera"));
+    assert_eq!(thread.root.text, "Source verified.");
+    assert!(thread.root.timestamp.is_none());
+    assert_eq!(thread.replies.len(), 2);
+    assert_eq!(thread.replies[0].author.as_deref(), Some("Skaf"));
+    assert_eq!(thread.replies[1].text, "Added the reference.");
+    let other = reopened.cell_comment_thread(0, 1, 1).unwrap();
+    assert!(!other.is_thread());
+    assert_eq!(other.root.text, "Other note");
+    assert!(reopened.reply_to_cell_comment(0, 3, 2, "Follow-up after reopen.")?);
+    let final_book = WorkbookSession::open(reopened.save_bytes()?.into())?;
+    assert_eq!(final_book.cell_comment_thread(0, 3, 2).unwrap().replies[2].text, "Follow-up after reopen.");
+    Ok(())
 }

@@ -1,6 +1,7 @@
 use super::*;
 use crate::{ClosePlan, FileFormat, Form, OpenDocument};
 use gpui::Entity;
+use std::path::PathBuf;
 
 fn workspace(cx: &mut TestAppContext) -> (Entity<Editor>, VisualTestContext) {
     cx.update(|cx| {
@@ -107,6 +108,135 @@ fn sheets_open_save_and_reopen_in_the_shared_tab_strip(cx: &mut TestAppContext) 
     send(&mut view, Command::Switch(skaf_pdf_engine::DocId(1)));
     assert!(view.debug_bounds("sheet-document-1").is_some());
     assert!(view.debug_bounds("sheets-formula-bar").is_none());
+}
+
+#[test]
+fn move_worksheet_to_new_book_opens_a_workspace_tab() -> anyhow::Result<()> {
+    use gpui::{
+        KeyUpEvent, Keystroke, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput,
+    };
+
+    let output = std::env::var_os("SKAF_NEW_BOOK_CAPTURE").map(PathBuf::from);
+    if let Some(output) = &output {
+        std::fs::create_dir_all(output)?;
+    }
+    let mut cx = gpui::HeadlessAppContext::with_platform(
+        gpui_platform::current_text_system(),
+        std::sync::Arc::new(::ui::SolarIcons),
+        if output.is_some() {
+            gpui_platform::current_headless_renderer
+        } else {
+            || Ok(None)
+        },
+    );
+    cx.update(|cx| {
+        ::ui::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let mut editor = None;
+    let window = cx
+        .open_window(size(px(1200.), px(760.)), |w, cx| {
+            let view = cx.new(|cx| Editor::with_test_document(w, cx));
+            view.update(cx, |editor, cx| {
+                editor.dispatch(Command::New(FileFormat::Sheets), w, cx)
+            });
+            editor = Some(view.clone());
+            cx.new(|cx| Root::new(view, w, cx))
+        })?
+        .into();
+    let editor = editor.unwrap();
+    cx.update_window(window, |_, w, _| w.activate_window())?;
+    cx.run_until_parked();
+    let mut selector_app = TestAppContext::single();
+    selector_app.app = cx.app.clone();
+    let mut view = VisualTestContext::from_window(window, &selector_app);
+    let capture = |cx: &mut gpui::HeadlessAppContext, name: &str| -> anyhow::Result<()> {
+        cx.run_until_parked();
+        cx.update_window(window, |_, w, cx| w.draw(cx).clear(cx))?;
+        if let Some(output) = &output {
+            cx.capture_screenshot(window)?.save(output.join(name))?;
+        }
+        Ok(())
+    };
+    let click = |view: &mut VisualTestContext, selector, button| {
+        let at = view.debug_bounds(selector).unwrap().center();
+        view.update(|w, cx| {
+            w.dispatch_event(
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position: at,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            w.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    position: at,
+                    button,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            w.dispatch_event(
+                PlatformInput::MouseUp(MouseUpEvent {
+                    position: at,
+                    button,
+                    click_count: 1,
+                    modifiers: Modifiers::default(),
+                }),
+                cx,
+            );
+        });
+    };
+    let press = |cx: &mut gpui::HeadlessAppContext, keys: &[&'static str]| -> anyhow::Result<()> {
+        for key in keys {
+            cx.update_window(window, |_, w, cx| {
+                let keystroke = Keystroke::parse(key).unwrap();
+                w.dispatch_keystroke(keystroke.clone(), cx);
+                w.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+            })?;
+            cx.run_until_parked();
+            cx.update_window(window, |_, w, cx| w.draw(cx).clear(cx))?;
+        }
+        Ok(())
+    };
+    cx.update_window(window, |_, w, cx| w.draw(cx).clear(cx))?;
+    click(&mut view, "sheets-add-tab", MouseButton::Left);
+    capture(&mut cx, "01-source.png")?;
+    assert!(view.debug_bounds("worksheet-tab-1").is_some());
+    click(&mut view, "worksheet-tab-1", MouseButton::Right);
+    cx.run_until_parked();
+    cx.update_window(window, |_, w, cx| w.draw(cx).clear(cx))?;
+    press(&mut cx, &["down", "down", "down", "down", "enter"])?;
+    capture(&mut cx, "02-move-or-copy.png")?;
+    click(&mut view, "worksheet-move-copy-book", MouseButton::Left);
+    capture(&mut cx, "03-book-options.png")?;
+    press(&mut cx, &["down", "enter"])?;
+    capture(&mut cx, "04-new-book-selected.png")?;
+    assert!(view.debug_bounds("worksheet-move-copy-row-0").is_none());
+    click(&mut view, "worksheet-move-copy-ok", MouseButton::Left);
+    capture(&mut cx, "05-destination.png")?;
+    let source = OpenDocument::Office(0);
+    let destination = OpenDocument::Office(1);
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        assert_eq!(editor.active_document(), Some(destination));
+        assert_eq!(editor.office_tabs.len(), 2);
+        assert_eq!(editor.tab_dirty(destination), Some(true));
+        assert!(editor.office_tabs[&1].path.is_none());
+        assert_eq!(cx.windows().len(), 1);
+    });
+    assert!(view.debug_bounds("worksheet-tab-0").is_some());
+    assert!(view.debug_bounds("worksheet-tab-1").is_none());
+    view.update(|w, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.dispatch(source.switch_command(), w, cx)
+        })
+    });
+    capture(&mut cx, "06-source-after-move.png")?;
+    assert!(view.debug_bounds("worksheet-tab-0").is_some());
+    assert!(view.debug_bounds("worksheet-tab-1").is_none());
+    Ok(())
 }
 
 #[gpui::test]

@@ -8,7 +8,7 @@ use gpui::{
 use gpui_component::WindowExt as _;
 use skaf_sheets_engine::{CellKind, CellValue, WorkbookSession};
 
-use super::{ResizeAxis, SheetResize};
+use super::{GridAxis, SheetResize};
 use crate::{OfficeView, PreparedOffice, Root, Target};
 
 fn render(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> anyhow::Result<()> {
@@ -111,6 +111,96 @@ fn capture_dialog_motion(
 }
 
 #[test]
+fn column_header_formatting_applies_to_the_whole_column_and_undoes() -> anyhow::Result<()> {
+    use skaf_sheets_engine::{BorderStyle, CellMerge};
+
+    let output = std::env::var_os("SKAF_SHEETS_COLUMN_FORMAT_CAPTURE").map(PathBuf::from);
+    if let Some(output) = &output {
+        std::fs::create_dir_all(output)?;
+    }
+    let fixture = tempfile::tempdir()?;
+    let source = fixture.path().join("Column formatting.xlsx");
+    let mut book = WorkbookSession::open(skaf_sheets_engine::new_workbook()?.into())?;
+    book.edit_cell(0, 0, 2, CellValue::Text("Rates"))?;
+    book.merge_and_center(0, CellMerge { first_row: 0, first_col: 2, last_row: 0, last_col: 3 })?;
+    for (row, column, value) in [(1, 3, 0.25), (2, 3, 0.5), (1, 4, 0.75)] {
+        book.edit_cell(0, row, column, CellValue::Number(value))?;
+    }
+    std::fs::write(&source, book.save_bytes()?)?;
+    let prepared = PreparedOffice::open(source)?;
+    let mut cx = HeadlessAppContext::with_platform(
+        gpui_platform::current_text_system(),
+        Arc::new(ui::SolarIcons),
+        if output.is_some() { gpui_platform::current_headless_renderer } else { || Ok(None) },
+    );
+    cx.update(|cx| {
+        ui::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let mut editor = None;
+    let window = cx.open_window(size(px(1440.), px(620.)), |w, cx| {
+        let view = cx.new(|cx| OfficeView::workbook_tab(Some(prepared), w, cx));
+        editor = Some(view.clone());
+        cx.new(|cx| Root::new(view, w, cx))
+    })?.into();
+    let editor = editor.unwrap();
+    let mut selector_app = TestAppContext::single();
+    selector_app.app = cx.app.clone();
+    let mut selectors = VisualTestContext::from_window(window, &selector_app);
+    let capture = |cx: &mut HeadlessAppContext, name: &str| -> anyhow::Result<()> {
+        if let Some(output) = &output {
+            cx.capture_screenshot(window)?.save(output.join(name))?;
+        }
+        Ok(())
+    };
+    render(&mut cx, window)?;
+    let col_x = selectors.debug_bounds("sheet-cell-D2").unwrap().center().x;
+    let header_y = selectors.debug_bounds("sheet-column-headers").unwrap().center().y;
+    click(&mut cx, window, col_x.into(), header_y.into())?;
+    capture(&mut cx, "00-selected.png")?;
+
+    let last_row = crate::document::GRID_ROWS - 1;
+    click_selector(&mut cx, window, &mut selectors, "sheets-percent")?;
+    capture(&mut cx, "01-percent.png")?;
+    cx.update(|cx| -> anyhow::Result<()> {
+        let view = editor.read(cx);
+        assert_eq!(view.selected_range().unwrap().last, (last_row, 3));
+        assert!(view.status.is_none());
+        let book = view.workbook_session().unwrap();
+        assert_eq!(book.formatted_cell(0, 1, 3)?.unwrap().text, "25%");
+        assert_eq!(book.formatted_cell(0, 1, 4)?.unwrap().text, "0.75");
+        assert_eq!(book.resolved_cell_style(0, last_row, 3).unwrap().number_format_code(), "0%");
+        Ok(())
+    })?;
+    click_selector(&mut cx, window, &mut selectors, "sheets-borders-corner")?;
+    capture(&mut cx, "02-borders-menu.png")?;
+    click_selector(&mut cx, window, &mut selectors, "Thick box border")?;
+    capture(&mut cx, "03-border.png")?;
+    cx.update(|cx| -> anyhow::Result<()> {
+        let view = editor.read(cx);
+        assert!(view.status.is_none());
+        let saved = WorkbookSession::open(view.workbook_session().unwrap().save_bytes()?.into())?;
+        let borders = |row, column| saved.resolved_cell_style(0, row, column).map(|style| style.borders).unwrap_or_default();
+        assert!(borders(0, 2).is_empty());
+        assert_eq!(borders(100_000, 3).left.unwrap().style, BorderStyle::Thick);
+        assert!(borders(100_000, 3).bottom.is_none());
+        assert_eq!(borders(last_row, 3).bottom.unwrap().style, BorderStyle::Thick);
+        assert_eq!(saved.formatted_cell(0, 2, 3)?.unwrap().text, "50%");
+        Ok(())
+    })?;
+    click_selector(&mut cx, window, &mut selectors, "office-undo")?;
+    click_selector(&mut cx, window, &mut selectors, "office-undo")?;
+    capture(&mut cx, "04-undone.png")?;
+    cx.update(|cx| -> anyhow::Result<()> {
+        let view = editor.read(cx);
+        let book = view.workbook_session().unwrap();
+        assert_eq!(book.formatted_cell(0, 1, 3)?.unwrap().text, "0.25");
+        assert!(book.resolved_cell_style(0, last_row, 3).is_none_or(|style| style.borders.is_empty()));
+        Ok(())
+    })
+}
+
+#[test]
 fn format_cells_applies_a_custom_code_to_the_selection_and_undoes() -> anyhow::Result<()> {
     let output = std::env::var_os("SKAF_SHEETS_NUMBER_CAPTURE").map(PathBuf::from);
     let motion_output = std::env::var_os("SKAF_SHEETS_NUMBER_MOTION_CAPTURE").map(PathBuf::from);
@@ -167,7 +257,7 @@ fn format_cells_applies_a_custom_code_to_the_selection_and_undoes() -> anyhow::R
             for index in [0, 1] {
                 view.sheets.grid.swap_resize(SheetResize {
                     sheet: 0,
-                    axis: ResizeAxis::Column,
+                    axis: GridAxis::Column,
                     index,
                     size: Some(132.),
                 });

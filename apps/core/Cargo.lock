@@ -579,6 +579,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "atoi_simd"
+version = "0.18.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f3cdb3708a128e559a30fb830e8a77a5022ee6902806925c216658652b452a44"
+dependencies = [
+ "debug_unsafe",
+ "rustversion",
+]
+
+[[package]]
 name = "atomic"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1147,6 +1157,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cd17eb909a8c6a894926bfcc3400a4bb0e732f5a57d37b1f14e8b29e329bace8"
 
 [[package]]
+name = "calamine"
+version = "0.41.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a863fe11fe52c6219fa87ebd17ed30b212fd8a2d5275ab20762595417a94bfc6"
+dependencies = [
+ "atoi_simd",
+ "byteorder",
+ "cfb 0.17.0",
+ "codepage",
+ "encoding_rs",
+ "fast-float2",
+ "log",
+ "quick-xml 0.42.0",
+ "serde",
+ "zip",
+]
+
+[[package]]
 name = "calendrical_calculations"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1274,6 +1302,17 @@ name = "cfb"
 version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0f13298d9178622b7916ec5d01d470425c04273c8ed07e87b1c38b34c4f4612b"
+dependencies = [
+ "fnv",
+ "uuid",
+ "web-time",
+]
+
+[[package]]
+name = "cfb"
+version = "0.17.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e248fafff4fe4ec504973c4f6789f29f1b5d5131f2999949abba8e661275d197"
 dependencies = [
  "fnv",
  "uuid",
@@ -1430,6 +1469,15 @@ name = "code-pages"
 version = "0.1.0"
 
 [[package]]
+name = "codepage"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bdff162541cd8b79de82e2edcc7eff3a8c2a6dc3d75152636028f96d93de3b26"
+dependencies = [
+ "encoding_rs",
+]
+
+[[package]]
 name = "codespan-reporting"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1469,7 +1517,7 @@ version = "0.1.0"
 name = "compound"
 version = "0.1.0"
 dependencies = [
- "cfb",
+ "cfb 0.15.0",
  "uuid",
 ]
 
@@ -2600,6 +2648,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
+name = "debug_unsafe"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7eed2c4702fa172d1ce21078faa7c5203e69f5394d48cc436d25928394a867a2"
+
+[[package]]
 name = "deckcraft-anim"
 version = "0.21.0"
 source = "git+https://github.com/storytold/deckcraft?rev=fc21937dcc043c6bff4f3e393521539db1ef3edc#fc21937dcc043c6bff4f3e393521539db1ef3edc"
@@ -3008,7 +3062,7 @@ dependencies = [
 name = "docbin"
 version = "0.1.0"
 dependencies = [
- "cfb",
+ "cfb 0.15.0",
  "compound",
  "document",
  "document-reader",
@@ -3058,7 +3112,7 @@ version = "0.1.0"
 dependencies = [
  "archive",
  "base64 0.23.1",
- "cfb",
+ "cfb 0.15.0",
  "document",
  "document-reader",
  "drawing",
@@ -8590,6 +8644,7 @@ version = "0.42.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
 dependencies = [
+ "encoding_rs",
  "memchr",
 ]
 
@@ -10032,7 +10087,7 @@ version = "0.1.0"
 dependencies = [
  "archive",
  "base64 0.22.1",
- "cfb",
+ "cfb 0.15.0",
  "chrono",
  "confined-files",
  "docbin",
@@ -10221,12 +10276,16 @@ name = "skaf-sheets-engine"
 version = "0.1.0"
 dependencies = [
  "archive",
+ "calamine",
+ "compound",
  "formats",
  "gridcraft-engine",
  "opc",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "time",
+ "uuid",
  "xml-tree",
 ]
 

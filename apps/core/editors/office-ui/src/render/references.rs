@@ -1,32 +1,85 @@
-use std::ops::Range;
+use std::{ops::Range, time::Instant};
 
-use gpui::{App, Context, Focusable, Window};
+use gpui::{App, Context, CursorStyle, Focusable, HighlightStyle, Pixels, Point, Rgba, SharedString, Window, rgb};
+use gpui_component::input::TextDecoration;
+use skaf_sheets_engine::{
+    FormulaReference, FormulaReferenceKind, FormulaReferenceSyntax, formula_reference_spans,
+};
 
 use super::{OfficeView, ranges::CellRange};
-use crate::document::{Target, column_label};
+use crate::document::{GRID_COLUMNS, GRID_ROWS, Target, column_label};
 
 type Cell = (u32, u32);
 
+pub(super) fn reference_color(index: usize) -> Rgba {
+    const COLORS: [u32; 8] = [
+        0x2476cf, 0xc43844, 0x23804d, 0x7752ba, 0xb44226, 0x007f8a, 0xa33c94, 0x3c6490,
+    ];
+    rgb(COLORS[index % COLORS.len()])
+}
+
+pub(super) fn reference_text_color(index: usize, dark: bool) -> Rgba {
+    let color = reference_color(index);
+    if dark {
+        color.blend(rgb(0xffffff).opacity(0.34))
+    } else {
+        color
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct FormulaReferences {
+    parsed: Option<(SharedString, Vec<FormulaReference>)>,
     sheet: Option<usize>,
     drag: Option<ReferenceDrag>,
     picked: Option<PickedReference>,
 }
 
 struct ReferenceDrag {
+    started: Instant,
     sheet: usize,
     anchor: Cell,
     end: Cell,
+    pointer_start: Point<Pixels>,
+    initial_end: Cell,
     replace: Range<usize>,
+    translate: Option<(CellRange, Cell)>,
+    cursor: Option<CursorStyle>,
+    existing: Option<(FormulaReferenceSyntax, String, CellRange)>,
+    color_index: usize,
+    kind: FormulaReferenceKind,
+}
+
+impl ReferenceDrag {
+    fn range(&self) -> CellRange {
+        let range = CellRange::new(self.anchor, self.end);
+        match self.kind {
+            FormulaReferenceKind::Cells => range,
+            FormulaReferenceKind::Rows => {
+                CellRange::new((range.first.0, 0), (range.last.0, GRID_COLUMNS - 1))
+            }
+            FormulaReferenceKind::Columns => {
+                CellRange::new((0, range.first.1), (GRID_ROWS - 1, range.last.1))
+            }
+        }
+    }
+}
+
+pub(super) struct ReferenceOverlay {
+    pub range: CellRange,
+    pub span: Option<Range<usize>>,
+    pub kind: FormulaReferenceKind,
+    pub color_index: usize,
+    pub passive: bool,
+    pub animation_started: Option<Instant>,
 }
 
 struct PickedReference {
     sheet: usize,
     anchor: Cell,
-    end: Cell,
     span: Range<usize>,
     text: String,
+    kind: FormulaReferenceKind,
 }
 
 impl PickedReference {
@@ -46,15 +99,55 @@ impl OfficeView {
         self.formula_references.sheet.is_some()
     }
 
-    fn reference_slot(&self, w: &Window, cx: &App) -> Option<Range<usize>> {
-        let input = self.input.read(cx);
-        let editing = input.focus_handle(cx).is_focused(w)
+    pub(super) fn editing_cell(&self, w: &Window, cx: &App) -> bool {
+        self.input.read(cx).focus_handle(cx).is_focused(w)
             || self.sheets.grid.inline_active()
             || self.draft_changed(cx)
-            || self.browsing_formula_sheet();
-        if !self.can_edit_selected_cell() || !editing || self.selected_cell_uses_text_format() {
+            || self.browsing_formula_sheet()
+    }
+
+    pub(super) fn editing_formula(&self, w: &Window, cx: &App) -> bool {
+        self.can_edit_selected_cell()
+            && self.editing_cell(w, cx)
+            && self.input.read(cx).value().starts_with('=')
+            && !self.selected_cell_uses_text_format()
+    }
+
+    pub(super) fn sync_formula_references(&mut self, dark: bool, w: &Window, cx: &mut Context<Self>) {
+        if self.editing_formula(w, cx) {
+            let text = self.input.read(cx).value();
+            if self.formula_references.parsed.as_ref().is_none_or(|(draft, _)| *draft != text) {
+                let spans = formula_reference_spans(&text);
+                self.formula_references.parsed = Some((text, spans));
+            }
+        } else {
+            self.formula_references.parsed = None;
+        }
+        let dark_field = dark && !self.sheets.grid.inline_active();
+        let decorations = self.formula_references.parsed.as_ref()
+            .into_iter()
+            .flat_map(|(_, spans)| spans)
+            .enumerate()
+            .map(|(index, reference)| {
+                TextDecoration::new(
+                    reference.span.clone(),
+                    HighlightStyle {
+                        color: Some(reference_text_color(index, dark_field).into()),
+                        ..HighlightStyle::default()
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        if self.input.read(cx).decorations() != decorations {
+            self.input.update(cx, |input, cx| input.set_decorations(decorations, cx));
+        }
+    }
+
+    fn reference_slot(&self, w: &Window, cx: &App) -> Option<Range<usize>> {
+        if !self.editing_formula(w, cx) {
             return None;
         }
+        let input = self.input.read(cx);
         let text = input.value();
         let selection = input.selected_range();
         self.formula_references
@@ -72,7 +165,9 @@ impl OfficeView {
         cx: &mut Context<Self>,
     ) -> bool {
         if sheet == self.displayed_sheet()
-            || self.reference_slot(w, cx).is_none()
+            || (self.reference_slot(w, cx).is_none()
+                && self.reference_overlays(sheet, w, cx).is_empty()
+                && !self.browsing_formula_sheet())
             || !self
                 .workbook_session()
                 .is_some_and(|book| book.has_cell_grid(sheet))
@@ -84,7 +179,7 @@ impl OfficeView {
             self.remember_sheet_view();
         }
         self.formula_references.sheet = (sheet != self.index).then_some(sheet);
-        self.show_sheet_grid(sheet, w, cx);
+        self.show_sheet_grid(sheet, true, w, cx);
         // Keep the editor anchored on the original cell and show its draft in
         // the formula bar while another worksheet is in view.
         self.input.update(cx, |input, cx| input.focus(w, cx));
@@ -102,35 +197,147 @@ impl OfficeView {
         let Target::Cell(sheet, row, column) = target else {
             return false;
         };
+        self.begin_reference_pick(
+            sheet,
+            (row, column),
+            extend,
+            FormulaReferenceKind::Cells,
+            w,
+            cx,
+        )
+    }
+
+    pub(super) fn begin_reference_pick(
+        &mut self,
+        sheet: usize,
+        end: Cell,
+        extend: bool,
+        kind: FormulaReferenceKind,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(replace) = self.reference_slot(w, cx) else {
             return false;
         };
-        let end = (row, column);
+        let color_index = formula_reference_spans(&self.input.read(cx).value())
+            .iter()
+            .take_while(|reference| reference.span.start < replace.start)
+            .count();
         let anchor = self
             .formula_references
             .picked
             .as_ref()
-            .filter(|picked| extend && picked.sheet == sheet && picked.span == replace)
+            .filter(|picked| {
+                extend && picked.sheet == sheet && picked.span == replace && picked.kind == kind
+            })
             .map_or(end, |picked| picked.anchor);
         self.formula_references.drag = Some(ReferenceDrag {
+            started: cx.background_executor().now(),
             sheet,
             anchor,
             end,
+            pointer_start: w.mouse_position(),
+            initial_end: end,
             replace,
+            translate: None,
+            cursor: None,
+            existing: None,
+            color_index,
+            kind,
         });
         cx.notify();
         true
+    }
+
+    pub(super) fn drag_formula_reference(
+        &mut self,
+        span: Range<usize>,
+        pointer: Cell,
+        opposite_corner: Option<Cell>,
+        cursor: CursorStyle,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy || !self.editing_formula(w, cx) {
+            return;
+        }
+        let text = self.input.read(cx).value();
+        let Some((color_index, reference)) = formula_reference_spans(&text)
+            .into_iter()
+            .enumerate()
+            .find(|(_, reference)| reference.span == span)
+        else {
+            return;
+        };
+        let Some((sheet, first, last, kind)) = reference.syntax.direct() else {
+            return;
+        };
+        let Some(sheet) = self.resolve_reference_sheet(sheet) else {
+            return;
+        };
+        if sheet != self.displayed_sheet() {
+            return;
+        }
+        let range = CellRange::new(first, last);
+        let end = if opposite_corner.is_some() { pointer } else { range.last };
+        self.formula_references.drag = Some(ReferenceDrag {
+            started: cx.background_executor().now(),
+            sheet,
+            anchor: opposite_corner.unwrap_or(range.first),
+            end,
+            pointer_start: w.mouse_position(),
+            initial_end: end,
+            replace: span.clone(),
+            translate: opposite_corner.is_none().then_some((range, pointer)),
+            cursor: Some(cursor),
+            existing: Some((reference.syntax, text[span].to_owned(), range)),
+            color_index,
+            kind,
+        });
+        w.prevent_default();
+        cx.notify();
     }
 
     pub(super) fn update_formula_reference(&mut self, end: Cell, cx: &mut Context<Self>) -> bool {
         let Some(drag) = &mut self.formula_references.drag else {
             return false;
         };
-        if drag.end != end {
+        if let Some((range, pointer)) = drag.translate {
+            let moved = range.dragged_from(pointer, end);
+            if (drag.anchor, drag.end) != (moved.first, moved.last) {
+                drag.anchor = moved.first;
+                drag.end = moved.last;
+                cx.notify();
+            }
+        } else if drag.end != end {
             drag.end = end;
             cx.notify();
         }
         true
+    }
+
+    pub(super) fn cancel_formula_reference_drag(&mut self) -> bool {
+        self.formula_references.drag.take().is_some()
+    }
+
+    pub(super) fn formula_drag_endpoint(
+        &self,
+        pointer: Point<Pixels>,
+        hit: Option<Cell>,
+    ) -> Option<Cell> {
+        let drag = self.formula_references.drag.as_ref()?;
+        if pointer == drag.pointer_start {
+            return Some(drag.translate.map_or(drag.initial_end, |(_, start)| start));
+        }
+        hit
+    }
+
+    pub(super) fn formula_reference_drag_cursor(&self) -> Option<CursorStyle> {
+        self.formula_references.drag.as_ref()?.cursor
+    }
+
+    pub(super) fn dragging_formula_reference(&self) -> bool {
+        self.formula_references.drag.is_some()
     }
 
     pub(super) fn insert_formula_reference(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -143,10 +350,27 @@ impl OfficeView {
         else {
             return;
         };
-        let text = format_reference(
-            (drag.sheet != self.index).then_some(name.as_str()),
-            CellRange::new(drag.anchor, drag.end),
-        );
+        let range = drag.range();
+        let text = if let Some((syntax, original, previous_range)) = drag.existing {
+            if self.input.read(cx).value().get(drag.replace.clone()) != Some(original.as_str()) {
+                cx.notify();
+                return;
+            }
+            if range == previous_range {
+                cx.notify();
+                return;
+            }
+            let Some(text) = syntax.relocate(range.first, range.last) else {
+                return;
+            };
+            text
+        } else {
+            format_reference(
+                (drag.sheet != self.index).then_some(name.as_str()),
+                range,
+                drag.kind,
+            )
+        };
         let span = drag.replace.start..drag.replace.start + text.len();
         self.input.update(cx, |input, cx| {
             input.set_selected_range(drag.replace, cx);
@@ -156,27 +380,102 @@ impl OfficeView {
         self.formula_references.picked = Some(PickedReference {
             sheet: drag.sheet,
             anchor: drag.anchor,
-            end: drag.end,
             span,
             text,
+            kind: drag.kind,
         });
         cx.notify();
     }
 
-    pub(super) fn picked_formula_range(&self, cx: &App) -> Option<CellRange> {
-        let sheet = self.displayed_sheet();
-        if let Some(drag) = &self.formula_references.drag {
-            return (drag.sheet == sheet).then(|| CellRange::new(drag.anchor, drag.end));
+    fn resolve_reference_sheet(&self, name: Option<&str>) -> Option<usize> {
+        match name {
+            None => Some(self.index),
+            Some(name) => self
+                .workbook_session()?
+                .sheet_names()
+                .iter()
+                .position(|sheet| sheet.eq_ignore_ascii_case(name)),
         }
-        let picked = self.formula_references.picked.as_ref()?;
+    }
+
+    pub(super) fn reference_overlays(
+        &self,
+        sheet: usize,
+        w: &Window,
+        cx: &App,
+    ) -> Vec<ReferenceOverlay> {
+        if !self.editing_formula(w, cx) {
+            return Vec::new();
+        }
         let input = self.input.read(cx);
-        (picked.sheet == sheet && picked.can_replace(&input.value(), &input.selected_range()))
-            .then(|| CellRange::new(picked.anchor, picked.end))
+        let draft = input.value();
+        let freshly_parsed;
+        let references = match self.formula_references.parsed.as_ref() {
+            Some((cached, references)) if *cached == draft => references,
+            _ => {
+                freshly_parsed = formula_reference_spans(&draft);
+                &freshly_parsed
+            }
+        };
+        let drag = self.formula_references.drag.as_ref();
+        let selection = input.selected_range();
+        let mut overlays = references
+            .iter()
+            .enumerate()
+            .filter_map(|(color_index, reference)| {
+                if drag.is_some_and(|drag| drag.replace == reference.span) {
+                    return None;
+                }
+                let (reference_sheet, first, last, kind, passive) =
+                    if let Some((name, first, last, kind)) = reference.syntax.direct() {
+                        (
+                            self.resolve_reference_sheet(name)?,
+                            first,
+                            last,
+                            kind,
+                            false,
+                        )
+                    } else {
+                        let ((sheet, r1, c1), (last_sheet, r2, c2)) =
+                            self.named_range_target(reference.syntax.name()?)?;
+                        if sheet != last_sheet {
+                            return None;
+                        }
+                        (sheet, (r1, c1), (r2, c2), FormulaReferenceKind::Cells, true)
+                    };
+                (sheet == reference_sheet).then_some(ReferenceOverlay {
+                    range: CellRange::new(first, last),
+                    span: Some(reference.span.clone()),
+                    kind,
+                    color_index,
+                    passive,
+                    animation_started: None,
+                })
+            })
+            .collect::<Vec<_>>();
+        // Put the reference under the formula caret on top when outlines overlap.
+        overlays.sort_by_key(|overlay| {
+            overlay
+                .span
+                .as_ref()
+                .is_some_and(|span| span.start <= selection.start && selection.end <= span.end)
+        });
+        if let Some(drag) = drag.filter(|drag| drag.sheet == sheet) {
+            overlays.push(ReferenceOverlay {
+                range: drag.range(),
+                span: None,
+                kind: drag.kind,
+                color_index: drag.color_index,
+                passive: false,
+                animation_started: Some(drag.started),
+            });
+        }
+        overlays
     }
 
     pub(crate) fn finish_formula_references(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.formula_references).sheet.is_some() {
-            self.show_sheet_grid(self.index, w, cx);
+            self.show_sheet_grid(self.index, true, w, cx);
         }
     }
 }
@@ -214,7 +513,7 @@ fn insertion_slot(text: &str, selection: Range<usize>) -> Option<Range<usize>> {
     .then_some(selection)
 }
 
-fn format_reference(sheet: Option<&str>, range: CellRange) -> String {
+fn format_reference(sheet: Option<&str>, range: CellRange, kind: FormulaReferenceKind) -> String {
     let mut reference = String::new();
     if let Some(sheet) = sheet {
         let plain = sheet.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_')
@@ -230,17 +529,15 @@ fn format_reference(sheet: Option<&str>, range: CellRange) -> String {
         }
         reference.push('!');
     }
-    reference.push_str(&format!(
-        "{}{}",
-        column_label(range.first.1),
-        range.first.0 + 1
-    ));
-    if range.last != range.first {
-        reference.push_str(&format!(
-            ":{}{}",
-            column_label(range.last.1),
-            range.last.0 + 1
-        ));
+    let address = |(row, column): Cell| match kind {
+        FormulaReferenceKind::Cells => format!("{}{}", column_label(column), row + 1),
+        FormulaReferenceKind::Rows => (row + 1).to_string(),
+        FormulaReferenceKind::Columns => column_label(column),
+    };
+    reference.push_str(&address(range.first));
+    if kind != FormulaReferenceKind::Cells || range.last != range.first {
+        reference.push(':');
+        reference.push_str(&address(range.last));
     }
     reference
 }
@@ -263,7 +560,11 @@ mod tests {
         assert_eq!(insertion_slot("=\"a+b\"", 4..4), None);
         assert_eq!(insertion_slot("='a+b'!C1", 4..4), None);
         assert_eq!(
-            format_reference(Some("Year's data"), CellRange::new((2, 3), (0, 1))),
+            format_reference(
+                Some("Year's data"),
+                CellRange::new((2, 3), (0, 1)),
+                FormulaReferenceKind::Cells
+            ),
             "'Year''s data'!B1:D3",
         );
     }
@@ -314,17 +615,32 @@ mod tests {
         let a2 = view.debug_bounds("sheet-cell-A2").unwrap().center();
         view.simulate_click(a1, Modifiers::default());
         draw(&mut view);
-        view.update(|_, cx| {
-            assert_eq!(editor.read(cx).input.read(cx).value().as_str(), "=SUM(A1)")
+        view.update(|w, cx| {
+            let book = editor.read(cx);
+            assert_eq!(book.input.read(cx).value().as_str(), "=SUM(A1)");
+            let overlays = book.reference_overlays(0, w, cx);
+            assert_eq!(overlays.len(), 1);
+            assert!(overlays[0].animation_started.is_none());
         });
         view.simulate_mouse_down(a1, MouseButton::Left, Modifiers::default());
         view.simulate_mouse_move(a2, MouseButton::Left, Modifiers::default());
+        draw(&mut view);
+        view.update(|w, cx| {
+            let overlays = editor.read(cx).reference_overlays(0, w, cx);
+            assert_eq!(overlays.len(), 1);
+            assert!(overlays[0].range == CellRange::new((0, 0), (1, 0)));
+            assert!(overlays[0].animation_started.is_some());
+        });
         view.simulate_mouse_up(a2, MouseButton::Left, Modifiers::default());
         draw(&mut view);
-        view.update(|_, cx| {
+        view.update(|w, cx| {
             let book = editor.read(cx);
             assert_eq!(book.selection, Some(Target::Cell(0, 0, 3)));
             assert_eq!(book.input.read(cx).value().as_str(), "=SUM(A1:A2)");
+            let overlays = book.reference_overlays(0, w, cx);
+            assert_eq!(overlays.len(), 1);
+            assert!(overlays[0].range == CellRange::new((0, 0), (1, 0)));
+            assert!(overlays[0].animation_started.is_none());
         });
         view.simulate_keystrokes("enter");
         draw(&mut view);

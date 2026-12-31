@@ -1,4 +1,4 @@
-use std::collections::btree_map::Range;
+use std::collections::{BTreeMap, btree_map::Range};
 
 use xml_tree::{El, Local, Node};
 
@@ -7,8 +7,8 @@ use super::style::CellMerge;
 use super::{CellEdits, Coord, SavedCell, StoredValue, qualified};
 use crate::Error;
 
-const MAX_ROWS: u32 = 1_048_576;
-const MAX_COLUMNS: u32 = 16_384;
+pub(super) const MAX_ROWS: u32 = 1_048_576;
+pub(super) const MAX_COLUMNS: u32 = 16_384;
 
 pub(super) fn coordinate(row: u32, column: u32) -> Result<Coord, Error> {
     if row >= MAX_ROWS || column >= MAX_COLUMNS {
@@ -117,21 +117,25 @@ pub(super) fn visit_region(
 #[derive(Debug, Default)]
 pub(super) struct TargetRules {
     protected: bool,
+    has_protection_credentials: bool,
     merges: Vec<(Coord, Coord)>,
 }
 
 impl TargetRules {
     pub fn read(sheet: &El) -> Result<Self, Error> {
-        let protected = sheet
-            .child("x:sheetProtection")
-            .is_some_and(|p| !matches!(p.attr("sheet"), Some("0" | "false")));
+        let protected = sheet.children("x:sheetProtection")
+            .any(|p| !matches!(p.attr("sheet"), Some("0" | "false")));
+        let has_protection_credentials = sheet.children("x:sheetProtection").any(|p| {
+            ["password", "algorithmName", "hashValue", "saltValue", "spinCount"]
+                .iter().any(|attribute| p.has_attr(*attribute))
+        });
         let mut merges = Vec::new();
         if let Some(items) = sheet.child("x:mergeCells") {
             for item in items.children("x:mergeCell") {
                 merges.push(merge_coordinates(item)?);
             }
         }
-        Ok(Self { protected, merges })
+        Ok(Self { protected, has_protection_credentials, merges })
     }
     pub fn merges(&self) -> &[(Coord, Coord)] {
         &self.merges
@@ -142,12 +146,127 @@ impl TargetRules {
         }
         Ok(())
     }
+
+    pub fn has_protection_credentials(&self) -> bool {
+        self.has_protection_credentials
+    }
 }
 
 fn merge_coordinates(item: &El) -> Result<(Coord, Coord), Error> {
     let (first, last) = item.attr("ref").and_then(|value| value.split_once(':'))
         .ok_or(Error::Edit("Invalid merged cell range."))?;
     Ok((cell_ref(first)?, cell_ref(last)?))
+}
+
+fn column_interval(col: &El) -> Option<(u32, u32)> {
+    let first = col.attr("min")?.parse::<u32>().ok()?;
+    let last = col.attr("max")?.parse::<u32>().ok()?;
+    (first > 0 && first <= last && last <= MAX_COLUMNS).then_some((first, last))
+}
+
+pub(super) fn column_style_ids(sheet: &El) -> impl Iterator<Item = (u32, u32)> + '_ {
+    let mut next = 1;
+    sheet.children("x:cols").flat_map(|cols| cols.children("x:col"))
+        .filter_map(move |col| {
+            let (first, last) = column_interval(col)?;
+            let id = col.attr("style")?.parse::<u32>().ok()?;
+            let start = first.max(next);
+            next = next.max(last + 1);
+            Some((start..=last).map(move |column| (column - 1, id)))
+        })
+        .flatten()
+}
+
+pub(super) fn write_column_styles(sheet: &mut El, styles: &BTreeMap<u32, u32>) {
+    if styles.is_empty() {
+        return;
+    }
+    let mut cols = El::new(qualified(sheet, "cols"));
+    let mut found = false;
+    sheet.children.retain_mut(|node| {
+        let Node::El(element) = node else { return true };
+        if !element.is(Local("cols")) {
+            return true;
+        }
+        if found {
+            cols.children.append(&mut element.children);
+            return false;
+        }
+        found = true;
+        std::mem::swap(&mut cols, element);
+        true
+    });
+    let mut pending = styles.clone();
+    let mut output = Vec::new();
+    for node in std::mem::take(&mut cols.children) {
+        let Node::El(col) = &node else { output.push(node); continue };
+        let Some((first, last)) = column_interval(col).filter(|_| col.is(Local("col"))) else {
+            output.push(node);
+            continue;
+        };
+        let mut start = first;
+        for (&column, &style) in styles.range((first - 1)..last) {
+            pending.remove(&column);
+            let column = column + 1;
+            if start < column {
+                output.push(column_segment(col, start, column - 1).into());
+            }
+            output.push(column_segment(col, column, column).with_attr("style", style).into());
+            start = column + 1;
+        }
+        if start == first {
+            output.push(node);
+        } else if start <= last {
+            output.push(column_segment(col, start, last).into());
+        }
+    }
+    let col = El::new(qualified(&cols, "col"));
+    let mut gaps = pending.into_iter().peekable();
+    while let Some((first, style)) = gaps.next() {
+        let mut last = first;
+        while gaps.next_if(|&(column, id)| column == last + 1 && id == style).is_some() {
+            last += 1;
+        }
+        output.push(column_segment(&col, first + 1, last + 1).with_attr("style", style).into());
+    }
+    output.sort_by_key(|node| match node {
+        Node::El(col) => column_interval(col).map_or(u32::MAX, |(first, _)| first),
+        _ => u32::MAX,
+    });
+    cols.children = output;
+    if let Some(existing) = sheet.child_mut(Local("cols")) {
+        *existing = cols;
+    } else if let Some(index) = sheet.children.iter()
+        .position(|node| matches!(node, Node::El(el) if el.is(Local("sheetData"))))
+    {
+        sheet.children.insert(index, cols.into());
+    }
+}
+
+fn column_segment(col: &El, first: u32, last: u32) -> El {
+    col.clone().with_attr("min", first).with_attr("max", last)
+}
+
+pub(super) fn write_tab_color(sheet: &mut El, color: Option<u32>) {
+    if let Some(properties) = sheet.child_mut(Local("sheetPr")) {
+        properties
+            .children
+            .retain(|node| !matches!(node, Node::El(el) if el.is(Local("tabColor"))));
+        if let Some(rgb) = color {
+            let tab_color = tab_color_element(properties, rgb);
+            properties.children.insert(0, tab_color.into());
+        }
+    } else if let Some(rgb) = color {
+        let properties = El::new(qualified(sheet, "sheetPr"));
+        let tab_color = tab_color_element(&properties, rgb);
+        sheet
+            .children
+            .insert(0, properties.with_child(tab_color).into());
+    }
+}
+
+fn tab_color_element(properties: &El, rgb: u32) -> El {
+    El::new(qualified(properties, "tabColor")).with_attr("rgb", format!("FF{rgb:06X}"))
 }
 
 pub(super) fn write_merges(sheet: &mut El, merges: &[CellMerge]) {
@@ -213,6 +332,7 @@ pub(super) fn rewrite(
     canonical: &El,
     edits: &CellEdits,
     refresh_formulas: bool,
+    column_style: impl Fn(Coord) -> Option<u32>,
     result: impl Fn(Coord) -> Option<Scalar>,
 ) -> Result<Outcome, Error> {
     sheet_data(canonical)?;
@@ -260,6 +380,7 @@ pub(super) fn rewrite(
                     edits_for_row(edits, index),
                     &mut state,
                     refresh_formulas,
+                    &column_style,
                     &result,
                 )?;
                 while pending
@@ -334,6 +455,7 @@ fn rewrite_row(
     edits: Range<'_, Coord, SavedCell>,
     state: &mut Outcome,
     refresh_formulas: bool,
+    column_style: &impl Fn(Coord) -> Option<u32>,
     result: &impl Fn(Coord) -> Option<Scalar>,
 ) -> Result<(), Error> {
     let mut pending = edits.peekable();
@@ -363,7 +485,10 @@ fn rewrite_row(
             inserted |= insert_cell(&mut output, &cell_name, position, value, state, result);
         }
         let edit = pending.next_if(|(position, _)| position.1 == column).map(|(_, edit)| edit);
-        if let Some(style) = edit.and_then(|edit| edit.style) {
+        let style = edit.and_then(|edit| edit.style).or_else(|| {
+            if source.has_attr("s") { None } else { column_style((index, column)) }
+        });
+        if let Some(style) = style {
             cell.set_attr("s", style);
             state.changed = true;
         }
@@ -517,7 +642,7 @@ fn escape_unit(value: &str) -> Option<u16> {
         .flatten()
 }
 
-fn encode_text(text: &str) -> String {
+pub(super) fn encode_text(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     for (offset, ch) in text.char_indices() {
         if ch == '_' && escape_unit(&text[offset..]).is_some() {

@@ -258,9 +258,9 @@ impl StyleTarget {
         update: impl FnOnce(&mut OfficeView, &mut Window, &mut Context<OfficeView>),
     ) {
         let _ = self.editor.update(cx, |view, cx| {
-            if self.matches(view) && view.can_format_sheet(cx) {
+            if self.matches(view) && view.can_format_sheet(w, cx) {
                 update(view, w, cx);
-                view.sheets.grid.focus(w, cx);
+                view.restore_sheet_format_focus(w, cx);
                 cx.notify();
             }
         });
@@ -295,7 +295,10 @@ impl StyleTarget {
     }
 
     pub(super) fn set_border_draw_mode(&self, mode: BorderDrawMode, w: &mut Window, cx: &mut App) {
-        self.update_borders(w, cx, |view, _, _| {
+        self.update_borders(w, cx, |view, w, cx| {
+            if view.editing_cell(w, cx) {
+                return;
+            }
             if view.sheets.grid.border_draw_mode() == Some(mode) {
                 view.sheets.grid.clear_border_draw_mode();
             } else {
@@ -335,7 +338,7 @@ impl OfficeView {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.can_format_sheet(cx) {
+        if !self.can_format_sheet(w, cx) || self.editing_cell(w, cx) {
             return;
         }
         let mut targets = range;
@@ -381,10 +384,15 @@ impl OfficeView {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.commit_sheet_format(w, cx, move |book, sheet| {
-            book.format_cells_with_bounds(sheet, targets.first, targets.last, |cell, style| {
+        self.commit_grouped_sheet_format(w, cx, move |book, sheet| {
+            let update = |cell, style: &mut skaf_sheets_engine::CellStyle| {
                 placement.update(range, cell, &mut style.borders);
-            })
+            };
+            if targets.whole_columns() {
+                book.format_columns_with_row_edges(sheet, targets.first.1, targets.last.1, update)
+            } else {
+                book.format_cells_with_bounds(sheet, targets.first, targets.last, update)
+            }
         });
     }
 }
@@ -500,6 +508,28 @@ mod tests {
         assert!(borders_at(&mut test, 3, 3).is_empty());
 
         click(&mut test, "sheets-borders-corner");
+        click(&mut test, "submenu-Line color");
+        test.simulate_keystrokes("up enter");
+        draw(&mut test);
+        assert!(test.debug_bounds("more-line-colors").is_some());
+        click(&mut test, "custom-color-swatch-0");
+        assert!(test.debug_bounds("more-line-colors").is_some());
+        click(&mut test, "more-line-colors-cancel");
+        assert!(test.debug_bounds("more-line-colors").is_none());
+        test.update(|_, cx| assert_eq!(editor.read(cx).sheets.border_ink.color, None));
+
+        click(&mut test, "sheets-borders-corner");
+        click(&mut test, "submenu-Line color");
+        test.simulate_keystrokes("up enter");
+        draw(&mut test);
+        click(&mut test, "custom-color-swatch-20");
+        test.update(|_, cx| assert_eq!(editor.read(cx).sheets.border_ink.color, None));
+        click(&mut test, "border-color-apply");
+        assert!(test.debug_bounds("more-line-colors").is_none());
+        test.update(|_, cx| assert_eq!(editor.read(cx).sheets.border_ink.color, Some(0xe81717)));
+        assert!(borders_at(&mut test, 0, 0).is_empty());
+
+        click(&mut test, "sheets-borders-corner");
         click(&mut test, "More borders…");
         assert!(test.debug_bounds("more-borders").is_some());
         test.update(|w, cx| {
@@ -525,7 +555,7 @@ mod tests {
         click(&mut test, "More borders…");
         click(&mut test, "sheet-border-edge-Top");
         click(&mut test, "more-borders-apply");
-        assert!(borders_at(&mut test, 0, 0).top.is_some());
+        assert_eq!(borders_at(&mut test, 0, 0).top.unwrap().color, Some(0xe81717));
         assert!(borders_at(&mut test, 0, 1).top.is_some());
         assert!(borders_at(&mut test, 1, 0).top.is_none());
     }

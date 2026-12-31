@@ -84,7 +84,7 @@ impl RenderOnce for FontFamilyControl {
                 } else if let Some(entity) = picker.take()
                     && entity.focus_handle(cx).is_focused(w)
                 {
-                    self.target.restore_grid_focus(w, cx);
+                    self.target.restore_focus(w, cx);
                 }
                 cx.notify();
             }))
@@ -153,7 +153,7 @@ impl SizeEditor {
                 cx,
             );
         } else if refocus {
-            target.restore_grid_focus(w, cx);
+            target.restore_focus(w, cx);
         }
         cx.notify();
     }

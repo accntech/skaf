@@ -7,10 +7,10 @@ use gridcraft_engine::{
     numfmt::{MAX_FORMAT_CODE_CHARS, NumberFormat, format_value},
 };
 use opc::LazyPackage;
+use serde::{Deserialize, Serialize};
 use xml_tree::{Canonical, Doctype, El, Options};
 
-use super::CellKind;
-use crate::Error;
+use super::{CellKind, comments::CellComment};
 
 const THEME_NAMES: Canonical<'static> = Canonical::new(&[
     ("a", "http://schemas.openxmlformats.org/drawingml/2006/main"),
@@ -22,7 +22,7 @@ pub const DEFAULT_COL_WIDTH_PX: f64 = 64.0;
 /// Default Excel row height in logical pixels (15pt × 4/3 = 20px).
 pub const DEFAULT_ROW_HEIGHT_PX: f64 = 20.0;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HorizontalAlign {
     #[default]
     General,
@@ -35,7 +35,7 @@ pub enum HorizontalAlign {
     Distributed,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VerticalAlign {
     Top,
     Center,
@@ -45,7 +45,7 @@ pub enum VerticalAlign {
     Distributed,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TextOrientation {
     /// Positive angles tilt counterclockwise. Negative angles tilt clockwise.
     Degrees(i8),
@@ -79,7 +79,7 @@ impl TextOrientation {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BorderStyle {
     Hair,
     Thin,
@@ -117,14 +117,14 @@ impl BorderStyle {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BorderEdge {
     pub style: BorderStyle,
     /// Explicit `0xRRGGBB` color, or `None` for Excel's automatic foreground border color.
     pub color: Option<u32>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CellBorders {
     pub top: Option<BorderEdge>,
     pub bottom: Option<BorderEdge>,
@@ -138,7 +138,7 @@ impl CellBorders {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct FontStyle {
     pub family: Option<String>,
     pub size_pt: Option<f32>,
@@ -150,7 +150,7 @@ pub struct FontStyle {
     pub color: Option<u32>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CellAlignment {
     pub horizontal: HorizontalAlign,
     pub vertical: VerticalAlign,
@@ -174,7 +174,7 @@ impl CellAlignment {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CellStyle {
     pub font: FontStyle,
     /// Solid fill `0xRRGGBB`, or `None` for transparent/default cell background.
@@ -218,6 +218,13 @@ impl CellStyle {
             .as_deref()
             .or_else(|| builtin_num_fmt(self.num_fmt_id))
             .unwrap_or("General")
+    }
+
+    /// Whether this value is displayed as a calendar date.
+    pub fn displays_calendar_date(&self, value: f64) -> bool {
+        NumberFormat::parse_cached(self.number_format_code())
+            .date_shape(value)
+            .is_some_and(|(date, _)| date)
     }
 
     /// Check the length and delimiters of an Excel format before storing it.
@@ -304,7 +311,7 @@ pub struct SheetLayout {
     pub tab_color: Option<u32>,
     pub frozen_rows: u32,
     pub frozen_cols: u32,
-    pub comments: BTreeMap<(u32, u32), String>,
+    pub comments: BTreeMap<(u32, u32), CellComment>,
 }
 
 impl Default for SheetLayout {
@@ -377,7 +384,7 @@ impl SheetLayout {
     }
 
     pub fn comment_at(&self, row: u32, col: u32) -> Option<&str> {
-        self.comments.get(&(row, col)).map(String::as_str)
+        self.comments.get(&(row, col)).map(|comment| comment.root.text.as_str())
     }
 }
 
@@ -833,7 +840,7 @@ pub(crate) fn parse_sheet_layout(
     tree: &El,
     styles: &StyleSheet,
     merges: &[MergeSpan],
-    comments: BTreeMap<(u32, u32), String>,
+    comments: BTreeMap<(u32, u32), CellComment>,
 ) -> SheetLayout {
     let mut layout = SheetLayout {
         comments,
@@ -963,50 +970,6 @@ pub(crate) fn parse_sheet_layout(
     }
 
     layout
-}
-
-/// Parse worksheet comments (`xl/commentsN.xml`) into cell coordinate -> comment text.
-pub(crate) fn load_comments(
-    package: &mut LazyPackage<'_>,
-    sheet_part: &str,
-    options: &Options<'static>,
-) -> Result<BTreeMap<(u32, u32), String>, Error> {
-    let mut map = BTreeMap::new();
-    let Ok(rels) = package.rels(sheet_part) else {
-        return Ok(map);
-    };
-    let Some(rel) = rels
-        .list
-        .iter()
-        .find(|rel| rel.kind() == "comments" && !rel.external)
-    else {
-        return Ok(map);
-    };
-    let Some(part) = super::part_name(package, &rel.target) else {
-        return Ok(map);
-    };
-    let Ok(Some(root)) = package.read_xml(&part, options) else {
-        return Ok(map);
-    };
-    if !root.is("x:comments") {
-        return Ok(map);
-    }
-    if let Some(list) = root.child("x:commentList") {
-        for comment in list.children("x:comment") {
-            let Some(coord) = comment
-                .attr("ref")
-                .and_then(|r| super::grid::cell_ref(r).ok())
-            else {
-                continue;
-            };
-            let text = comment
-                .child("x:text")
-                .map(super::grid::rich_string)
-                .unwrap_or_default();
-            map.insert(coord, text);
-        }
-    }
-    Ok(map)
 }
 
 pub(super) const CUSTOM_NUMBER_FORMAT_START: u32 = 164;

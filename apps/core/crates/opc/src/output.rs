@@ -62,10 +62,21 @@ pub fn rewrite_parts(bytes: &[u8], limits: &Limits, replacements: BTreeMap<Strin
 pub fn rewrite_parts_with_additions(
     bytes: &[u8],
     limits: &Limits,
-    mut replacements: BTreeMap<String, Vec<u8>>,
+    replacements: BTreeMap<String, Vec<u8>>,
     additions: BTreeMap<String, Vec<u8>>,
 ) -> Result<Vec<u8>, Error> {
-    if replacements.is_empty() && additions.is_empty() {
+    rewrite_parts_with_changes(bytes, limits, replacements, additions, HashSet::new())
+}
+
+/// Apply part changes in one write. Replacement and removal keys are normalized OPC names.
+pub fn rewrite_parts_with_changes(
+    bytes: &[u8],
+    limits: &Limits,
+    mut replacements: BTreeMap<String, Vec<u8>>,
+    additions: BTreeMap<String, Vec<u8>>,
+    mut removals: HashSet<String>,
+) -> Result<Vec<u8>, Error> {
+    if replacements.is_empty() && additions.is_empty() && removals.is_empty() {
         return Ok(bytes.to_vec());
     }
     let mut package = LazyPackage::open(bytes, limits)?;
@@ -95,7 +106,11 @@ pub fn rewrite_parts_with_additions(
         {
             return Err(Error::Zip("ambiguous or unsafe document part name".into()));
         }
-        if let Some(replacement) = replacements.remove(&key) {
+        if removals.remove(&key) {
+            if replacements.contains_key(&key) || package.canonical(&name).is_none() {
+                return Err(Error::Write("invalid removal from the document package".into()));
+            }
+        } else if let Some(replacement) = replacements.remove(&key) {
             if input.entry_is_dir(index)? != Some(false)
                 || input.entry_is_symlink(index)? != Some(false)
                 || input.entry_is_encrypted(index)? != Some(false)
@@ -118,6 +133,9 @@ pub fn rewrite_parts_with_additions(
     }
     if !replacements.is_empty() {
         return Err(Error::Write("replacement target is missing from the document package".into()));
+    }
+    if !removals.is_empty() {
+        return Err(Error::Write("removal target is missing from the document package".into()));
     }
     let has_additions = !additions.is_empty();
     for (name, data) in additions {
