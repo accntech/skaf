@@ -10,7 +10,10 @@ fn proofing_and_autofill_preserve_the_template(cx: &mut TestAppContext) {
     let mut handle = None;
     // Give the full inspector enough vertical space to exercise its buttons directly.
     let window = cx.open_window(size(px(1200.), px(2000.)), |w, cx| {
-        let e = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let mut prefs = Preferences::default();
+        prefs.reading.show_sidebar = true;
+        prefs.reading.show_tools = true;
+        let e = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
         e.update(cx, |editor, cx| {
             editor.dispatch(Command::New(FileFormat::Docs), w, cx)
         });
@@ -385,7 +388,6 @@ fn status_bar_counts_findings_and_toggles_proof_with_pages_closed(cx: &mut TestA
     draw_proofing_test(&mut view);
     assert!(view.debug_bounds("word-proof-status").is_none());
     check_count(&mut view, 3);
-    proofing_panel(&mut view, &editor, Action::Pages);
     assert!(view.debug_bounds("word-navigation-list").is_none());
     let dock = view.debug_bounds("word-page-toolbar").unwrap();
     for id in ["word-count", "word-proof-count", "page-total"] {

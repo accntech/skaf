@@ -300,6 +300,8 @@ fn three_page_doc(
     let window = cx.open_window(size(px(1100.), px(760.)), |w, cx| {
         let mut prefs = Preferences::default();
         prefs.reading.zoom = zoom;
+        prefs.reading.show_sidebar = true;
+        prefs.reading.show_tools = true;
         let e = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
         e.update(cx, |e, cx| {
             let mut session = skaf_docs::Session::new(skaf_docs::doc::Document::new());
@@ -336,7 +338,9 @@ fn word_properties_and_tools_share_the_inspector(cx: &mut TestAppContext) {
         cx.set_reduce_motion(true);
     });
     let window = cx.open_window(size(px(1200.), px(900.)), |w, cx| {
-        let editor = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let mut prefs = Preferences::default();
+        prefs.reading.show_tools = true;
+        let editor = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
         editor.update(cx, |editor, cx| {
             editor.dispatch(Command::New(FileFormat::Docs), w, cx);
         });

@@ -390,7 +390,9 @@ fn word_comment_reply_resolve_and_reopen(cx: &mut TestAppContext) {
     });
     let mut handle = None;
     let window = cx.open_window(size(px(1300.), px(2400.)), |w, cx| {
-        let e = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let mut prefs = Preferences::default();
+        prefs.reading.show_tools = true;
+        let e = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
         e.update(cx, |editor, cx| {
             let mut s = skaf_docs::Session::new(skaf_docs::doc::Document::from_text("Alpha gamma"));
             s.author = "Robin".to_owned();
@@ -483,7 +485,9 @@ fn two_live_windows_exchange_unsaved_edits_and_detach(cx: &mut TestAppContext) {
     let open = |cx: &mut TestAppContext| {
         let mut handle = None;
         let window = cx.open_window(size(px(1300.), px(2600.)), |w, cx| {
-            let e = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+            let mut prefs = Preferences::default();
+            prefs.reading.show_tools = true;
+            let e = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
             e.update(cx, |editor, cx| {
                 editor.dispatch(Command::New(FileFormat::Docs), w, cx)
             });
@@ -575,6 +579,8 @@ fn word_wheel_eases_and_trackpad_stretches_only_the_scrolled_surface(cx: &mut Te
     let window = cx.open_window(size(px(1100.), px(650.)), |w, cx| {
         let mut prefs = Preferences::default();
         prefs.reading.zoom = crate::reading::DefaultZoom::FitWidth;
+        prefs.reading.show_sidebar = true;
+        prefs.reading.show_tools = true;
         let editor = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
         editor.update(cx, |e, cx| {
             e.dispatch(Command::New(FileFormat::Docs), w, cx)

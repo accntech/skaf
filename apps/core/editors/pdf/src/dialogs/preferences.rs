@@ -155,8 +155,8 @@ impl Setup {
                 p.startup = defaults.startup;
                 p.editing.paper = defaults.editing.paper;
                 p.editing.landscape = false;
-                p.reading.show_sidebar = true;
-                p.reading.show_tools = true;
+                p.reading.show_sidebar = defaults.reading.show_sidebar;
+                p.reading.show_tools = defaults.reading.show_tools;
             }
             Appearance => self.appearance = appearance::Setup::new(&defaults, w, cx),
             Reading => {

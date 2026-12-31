@@ -7,7 +7,10 @@ fn word_sidebars_slide_on_desktop_and_stack_below_compact_pages(cx: &mut TestApp
         cx.set_reduce_motion(false);
     });
     let window = cx.open_window(size(px(1100.), px(760.)), |w, cx| {
-        let editor = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let mut prefs = Preferences::default();
+        prefs.reading.show_sidebar = true;
+        prefs.reading.show_tools = true;
+        let editor = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
         editor.update(cx, |e, cx| {
             e.dispatch(Command::New(FileFormat::Docs), w, cx)
         });

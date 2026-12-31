@@ -177,7 +177,9 @@ fn sidebar_follows_document_scrolling_until_scrolled_manually(cx: &mut TestAppCo
     let mut editor = None;
     let window = cx.open_window(size(px(1050.), px(640.)), |w, cx| {
         let view = cx.new(|cx| {
-            let mut editor = Editor::new(vec![], Preferences::default(), w, cx);
+            let mut prefs = Preferences::default();
+            prefs.reading.show_sidebar = true;
+            let mut editor = Editor::new(vec![], prefs, w, cx);
             let pdf = editor
                 .workspace
                 .primary

@@ -18,5 +18,7 @@ use std::time::Duration;
 fn single_page_preferences() -> Preferences {
     let mut prefs = Preferences::default();
     prefs.reading.continuous = false;
+    prefs.reading.show_sidebar = true;
+    prefs.reading.show_tools = true;
     prefs
 }

@@ -442,7 +442,10 @@ impl Editor {
 #[cfg(test)]
 impl Editor {
     fn with_test_document(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::with_test_document_and_preferences(Preferences::default(), window, cx)
+        let mut prefs = Preferences::default();
+        prefs.reading.show_sidebar = true;
+        prefs.reading.show_tools = true;
+        Self::with_test_document_and_preferences(prefs, window, cx)
     }
 
     fn with_test_document_and_preferences(

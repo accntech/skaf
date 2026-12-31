@@ -49,8 +49,8 @@ impl Default for Settings {
             zoom: DefaultZoom::FitPage,
             remember_page: false,
             remember_zoom: false,
-            show_sidebar: true,
-            show_tools: true,
+            show_sidebar: false,
+            show_tools: false,
             history: BTreeMap::new(),
         }
     }

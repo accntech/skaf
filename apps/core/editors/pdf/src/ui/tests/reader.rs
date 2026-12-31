@@ -1,6 +1,32 @@
 use super::*;
 
 #[gpui::test]
+fn pdf_and_word_start_with_closed_sidebars(cx: &mut TestAppContext) {
+    cx.update(::ui::init);
+    let mut handle = None;
+    let window = cx.open_window(size(px(1100.), px(760.)), |w, cx| {
+        let editor =
+            cx.new(|cx| Editor::with_test_document_and_preferences(Preferences::default(), w, cx));
+        handle = Some(editor.clone());
+        Root::new(editor, w, cx)
+    });
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(view.debug_bounds("nav-grid").is_none());
+    assert!(view.debug_bounds("close-panel").is_none());
+
+    view.update(|w, cx| {
+        handle.unwrap().update(cx, |editor, cx| {
+            editor.dispatch(Command::New(crate::FileFormat::Docs), w, cx);
+        });
+        w.draw(cx).clear(cx);
+    });
+    assert!(view.debug_bounds("word-canvas").is_some());
+    assert!(view.debug_bounds("word-navigation-list").is_none());
+    assert!(view.debug_bounds("word-inspector-scroll").is_none());
+}
+
+#[gpui::test]
 fn pdf_sidebars_resize_from_their_dividers(cx: &mut TestAppContext) {
     cx.update(::ui::init);
     let mut handle = None;
