@@ -34,6 +34,7 @@ pub trait WordMenuExt: Host {
             ExportOfficeOdt => Command::Export(CopyFormat::OpenDocumentText),
             PrintFile => Command::Ask(Form::Print),
             Find => Command::Search,
+            FindReplace => Command::Word(Action::FindReplace),
             ZoomIn => Command::Zoom(1.2),
             ZoomOut => Command::Zoom(1. / 1.2),
             ActualSize => Command::Actual,

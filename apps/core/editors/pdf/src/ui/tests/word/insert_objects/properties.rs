@@ -189,6 +189,79 @@ fn find_options_update_matches_without_editing_text(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn find_and_replace_advances_and_undoes_replace_all(cx: &mut TestAppContext) {
+    let (editor, mut view) = open(cx);
+    view.update(|_, cx| crate::menus::install(cx, Default::default()));
+    view.simulate_input("Café café café");
+    view.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-alt-f"
+    } else {
+        "ctrl-h"
+    });
+    draw(&mut view);
+    assert!(view.debug_bounds("word-replacement-field").is_some());
+    click(&mut view, "word-hide-replace");
+    view.update(|w, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.dispatch(Command::Word(Action::Run("edit.findReplace")), w, cx);
+        });
+    });
+    view.simulate_resize(size(px(700.), px(800.)));
+    draw(&mut view);
+    assert!(view.debug_bounds("bottom-panels").is_none());
+    click(&mut view, "find-field");
+    view.simulate_input("café");
+    view.executor()
+        .advance_clock(std::time::Duration::from_millis(200));
+    draw(&mut view);
+    view.update(|_, cx| {
+        let session = editor.read(cx).word().unwrap().session();
+        assert_eq!(session.doc.plain_text(StoryRef::Body), "Café café café");
+        assert_eq!(session.find.query, "café");
+        assert_eq!(session.find.results.len(), 3);
+    });
+    click(&mut view, "word-replacement-field");
+    view.simulate_input("^&");
+    click(&mut view, "word-find-result-1");
+    click(&mut view, "word-replace-match");
+
+    let text = |view: &mut VisualTestContext| {
+        view.update(|_, cx| {
+            editor
+                .read(cx)
+                .word()
+                .unwrap()
+                .session()
+                .doc
+                .plain_text(StoryRef::Body)
+        })
+    };
+    assert_eq!(text(&mut view), "Café ^& café");
+    view.update(|_, cx| {
+        let session = editor.read(cx).word().unwrap().session();
+        assert_eq!(session.find.results.len(), 2);
+        assert_eq!(session.find.current, 1);
+        assert_eq!(session.sel.ordered(), session.find.results[1]);
+    });
+
+    click(&mut view, "word-replace-all");
+    assert_eq!(text(&mut view), "^& ^& ^&");
+    view.dispatch_action(Undo);
+    draw(&mut view);
+    assert_eq!(text(&mut view), "Café ^& café");
+
+    click(&mut view, "word-replacement-field");
+    view.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-a backspace"
+    } else {
+        "ctrl-a backspace"
+    });
+    draw(&mut view);
+    click(&mut view, "word-replace-all");
+    assert_eq!(text(&mut view), " ^& ");
+}
+
+#[gpui::test]
 fn find_result_jumps_to_its_match_on_another_page(cx: &mut TestAppContext) {
     let (editor, mut view) = open(cx);
     view.simulate_input("First café");
@@ -211,6 +284,14 @@ fn find_result_jumps_to_its_match_on_another_page(cx: &mut TestAppContext) {
 
     assert!(view.debug_bounds("word-find-result-0").is_none());
     click(&mut view, "word-find-fuzzy");
+    assert!(view.debug_bounds("word-find-result-0").is_some());
+
+    click(&mut view, "word-show-replace");
+    assert!(view.debug_bounds("word-replacement-field").is_some());
+    assert!(view.debug_bounds("word-find-fuzzy").is_none());
+    assert!(view.debug_bounds("word-find-result-0").is_none());
+    click(&mut view, "word-hide-replace");
+    assert!(view.debug_bounds("word-replacement-field").is_none());
 
     for (row, index) in [("word-find-result-0", 0), ("word-find-result-1", 1)] {
         click(&mut view, row);

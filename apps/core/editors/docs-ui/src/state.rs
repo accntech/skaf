@@ -20,6 +20,9 @@ pub struct ReviewState {
 
 pub struct FindState {
     pub inspector_find: Entity<InputState>,
+    pub replacement: Entity<InputState>,
+    // Replace mode uses exact matches. Restore the Find preference when leaving it.
+    pub fuzzy_before_replace: Option<bool>,
     pub pending_inspector_find: Option<Task<()>>,
     pub find_results_scroll: UniformListScrollHandle,
 }

@@ -589,6 +589,8 @@ pub trait WordEditorExt: crate::Host {
                 },
                 find_ui: FindState {
                     inspector_find,
+                    replacement: cx.new(|cx| InputState::new(w, cx).placeholder("Replace with")),
+                    fuzzy_before_replace: None,
                     pending_inspector_find: None,
                     find_results_scroll: gpui::UniformListScrollHandle::new(),
                 },
@@ -882,7 +884,8 @@ pub trait WordEditorExt: crate::Host {
             Copy => self.word_clipboard("copy", w, cx),
             Search
             | Word(
-                Action::TogglePanel(_)
+                Action::FindReplace
+                | Action::TogglePanel(_)
                 | Action::Panel(_)
                 | Action::ClosePanel
                 | Action::Rulers
@@ -895,7 +898,13 @@ pub trait WordEditorExt: crate::Host {
             | Next(_) => {
                 if matches!(
                     cmd,
-                    Search | Word(Action::Pages | Action::Panel(_) | Action::TogglePanel(_))
+                    Search
+                        | Word(
+                            Action::FindReplace
+                                | Action::Pages
+                                | Action::Panel(_)
+                                | Action::TogglePanel(_)
+                        )
                 ) {
                     self.leave_focus_mode();
                 }
@@ -908,12 +917,13 @@ pub trait WordEditorExt: crate::Host {
                 };
                 match cmd {
                     Search
+                    | Word(Action::FindReplace)
                     | Word(Action::Panel(_) | Action::TogglePanel(_) | Action::ClosePanel) => {
                         let open_panel = t.inspector.then_some(t.panel);
                         t.restore_picture_panel();
                         t.restore_table_panel();
                         let panel = match cmd {
-                            Search => DocsPanel::Find,
+                            Search | Word(Action::FindReplace) => DocsPanel::Find,
                             Word(Action::Panel(panel) | Action::TogglePanel(panel)) => *panel,
                             _ => t.panel,
                         };
@@ -953,11 +963,36 @@ pub trait WordEditorExt: crate::Host {
                                 .then(|| inspector::ParagraphInputs::new(w, cx));
                             t.panel = panel;
                         }
-                        if narrow && t.inspector && !panel.below_page(w) {
+                        let was_fuzzy = t.session.find.fuzzy;
+                        if t.inspector && panel == DocsPanel::Find {
+                            if matches!(cmd, Word(Action::FindReplace)) {
+                                t.find_ui
+                                    .fuzzy_before_replace
+                                    .get_or_insert(t.session.find.fuzzy);
+                                t.session.find.fuzzy = false;
+                            } else if let Some(fuzzy) = t.find_ui.fuzzy_before_replace.take() {
+                                t.session.find.fuzzy = fuzzy;
+                            }
+                        }
+                        if narrow && t.inspector && !t.inspector_below_page(w) {
                             t.pages = false;
                         }
                         if t.inspector && panel == DocsPanel::Find {
+                            let query = t.find_ui.inspector_find.read(cx).value();
+                            let refresh = !query.is_empty()
+                                && (t.sidebar_find_matches(cx).is_none()
+                                    || t.session.find.fuzzy != was_fuzzy);
                             w.focus(&t.find_ui.inspector_find.focus_handle(cx), cx);
+                            if refresh {
+                                t.find_ui.pending_inspector_find = None;
+                                self.apply_word(
+                                    "edit.find",
+                                    serde_json::json!({"text":query.as_str(),"special":false}),
+                                    false,
+                                    w,
+                                    cx,
+                                );
+                            }
                         } else if let Some(link) = &t.fields.link_inputs
                             && t.command_enabled("insert.link")
                         {
@@ -1005,7 +1040,7 @@ pub trait WordEditorExt: crate::Host {
                             t.autofill_pages = Some(!visible);
                         } else {
                             t.pages = !t.pages;
-                            if narrow && !t.panel.below_page(w) {
+                            if narrow && !t.inspector_below_page(w) {
                                 t.inspector = false;
                                 t.table.reset();
                             }
@@ -1405,18 +1440,32 @@ trait WordEditorOps: crate::Host {
             .view
             .page
             .min(layout.pages.len().saturating_sub(1));
-        let find = (id.starts_with("edit.find") && t.inspector && t.panel == DocsPanel::Find)
+        let replacing = matches!(id, "edit.replace" | "edit.replaceAll");
+        let find_open = t.inspector && t.panel == DocsPanel::Find;
+        if find_open && (replacing || t.session.rev() != rev) {
+            let selection = t.session.sel.ordered();
+            if let Ok(index) = t.session.find_results().binary_search(&selection) {
+                t.session.find.current = index;
+            }
+        }
+        let find = ((id.starts_with("edit.find") || replacing) && find_open)
             .then(|| t.find_ui.inspector_find.focus_handle(cx));
         if find.is_some() && !t.session.find.results.is_empty() {
             t.find_ui
                 .find_results_scroll
                 .scroll_to_item(t.session.find.current, gpui::ScrollStrategy::Nearest);
         }
-        let open_print = t
-            .session
-            .ui_requests
-            .drain(..)
-            .any(|req| req.get("open").and_then(|v| v.as_str()) == Some("print"));
+        let mut open_print = false;
+        let mut open_find = None;
+        for request in t.session.ui_requests.drain(..) {
+            match request["open"].as_str() {
+                Some("print") => open_print = true,
+                Some("replace") => open_find = Some(Command::Word(Action::FindReplace)),
+                Some("find") => open_find = Some(Command::Search),
+                _ if request["focus"] == "navSearch" => open_find = Some(Command::Search),
+                _ => {}
+            }
+        }
         if t.session.rev() != rev {
             w.notify_text_input_changed(self.focus());
         } else {
@@ -1424,6 +1473,16 @@ trait WordEditorOps: crate::Host {
         }
         if focus_document {
             w.focus(find.as_ref().unwrap_or(self.focus()), cx);
+        }
+        if id == "edit.replaceAll"
+            && let Some(count) = result["replaced"].as_u64()
+        {
+            let message = match count {
+                0 => "No matches replaced.".to_owned(),
+                1 => "Replaced 1 match.".to_owned(),
+                _ => format!("Replaced {count} matches."),
+            };
+            self.message(message, cx);
         }
         if let Some(issue) = f7 {
             self.show_proof_f7(issue, result, cx);
@@ -1435,6 +1494,9 @@ trait WordEditorOps: crate::Host {
         }
         if open_print {
             self.dispatch(Command::Ask(Form::Print), w, cx);
+        }
+        if let Some(command) = open_find {
+            self.dispatch(command, w, cx);
         }
         if let Some((as_new, export, close)) = save_after
             && let Err(error) = self.save_word(as_new, export, close, w, cx)

@@ -2,7 +2,7 @@ use super::*;
 use skaf_docs::layout::DocLayout;
 
 impl WordTab {
-    pub(super) fn sidebar_find_matches(&self, cx: &App) -> Option<&[(Pos, Pos)]> {
+    pub(in crate::word) fn sidebar_find_matches(&self, cx: &App) -> Option<&[(Pos, Pos)]> {
         let search = &self.session.find;
         let text = self.find_ui.inspector_find.read(cx).value();
         (self.find_ui.pending_inspector_find.is_none()
@@ -108,7 +108,7 @@ pub(in crate::word) trait WordInspectorFindResultsExt: crate::Host {
                                 crate::ui::compact_workspace(f32::from(w.viewport_size().width));
                             if let Some(tab) = editor.word_mut() {
                                 tab.session.find.current = index;
-                                if compact {
+                                if compact && tab.find_ui.fuzzy_before_replace.is_none() {
                                     tab.inspector = false;
                                     w.focus(editor.focus(), cx);
                                 }

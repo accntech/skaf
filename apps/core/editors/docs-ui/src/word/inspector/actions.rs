@@ -198,6 +198,7 @@ pub(in crate::word) trait WordInspectorActionsExt: crate::Host {
             None => String::new(),
         };
         let can_step = matches.is_some_and(|n| n > 0);
+        let replacing = tab.find_ui.fuzzy_before_replace.is_some();
         let step = |label: &'static str, command, symbol: &'static str| {
             action_button(
                 (ElementId::from("word-find"), label),
@@ -226,6 +227,79 @@ pub(in crate::word) trait WordInspectorActionsExt: crate::Host {
             step("Next match", "edit.findNext", "chevron-down"),
             c,
         )
+        .when(replacing, |panel| {
+            let replace = |id, label, command, enabled| {
+                action_button(
+                    id,
+                    label,
+                    cx.listener(move |editor, _, w, cx| {
+                        let Some(tab) = editor.word().filter(|tab| {
+                            tab.inspector
+                                && tab.panel == DocsPanel::Find
+                                && tab.find_ui.fuzzy_before_replace.is_some()
+                                && tab.find_ui.pending_inspector_find.is_none()
+                        }) else {
+                            return;
+                        };
+                        let query = tab.find_ui.inspector_find.read(cx).value();
+                        if query.is_empty() {
+                            return;
+                        }
+                        let replacement = tab.find_ui.replacement.read(cx).value();
+                        let params = json!({
+                            "text": query.as_str(),
+                            "with": replacement.as_str(),
+                            "special": false,
+                        });
+                        editor.apply_word(command, params, false, w, cx);
+                    }),
+                )
+                .outline()
+                .enabled(enabled)
+                .h(px(28.))
+                .px(px(8.))
+                .text_size(px(12.))
+                .child(label)
+            };
+            panel
+                .child(
+                    ::ui::field(&tab.find_ui.replacement, false, |input| {
+                        ::ui::input_height(
+                            input
+                                .aria_label("Replace with")
+                                .text_size(::ui::SEARCH_TEXT_SIZE),
+                            px(32.),
+                        )
+                    })
+                    .debug_selector(|| "word-replacement-field".into()),
+                )
+                .child(
+                    row()
+                        .gap(px(6.))
+                        .on_action(
+                            cx.listener(|editor, _: &gpui_component::input::Undo, w, cx| {
+                                editor.dispatch(Command::Undo, w, cx);
+                            }),
+                        )
+                        .child(replace(
+                            "word-replace-match",
+                            "Replace",
+                            "edit.replace",
+                            can_step && tab.command_enabled("edit.replace"),
+                        ))
+                        .child(
+                            replace(
+                                "word-replace-all",
+                                "Replace all",
+                                "edit.replaceAll",
+                                !searching
+                                    && !tab.find_ui.inspector_find.read(cx).value().is_empty()
+                                    && tab.command_enabled("edit.replaceAll"),
+                            )
+                            .tip("Replace all matches across the document"),
+                        ),
+                )
+        })
     }
 
     fn word_find_options(&self, tab: &WordTab, cx: &Context<Self>) -> Div {
@@ -275,12 +349,14 @@ pub(in crate::word) trait WordInspectorActionsExt: crate::Host {
                     "wholeWord",
                     tab.session.find.whole_word,
                 ))
-                .child(option(
-                    "word-find-fuzzy",
-                    "Fuzzy search",
-                    "fuzzy",
-                    tab.session.find.fuzzy,
-                )),
+                .when(tab.find_ui.fuzzy_before_replace.is_none(), |options| {
+                    options.child(option(
+                        "word-find-fuzzy",
+                        "Fuzzy search",
+                        "fuzzy",
+                        tab.session.find.fuzzy,
+                    ))
+                }),
             cx,
         )
     }

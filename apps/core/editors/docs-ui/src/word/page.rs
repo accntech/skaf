@@ -8,10 +8,11 @@ const MIN_NAV_WIDTH: f32 = 160.;
 const MAX_NAV_WIDTH: f32 = 400.;
 const MAX_TOOLS_WIDTH: f32 = 480.;
 
-impl DocsPanel {
-    pub(super) fn below_page(self, w: &Window) -> bool {
-        matches!(self, Self::Tools | Self::Find | Self::Review)
-            && desktop_shell::sidebar::below_page(w)
+impl WordTab {
+    pub(super) fn inspector_below_page(&self, w: &Window) -> bool {
+        desktop_shell::sidebar::below_page(w)
+            && (matches!(self.panel, DocsPanel::Tools | DocsPanel::Review)
+                || self.panel == DocsPanel::Find && self.find_ui.fuzzy_before_replace.is_none())
     }
 }
 
@@ -657,7 +658,7 @@ pub trait WordPageExt: crate::Host {
         let below = !autofill_preview
             && !tab.crop_active()
             && if tab.inspector {
-                tab.panel.below_page(w)
+                tab.inspector_below_page(w)
             } else {
                 desktop_shell::sidebar::below_page(w)
             };

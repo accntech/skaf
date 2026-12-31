@@ -32,6 +32,10 @@ pub(super) fn install(cx: &mut App, alignment: alignment::Settings) {
         shortcut!("v", Paste, Some("Skaf")),
         shortcut!("a", SelectAll, Some("Skaf")),
         shortcut!("f", Find, None),
+        #[cfg(target_os = "macos")]
+        shortcut!("alt-f", FindReplace, None),
+        #[cfg(not(target_os = "macos"))]
+        shortcut!("h", FindReplace, None),
         shortcut!("g", FindNext, None),
         shortcut!("shift-g", FindPrevious, None),
         shortcut!("k", Palette, None),
@@ -126,6 +130,7 @@ pub(super) fn set(cx: &mut App, alignment: alignment::Settings) {
             M::os_action("Select All", SelectAll, OsAction::SelectAll),
             M::separator(),
             M::action("Find…", Find),
+            M::action("Find and Replace…", FindReplace),
             M::action("Find Next", FindNext),
             M::action("Find Previous", FindPrevious),
         ]),

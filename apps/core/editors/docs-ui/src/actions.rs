@@ -50,6 +50,7 @@ pub enum Action {
     EditQrCode,
     InsertCheckBox,
     FormatExamChoices,
+    FindReplace,
     Protect,
     RemovePassword,
     Export,

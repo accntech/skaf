@@ -12,6 +12,7 @@ gpui::actions!(
         ExportOfficeOdt,
         PrintFile,
         Find,
+        FindReplace,
         ZoomIn,
         ZoomOut,
         ActualSize,

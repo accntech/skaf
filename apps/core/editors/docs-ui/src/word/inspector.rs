@@ -292,6 +292,25 @@ pub(in crate::word) trait WordInspectorExt: crate::Host {
                                 .child(label),
                             )
                         })
+                        .when(panel == DocsPanel::Find, |row| {
+                            let (id, label, command) = if tab.find_ui.fuzzy_before_replace.is_some()
+                            {
+                                ("word-hide-replace", "Hide replace", Command::Search)
+                            } else {
+                                (
+                                    "word-show-replace",
+                                    "Replace…",
+                                    Command::Word(Action::FindReplace),
+                                )
+                            };
+                            row.child(
+                                crate::ui::button(id, label, command, cx)
+                                    .h(px(26.))
+                                    .px(px(6.))
+                                    .text_size(px(12.))
+                                    .child(label),
+                            )
+                        })
                         .child(
                             crate::ui::btn(
                                 "word-panel-close",

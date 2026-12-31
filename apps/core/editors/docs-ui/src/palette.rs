@@ -45,6 +45,18 @@ const fn entry(
 
 pub const ENTRIES: &[Entry] = &[
     entry(
+        "bold",
+        "Bold",
+        "format text weight emphasis",
+        Command::Word(Action::Run("format.bold")),
+    ),
+    entry(
+        "search",
+        "Find and replace",
+        "replace all search text",
+        Command::Word(Action::FindReplace),
+    ),
+    entry(
         "lock-keyhole",
         "Set password",
         "change protect opening password word docx encrypt security",
@@ -61,6 +73,12 @@ pub const ENTRIES: &[Entry] = &[
         "Insert shapes",
         "",
         Command::Word(Action::Panel(DocsPanel::Shapes)),
+    ),
+    entry(
+        "table",
+        "Insert table",
+        "add table rows columns grid",
+        Command::Word(Action::Panel(DocsPanel::Table)),
     ),
     entry(
         "chart-column",
