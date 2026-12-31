@@ -77,7 +77,8 @@ pub fn title(text: impl Into<SharedString>) -> Div {
 pub fn footer(c: Colors, padding: Pixels, short: bool) -> Div {
     row()
         .flex_none()
-        .child(surface::footer(c.footer))
+        .border_t_1()
+        .border_color(c.line)
         .flex_wrap()
         .px(padding)
         .py(if short { px(8.) } else { PADDING })

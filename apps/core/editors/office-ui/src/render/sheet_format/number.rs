@@ -2,9 +2,10 @@ use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use gpui::{prelude::*, *};
 use gpui_component::{
-    ActiveTheme as _, WindowExt as _,
+    ActiveTheme as _, Sizable as _, WindowExt as _,
     input::InputEvent,
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
+    scroll::ScrollableElement as _,
 };
 use skaf_sheets_engine::{CellStyle, FormattedCell, WorkbookSession};
 use ui::{Button, Colors, InputState, action_button, col, icon, row};
@@ -282,39 +283,30 @@ impl SheetFormatting {
                 }
             };
             let confirm = apply.clone();
+            let compact = w.viewport_size().width < px(460.);
             let body = row()
                 .items_stretch()
-                .gap_4()
+                .gap(px(if compact { 10. } else { 16. }))
                 .h(height)
                 .debug_selector(|| "sheets-format-cells-dialog".into())
-                .child(draft.categories(c))
+                .child(draft.categories(c, compact))
                 .child(
                     col()
                         .flex_1()
                         .min_w_0()
                         .gap_3()
-                        .child(field(
-                            "Selected cell preview",
-                            div()
-                                .id("sheets-number-sample")
-                                .debug_selector(|| "sheets-number-sample".into())
-                                .min_h(px(34.))
-                                .px_2()
-                                .py_1()
-                                .rounded_md()
-                                .bg(c.soft)
-                                .border_1()
-                                .border_color(c.line)
-                                .children(preview.map(preview_value)),
-                        ))
+                        .child(selected_cell_preview(preview, valid, c))
                         .child(
-                            col()
-                                .id("sheets-number-options")
-                                .min_h_0()
-                                .flex_1()
-                                .gap_3()
-                                .overflow_y_scroll()
-                                .children(draft.options(&codes, &sample.book, c, cx)),
+                            div().min_h_0().flex_1().mx(px(-4.)).child(
+                                col()
+                                    .id("sheets-number-options")
+                                    .h_full()
+                                    .gap_3()
+                                    .px(px(4.))
+                                    .pb(px(4.))
+                                    .children(draft.options(&codes, &sample.book, c, cx))
+                                    .overflow_y_scrollbar(),
+                            ),
                         ),
                 );
             let primary = action_button("sheets-format-cells-ok", "OK", move |_, w, cx| {
@@ -325,6 +317,7 @@ impl SheetFormatting {
             })
             .primary()
             .enabled(can_apply)
+            .min_w(px(80.))
             .labeled("", "OK");
             ui::dialog::form(
                 dialog,
@@ -355,6 +348,35 @@ struct NumberDraft {
     custom: Entity<InputState>,
 }
 
+#[derive(Clone)]
+struct PresetOption<T> {
+    name: SharedString,
+    example: Option<SharedString>,
+    value: T,
+}
+
+impl<T> PresetOption<T> {
+    fn new(name: impl Into<SharedString>, value: T) -> Self {
+        Self {
+            name: name.into(),
+            example: None,
+            value,
+        }
+    }
+
+    fn example(mut self, example: impl Into<SharedString>) -> Self {
+        self.example = Some(example.into());
+        self
+    }
+
+    fn description(&self) -> SharedString {
+        self.example.as_ref().map_or_else(
+            || self.name.clone(),
+            |example| format!("{}, for example {example}", self.name).into(),
+        )
+    }
+}
+
 impl NumberDraft {
     fn decimals(&self, cx: &App) -> Option<u8> {
         self.decimals
@@ -382,23 +404,22 @@ impl NumberDraft {
         Some(settings.code())
     }
 
-    fn categories(&self, c: Colors) -> Div {
+    fn categories(&self, c: Colors, compact: bool) -> Div {
         col()
-            .w(px(126.))
+            .w(px(if compact { 108. } else { 126. }))
             .flex_none()
             .min_h_0()
-            .gap_1()
-            .child(div().text_sm().child("Category"))
+            .pr(px(8.))
+            .border_r_1()
+            .border_color(c.line)
+            .gap(px(6.))
+            .child(field_label("Category"))
             .child(
                 col()
                     .id("sheets-number-categories")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(c.line)
-                    .p_1()
+                    .p_0p5()
                     .children(CATEGORIES.map(|category| {
                         let draft = self.clone();
                         let label = category.label();
@@ -433,14 +454,17 @@ impl NumberDraft {
                             },
                         )
                         .debug_selector(move || format!("sheets-number-category-{label}"))
-                        .selected(selected)
+                        .panel_selected(selected)
                         .justify_start()
                         .w_full()
                         .h(px(25.))
                         .px(ui::choice::TRIGGER_PADDING)
                         .text_sm()
+                        .text_color(if selected { c.fg } else { c.muted })
+                        .when(selected, |button| button.font_weight(FontWeight::SEMIBOLD))
                         .child(label)
-                    })),
+                    }))
+                    .overflow_y_scrollbar(),
             )
     }
 
@@ -474,7 +498,10 @@ impl NumberDraft {
                         .child(
                             div().w(px(84.)).child(
                                 ui::field(&self.decimals, invalid, |input| {
-                                    ui::input_height(input.aria_label("Decimal places"), px(32.))
+                                    ui::input_height(
+                                        input.small().aria_label("Decimal places").text_sm(),
+                                        px(32.),
+                                    )
                                 })
                                 .m(px(-ui::FIELD_GUTTER)),
                             ),
@@ -490,14 +517,22 @@ impl NumberDraft {
             );
         }
         if category == Category::Number {
+            let draft = self.settings.clone();
             controls.push(
-                self.picker(
+                ui::Checkbox::new(
                     "sheets-number-grouping",
                     "Thousands separator",
-                    &[("Off", false), ("On", true)],
                     settings.grouped,
-                    |settings, value| settings.grouped = value,
+                    move |checked, w, _| {
+                        if let Some(mut settings) = draft.get() {
+                            settings.grouped = *checked;
+                            draft.set(Some(settings));
+                            w.refresh();
+                        }
+                    },
                 )
+                .min_h(px(24.))
+                .text_sm()
                 .into_any_element(),
             );
         }
@@ -506,9 +541,10 @@ impl NumberDraft {
                 self.picker(
                     "sheets-number-symbol",
                     "Symbol",
-                    &CURRENCIES,
+                    CURRENCIES.map(|(name, value)| PresetOption::new(name, value)),
                     settings.currency,
                     |settings, value| settings.currency = value,
+                    c,
                 )
                 .into_any_element(),
             );
@@ -521,22 +557,18 @@ impl NumberDraft {
                 }
                 .code();
                 let sample = book.preview_number_value(-1234.5678, &code);
-                (format!("{name} · {}", sample.text.trim()), negative)
+                PresetOption::new(name, negative).example(sample.text.trim().to_owned())
             });
             controls.push(
                 self.picker(
                     "sheets-number-negative",
                     "Negative numbers",
-                    &choices,
+                    choices,
                     settings.negative,
                     |settings, value| settings.negative = value,
+                    c,
                 )
                 .into_any_element(),
-            );
-        }
-        if category == Category::Special {
-            controls.push(
-                field("Format region", hint("English (United States)", c)).into_any_element(),
             );
         }
         if !category.types().is_empty() {
@@ -547,14 +579,25 @@ impl NumberDraft {
                 Category::Special => "Special format",
                 _ => "Format",
             };
+            let choices = category.types().iter().map(|&(name, value)| {
+                if let Some((name, sample)) = name.split_once(" · ") {
+                    PresetOption::new(name, value).example(sample)
+                } else {
+                    PresetOption::new(name, value)
+                }
+            });
             controls.push(
                 self.picker(
                     "sheets-number-type",
                     label,
-                    category.types(),
+                    choices,
                     settings.format_type,
                     |settings, value| settings.format_type = value,
+                    c,
                 )
+                .when(category == Category::Special, |field| {
+                    field.child(hint("Format region: English (United States).", c))
+                })
                 .into_any_element(),
             );
         }
@@ -581,12 +624,16 @@ impl NumberDraft {
                         .selected(selected)
                         .justify_start()
                         .w_full()
-                        .h(px(25.))
+                        .min_h(px(25.))
+                        .py(px(4.))
                         .px(ui::choice::TRIGGER_PADDING)
                         .text_xs()
                         .child(
                             div()
-                                .truncate()
+                                .w_full()
+                                .min_w_0()
+                                .whitespace_normal()
+                                .line_height(px(16.))
                                 .font_family(mono.clone())
                                 .child(code.clone()),
                         )
@@ -597,7 +644,11 @@ impl NumberDraft {
                         "Format code",
                         ui::field(&self.custom, invalid, |input| {
                             ui::input_height(
-                                input.aria_label("Format code").font_family(mono),
+                                input
+                                    .small()
+                                    .aria_label("Format code")
+                                    .font_family(mono)
+                                    .text_sm(),
                                 px(32.),
                             )
                         })
@@ -619,14 +670,24 @@ impl NumberDraft {
                     field(
                         "Presets",
                         col()
-                            .id("sheets-number-custom-codes")
-                            .max_h(px(176.))
-                            .overflow_y_scroll()
-                            .p_1()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(c.line)
-                            .children(choices),
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .rounded_md()
+                                    .border_1()
+                                    .border_color(c.line)
+                                    .overflow_hidden()
+                                    .child(
+                                        col()
+                                            .id("sheets-number-custom-codes")
+                                            .max_h(px(156.))
+                                            .p_1()
+                                            .pr(px(9.))
+                                            .children(choices)
+                                            .overflow_y_scrollbar(),
+                                    ),
+                            )
+                            .child(hint("Scroll for more presets.", c)),
                     )
                     .into_any_element(),
                 );
@@ -640,14 +701,10 @@ impl NumberDraft {
                         "Alignment example",
                         col()
                             .max_w(px(200.))
-                            .px_2()
-                            .py_1()
+                            .px(px(8.))
                             .gap_1()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(c.line)
                             .text_sm()
-                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_color(c.muted)
                             .children([1234.5, 9.75].map(|value| {
                                 preview_value(book.preview_number_value(value, &code))
                             })),
@@ -672,19 +729,32 @@ impl NumberDraft {
         &self,
         id: &'static str,
         label: &'static str,
-        options: &[(impl AsRef<str>, T)],
+        options: impl IntoIterator<Item = PresetOption<T>>,
         current: T,
         set: fn(&mut Settings, T),
+        c: Colors,
     ) -> Div {
-        let options: Vec<_> = options
-            .iter()
-            .map(|(name, option)| (SharedString::from(name.as_ref().to_owned()), *option))
-            .collect();
-        let value = options
-            .iter()
-            .find(|(_, option)| *option == current)
-            .map(|(name, _)| name.clone())
-            .unwrap_or_default();
+        let options: Vec<_> = options.into_iter().collect();
+        let selected = options.iter().find(|option| option.value == current);
+        let description = selected.map(PresetOption::description).unwrap_or_default();
+        let value = row()
+            .flex_1()
+            .min_w_0()
+            .gap(px(6.))
+            .when_some(selected, |row, option| {
+                row.child(div().min_w_0().truncate().child(option.name.clone()))
+                    .when_some(option.example.clone(), |row, example| {
+                        row.child(
+                            div()
+                                .min_w_0()
+                                .max_w(relative(0.45))
+                                .truncate()
+                                .text_xs()
+                                .text_color(c.muted)
+                                .child(example),
+                        )
+                    })
+            });
         let draft = self.settings.clone();
         field(
             label,
@@ -696,30 +766,64 @@ impl NumberDraft {
                 .px(ui::choice::TRIGGER_PADDING)
                 .gap(ui::choice::TRIGGER_PADDING)
                 .text_sm()
-                .description(value.clone())
-                .child(div().min_w_0().truncate().child(value))
-                .child(icon("chevron-down", 11.))
-                .dropdown_menu(move |menu, _, _| {
-                    options
-                        .iter()
-                        .fold(menu.accessibility_label(label), |menu, (name, option)| {
-                            let draft = draft.clone();
-                            let option = *option;
-                            menu.item(
-                                PopupMenuItem::new(name.clone())
-                                    .checked(option == current)
-                                    .on_click(move |_, w, _| {
-                                        if let Some(mut settings) = draft.get() {
-                                            set(&mut settings, option);
-                                            draft.set(Some(settings));
-                                            w.refresh();
-                                        }
-                                    }),
-                            )
-                        })
+                .description(description)
+                .child(value)
+                .child(icon("chevron-down", 12.).text_color(c.muted))
+                .dropdown_menu(move |menu, w, _| {
+                    let max_height = (w.viewport_size().height - px(96.)).clamp(px(96.), px(320.));
+                    let max_width = (w.viewport_size().width - px(32.)).clamp(px(100.), px(382.));
+                    let menu = menu
+                        .accessibility_label(label)
+                        .max_h(max_height)
+                        .max_w(max_width)
+                        .scrollable(true);
+                    options.iter().fold(menu, |menu, option| {
+                        let draft = draft.clone();
+                        let value = option.value;
+                        let item = if let Some(example) = option.example.clone() {
+                            let name = option.name.clone();
+                            PopupMenuItem::element(move |_, _| {
+                                col()
+                                    .min_w_0()
+                                    .py(px(3.))
+                                    .child(div().text_sm().child(name.clone()))
+                                    .child(
+                                        div().text_xs().text_color(c.muted).child(example.clone()),
+                                    )
+                            })
+                            .accessibility_label(option.description())
+                        } else {
+                            PopupMenuItem::new(option.name.clone())
+                        };
+                        menu.item(item.checked(value == current).on_click(move |_, w, _| {
+                            if let Some(mut settings) = draft.get() {
+                                set(&mut settings, value);
+                                draft.set(Some(settings));
+                                w.refresh();
+                            }
+                        }))
+                    })
                 }),
         )
     }
+}
+
+fn selected_cell_preview(cell: Option<FormattedCell>, valid: bool, c: Colors) -> Div {
+    let output = div()
+        .id("sheets-number-sample")
+        .debug_selector(|| "sheets-number-sample".into())
+        .min_h(px(33.))
+        .pb(px(10.))
+        .border_b_1()
+        .border_color(c.line)
+        .text_size(px(18.))
+        .line_height(px(22.))
+        .child(match cell {
+            Some(cell) => preview_value(cell),
+            None if valid => hint("Empty cell", c),
+            None => hint("Preview unavailable", c),
+        });
+    field("Selected cell preview", output)
 }
 
 fn preview_value(cell: FormattedCell) -> Div {
@@ -727,6 +831,10 @@ fn preview_value(cell: FormattedCell) -> Div {
         .gap_2()
         .w_full()
         .min_w_0()
+        .font_features(FontFeatures::new([(
+            FontFeatureTag::expect_valid(*b"tnum"),
+            1,
+        )]))
         .when_some(cell.format_color, |text, color| text.text_color(rgb(color)));
     if let Some((symbol, amount)) = cell
         .blank_fill_at
@@ -758,10 +866,11 @@ fn format_input(value: String, w: &mut Window, cx: &mut App) -> Entity<InputStat
 }
 
 fn field(label: &'static str, control: impl IntoElement) -> Div {
-    col()
-        .gap(px(6.))
-        .child(div().text_sm().child(label))
-        .child(control)
+    col().gap(px(6.)).child(field_label(label)).child(control)
+}
+
+fn field_label(label: &'static str) -> Div {
+    div().text_sm().font_weight(FontWeight::MEDIUM).child(label)
 }
 
 #[cfg(test)]
@@ -814,6 +923,13 @@ mod dialog_tests {
         click(&mut test, "sheets-number-format");
         click(&mut test, "sheets-more-number-formats");
         assert!(test.debug_bounds("sheets-format-cells").is_some());
+        assert!(
+            test.debug_bounds("sheets-format-cells-ok")
+                .unwrap()
+                .size
+                .width
+                >= px(80.)
+        );
         click(&mut test, "sheets-number-category-Number");
         test.simulate_keystrokes("escape");
         draw(&mut test);
@@ -823,9 +939,23 @@ mod dialog_tests {
         click(&mut test, "sheets-number-format");
         click(&mut test, "sheets-more-number-formats");
         click(&mut test, "sheets-number-category-Number");
+        click(&mut test, "sheets-number-grouping");
+        test.simulate_resize(size(px(420.), px(345.)));
+        draw(&mut test);
+        let card = test.debug_bounds("sheets-format-cells").unwrap();
+        let ok = test.debug_bounds("sheets-format-cells-ok").unwrap();
+        assert!(card.right() <= px(420.) && card.bottom() <= px(345.));
+        assert!(ok.right() <= card.right() && ok.bottom() <= card.bottom());
         test.dispatch_action(gpui_component::dialog::Confirm { secondary: false });
         draw(&mut test);
         assert!(test.debug_bounds("sheets-format-cells").is_none());
-        assert_eq!(format(&mut test), Settings::new(Category::Number).code());
+        assert_eq!(
+            format(&mut test),
+            Settings {
+                grouped: true,
+                ..Settings::new(Category::Number)
+            }
+            .code()
+        );
     }
 }
