@@ -1,6 +1,7 @@
 //! The Word command bar shares the PDF workspace's navigation and file controls.
 use super::*;
 use crate::ui::{btn, button, flyout, icon, labeled, rule, spacer};
+use ::ui::formatting_icon;
 use desktop_shell::underline::Style as UnderlineStyle;
 use font_color::ColorTool;
 use gpui_component::{
@@ -164,12 +165,8 @@ fn case_button<Editor: crate::Host>(
     tab: &WordTab,
 ) -> AnyElement {
     let style = |b: ::ui::Button| {
-        b.size(px(32.)).child(
-            div()
-                .text_size(px(14.))
-                .font_weight(FontWeight::MEDIUM)
-                .child("Aa"),
-        )
+        b.size(px(32.))
+            .child(icon("change-case", ::ui::TOOL_ICON_SIZE))
     };
     if tab.storage.read_only() {
         return style(::ui::Button::new(id, "Change case").enabled(false)).into_any_element();
@@ -207,7 +204,9 @@ pub(super) fn alignment_buttons(
     ALIGNMENT.map(|(label, symbol, id, align)| {
         make_button(label, id, align)
             .selected(active == align)
-            .tool_icon(symbol, label)
+            .size(px(32.))
+            .child(formatting_icon(symbol))
+            .tip(label)
     })
 }
 
@@ -223,23 +222,14 @@ pub(super) fn font_actions<Editor: crate::Host>(
     } else {
         ("word-grow", "word-shrink", "word-case")
     };
-    let step = |id: &'static str, label, command, arrow, size| {
-        button(id, label, Command::Word(Action::Run(command)), cx)
-            .enabled(enabled)
-            .tip(label)
-            .size(px(32.))
-            .child(div().text_size(px(size)).child("A"))
-            .child(icon(arrow, 12.).mt(px(-9.)))
-    };
     let target = MenuTarget {
         editor: cx.weak_entity(),
         tab: id,
     };
-    if panel {
-        let c = ::ui::palette(cx);
-        let step_panel = |id: &'static str, label, command, symbol| {
-            button(id, label, Command::Word(Action::Run(command)), cx)
-                .enabled(enabled)
+    let step = |id: &'static str, label: &'static str, command, symbol: &'static str| {
+        let button = button(id, label, Command::Word(Action::Run(command)), cx).enabled(enabled);
+        if panel {
+            button
                 .reveal_on_focus(&tab.inspector_scroll)
                 .outline()
                 .tip(label)
@@ -248,48 +238,34 @@ pub(super) fn font_actions<Editor: crate::Host>(
                 .h(px(32.))
                 .px_0()
                 .child(icon(symbol, 16.))
-        };
-        return row()
-            .flex_1()
-            .min_w_0()
-            .gap(px(6.))
-            .child(
-                row()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(4.))
-                    .child(step_panel(
-                        grow,
-                        "Increase font size",
-                        "format.growFont",
-                        "font-increase",
-                    ))
-                    .child(step_panel(
-                        shrink,
-                        "Decrease font size",
-                        "format.shrinkFont",
-                        "font-decrease",
-                    )),
-            )
-            .child(panel_case_button(case, target, tab, c, cx));
-    }
-    row()
-        .flex_none()
-        .gap(px(2.))
+        } else {
+            button.tool_icon(symbol, label)
+        }
+    };
+    let steps = row()
         .child(step(
             grow,
             "Increase font size",
             "format.growFont",
-            "chevron-up",
-            18.,
+            "font-increase",
         ))
         .child(step(
             shrink,
             "Decrease font size",
             "format.shrinkFont",
-            "chevron-down",
-            15.,
-        ))
+            "font-decrease",
+        ));
+    if panel {
+        return row()
+            .flex_1()
+            .min_w_0()
+            .gap(px(6.))
+            .child(steps.flex_1().min_w_0().gap(px(4.)))
+            .child(panel_case_button(case, target, tab, ::ui::palette(cx)));
+    }
+    steps
+        .flex_none()
+        .gap(px(2.))
         .child(case_button(case, target, tab))
 }
 
@@ -298,10 +274,8 @@ fn panel_case_button<Editor: crate::Host>(
     target: MenuTarget<Editor>,
     tab: &WordTab,
     c: ::ui::Colors,
-    cx: &Context<Editor>,
 ) -> AnyElement {
     use ::ui::surface::{SegmentEdge, SurfaceExt as _};
-    use gpui_component::ActiveTheme as _;
     let enabled = !tab.storage.read_only();
     let current = tab.last_case;
     let last = CASE_MODES
@@ -354,18 +328,13 @@ fn panel_case_button<Editor: crate::Host>(
             .px_0()
             .child(icon("chevron-down", 11.).text_color(c.muted))
             .choice_menu(move |menu, _, _| case_options(menu, &menu_target, current, None));
-        let border: Hsla = if c.dark {
-            white().alpha(0.15)
-        } else {
-            c.line.into()
-        };
         return row()
             .flex_none()
             .h(px(32.))
             .squircle_frame(
                 ::ui::surface::CONTROL,
-                cx.theme().input_background(),
-                border,
+                c.controls.background,
+                c.controls.border,
             )
             .child(main)
             .child(chevron)
@@ -805,7 +774,7 @@ pub(super) fn paragraph_buttons<Editor: crate::Host>(
                 "word-line-spacing"
             },
             SPACING_TITLE,
-            icon("line-spacing", ::ui::TOOL_ICON_SIZE),
+            formatting_icon("line-spacing"),
             enabled,
             None,
             move |menu, state| spacing_options(menu, &spacing_target, &paragraph, Some(state)),
@@ -1354,7 +1323,6 @@ pub(super) fn emphasis_buttons<Editor: crate::Host>(
         (
             "Bold",
             "bold",
-            "B",
             "format.bold",
             "word-format-bold",
             character.bold,
@@ -1362,13 +1330,12 @@ pub(super) fn emphasis_buttons<Editor: crate::Host>(
         (
             "Italic",
             "italic",
-            "I",
             "format.italic",
             "word-format-italic",
             character.italic,
         ),
     ]
-    .map(|(label, symbol, text, command, panel_id, selected)| {
+    .map(|(label, symbol, command, panel_id, selected)| {
         let key = if panel { panel_id } else { command };
         let b = button(key, label, Command::Word(Action::Run(command)), cx)
             .tip(label)
@@ -1390,12 +1357,7 @@ pub(super) fn emphasis_buttons<Editor: crate::Host>(
                 .into_any_element()
         } else {
             b.size(px(32.))
-                .child(
-                    div()
-                        .when(text == "B", |s| s.font_weight(FontWeight::BOLD))
-                        .when(text == "I", |s| s.italic())
-                        .child(text),
-                )
+                .child(formatting_icon(symbol))
                 .into_any_element()
         }
     });
@@ -1428,10 +1390,15 @@ fn underline_button<Editor: crate::Host>(
                 .enabled(false)
                 .when_else(
                     panel,
-                    |b| b.outline().flex_1().h(px(32.)).px_0(),
-                    |b| b.size(px(32.)),
-                )
-                .child(underline::glyph(current)),
+                    |b| {
+                        b.outline()
+                            .flex_1()
+                            .h(px(32.))
+                            .px_0()
+                            .child(underline::panel_glyph(current))
+                    },
+                    |b| b.size(px(32.)).child(underline::toolbar_glyph(current)),
+                ),
         );
     }
     let weak = cx.weak_entity();
@@ -1454,6 +1421,7 @@ fn underline_button<Editor: crate::Host>(
             action,
             selected: active != Underline::None,
             show_label: false,
+            glyph: underline::toolbar_glyph,
         }
     };
     underline::picker(trigger, current, cx, move |editor, style, w, cx| {
@@ -1502,11 +1470,6 @@ pub(super) fn writing_bar<Editor: crate::Host>(
         show_color,
         state: w.use_keyed_state(("word-more-menu", id.0), cx, |_, _| MoreState::default()),
     });
-    let action = |id, symbol, label, run, selected| {
-        btn(id, symbol, label, Command::Word(Action::Run(run)), cx)
-            .selected(selected)
-            .enabled(state.enabled)
-    };
     let gap = px(
         if table_tools.is_some() && (width < 390. || (tight && width < FULL_WIDTH + 36.)) {
             1.
@@ -1579,13 +1542,19 @@ pub(super) fn writing_bar<Editor: crate::Host>(
         tools = tools.children(emphasis_buttons(id, tab, &state.character, false, cx));
     }
     if wide {
-        tools = tools.child(action(
-            "word-strike",
-            "strikethrough",
-            "Strikethrough",
-            "format.strikethrough",
-            state.character.strike,
-        ));
+        tools = tools.child(
+            button(
+                "word-strike",
+                "Strikethrough",
+                Command::Word(Action::Run("format.strikethrough")),
+                cx,
+            )
+            .tip("Strikethrough")
+            .size(px(32.))
+            .child(formatting_icon("strikethrough"))
+            .selected(state.character.strike)
+            .enabled(state.enabled),
+        );
     }
     let palette = font_color::Palette::new(id, tab, &state.character, &state.paragraph, c, cx);
     if show_color {

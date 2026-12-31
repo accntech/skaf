@@ -53,6 +53,35 @@ pub fn glyph(style: Style) -> Div {
     underlined_u(style, 13.)
 }
 
+pub fn panel_glyph(style: Style) -> Div {
+    solar_glyph(style, 16.)
+}
+
+pub fn toolbar_glyph(style: Style) -> Div {
+    solar_glyph(style, 15.)
+}
+
+fn solar_glyph(style: Style, size: f32) -> Div {
+    let icon = ui::icon("underline", size);
+    let glyph = div().relative().flex_none().size(px(size));
+    if style == Style::Single {
+        return glyph.child(icon);
+    }
+
+    // The Solar rule sits at y=21 in a 24-unit view box. Replace it with the selected style.
+    let rule_y = size * 21. / 24.;
+    let width = size - 5.;
+    glyph
+        .child(div().h(px(rule_y - 1.)).overflow_hidden().child(icon))
+        .child(
+            div()
+                .absolute()
+                .top(px(rule_y - 2.5))
+                .left(px(2.5))
+                .child(sample(style, width, 1.)),
+        )
+}
+
 fn underlined_u(style: Style, width: f32) -> Div {
     col()
         .flex_none()
@@ -64,7 +93,7 @@ fn underlined_u(style: Style, width: f32) -> Div {
 }
 
 pub enum Trigger {
-    Tool { id: &'static str, title: &'static str, action: flyout::Action, selected: bool, show_label: bool },
+    Tool { id: &'static str, title: &'static str, action: flyout::Action, selected: bool, show_label: bool, glyph: fn(Style) -> Div },
     Split { id: &'static str, title: &'static str, action: flyout::Action, selected: bool },
     Inspector,
 }
@@ -80,34 +109,34 @@ pub fn picker<T: 'static>(
     let (id, trigger) = match trigger {
         Trigger::Split { id, title, action, selected } => {
             use ::ui::surface::{CONTROL, SegmentEdge, SurfaceExt as _};
-            use gpui_component::ActiveTheme as _;
             let c = ::ui::palette(cx);
             let corner_id = SharedString::from(format!("{id}-corner"));
             let inner_radius = CONTROL - px(1.);
+            let options_label = "Underline options";
             let main = ::ui::action_button(id, title, move |_, w, cx| {
                 cx.stop_propagation();
                 action(w, cx);
             })
             .segment(SegmentEdge::Left, inner_radius)
-            .tip(title)
-            .selected(selected)
+            .centered_tip(title)
+            .panel_selected(selected)
             .flex_1()
             .min_w_0()
+            .justify_center()
             .h(px(30.))
             .px_0()
-            .child(glyph(current));
+            .child(panel_glyph(current));
             let menu_editor = editor.clone();
             let menu_choose = choose.clone();
-            let chevron = ::ui::Button::new(corner_id.clone(), "Underline style")
+            let chevron = ::ui::Button::new(corner_id.clone(), options_label)
                 .debug_selector(move || corner_id.to_string())
                 .segment(SegmentEdge::Right, inner_radius)
-                .tip("Underline style")
-                .selected(selected)
-                .flex_none()
-                .w(px(13.))
+                .centered_tip(options_label)
+                .w_full()
                 .h(px(30.))
+                .justify_center()
                 .px_0()
-                .child(::ui::icon("chevron-down", 10.))
+                .child(::ui::icon("chevron-down", 11.).text_color(c.muted))
                 .choice_menu(move |menu: PopupMenu, _, _| {
                     let mut menu = menu.accessibility_label("Underline style").min_w(px(232.)).check_side(Side::Right).scrollable(true);
                     for style in Style::ALL {
@@ -134,15 +163,15 @@ pub fn picker<T: 'static>(
                     }
                     menu
                 });
-            let border: Hsla = if selected {
-                c.fg.into()
-            } else if c.dark {
-                white().alpha(0.15)
-            } else {
-                c.line.into()
-            };
-            let fill: Background = if selected { c.tint.into() } else { cx.theme().input_background().into() };
-            return row().relative().flex_1().flex_grow(1.35).min_w_0().h(px(32.)).squircle_frame(CONTROL, fill, border).child(main).child(chevron);
+            return row()
+                .relative()
+                .flex_1()
+                .flex_grow(1.35)
+                .min_w_0()
+                .h(px(32.))
+                .squircle_frame(CONTROL, c.controls.background, c.controls.border)
+                .child(main)
+                .child(col().flex_1().flex_grow(0.65).min_w(px(16.)).child(chevron));
         }
         Trigger::Inspector => {
             let id = "markup-underline-style";
@@ -156,7 +185,7 @@ pub fn picker<T: 'static>(
                 .child(::ui::icon("chevron-down", 13.));
             (id, flyout::Trigger::Dropdown(Box::new(button)))
         }
-        Trigger::Tool { id, title, action, selected, show_label } => (
+        Trigger::Tool { id, title, action, selected, show_label, glyph } => (
             id,
             flyout::Trigger::Tool {
                 title,

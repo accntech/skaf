@@ -68,6 +68,26 @@ pub fn icon(name: &str, size: f32) -> gpui_component::Icon {
         .flex_none()
 }
 
+// The Solar paths occupy different fractions of their 24-unit view boxes.
+// Keep the visible marks around 12–13 points inside the same 32-point targets.
+pub fn formatting_icon(symbol: &str) -> gpui_component::Icon {
+    let size = match symbol {
+        "text-align-start"
+        | "text-align-center"
+        | "text-align-end"
+        | "text-align-justify"
+        | "list"
+        | "list-ordered"
+        | "sheet-indent-increase"
+        | "sheet-indent-decrease" => 20.,
+        "bold" | "italic" | "underline" | "strikethrough" | "line-spacing" | "list-multilevel" => {
+            15.
+        }
+        _ => TOOL_ICON_SIZE,
+    };
+    icon(symbol, size)
+}
+
 pub fn move_handle(moving: bool) -> gpui_component::Icon {
     let blue = Hsla::from(rgb(0x1564d2));
     let (fill, ink) = if moving {

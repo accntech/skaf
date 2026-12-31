@@ -117,6 +117,7 @@ const ICON_PATHS: &[(&str, &str)] = &[
     ("icons/flip-vertical.svg", "flip-vertical-linear.svg"),
     ("icons/focus.svg", "focus-linear.svg"),
     ("icons/folder-open.svg", "folder-open-linear.svg"),
+    ("icons/font-color-glyph.svg", "font-color-glyph-linear.svg"),
     ("icons/font-color.svg", "font-color-linear.svg"),
     ("icons/font-decrease.svg", "font-decrease-linear.svg"),
     ("icons/font-increase.svg", "font-increase-linear.svg"),

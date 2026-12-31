@@ -174,7 +174,9 @@ pub(super) fn buttons<Editor: crate::Host>(
                 }
             }),
         )
-        .tool_icon(symbol, label)
+        .size(px(32.))
+        .child(formatting_icon(symbol))
+        .tip(label)
         .enabled(enabled)
         .selected(selected)
         .when(enabled, |b| {

@@ -1541,6 +1541,15 @@ fn word_text_format_shares_toolbar_icons_and_preserves_the_selection(cx: &mut Te
             );
             x = icon.right();
         }
+        let underline = view.debug_bounds("word-format-underline").unwrap();
+        let options = view.debug_bounds("word-format-underline-corner").unwrap();
+        let strike = view.debug_bounds("word-format-strike").unwrap();
+        assert!(
+            underline.size.width > options.size.width,
+            "at {width}: underline {underline:?}, options {options:?}"
+        );
+        assert_eq!(underline.right(), options.left(), "at {width}");
+        assert!(options.right() <= strike.left(), "at {width}");
         click(&mut view, "word-format-font");
         assert!(view.debug_bounds("word-font-search").is_some());
         view.simulate_keystrokes("escape");
@@ -1759,33 +1768,45 @@ fn word_font_size_allows_typing_and_popup_selection(cx: &mut TestAppContext) {
     assert_eq!(current_run_size(&mut view), Some(15.));
     view.update(|w, cx| assert!(editor.read(cx).focus.is_focused(w)));
 
-    // The chevron paints a curved fill inside the frame before and after opening.
+    // Hover uses one fill across the field. The open chevron keeps that fill
+    // when the pointer leaves the control.
     let toggle = view.debug_bounds("word-font-size-toggle").unwrap();
-    let assert_toggle_fill = |v: &mut VisualTestContext| {
+    let assert_hover_fill = |v: &mut VisualTestContext, open| {
         draw(v);
         v.update(|w, cx| {
-            let hover = ::ui::palette(cx).hover.into();
-            let toggle = toggle.scale(w.scale_factor());
+            let hover = ::ui::palette(cx).controls.hover.into();
+            let scale = w.scale_factor();
+            let toggle = toggle.scale(scale);
             let mut paints = Vec::new();
             for path in &w.rendered_scene().paths {
                 path.append_to(&mut paints, &mut Vec::new(), &mut Vec::new());
             }
             assert!(paints.iter().any(|paint| {
                 paint.color.as_solid() == Some(hover)
-                    && toggle.contains(&paint.bounds.center())
-                    && paint.bounds.size.width <= toggle.size.width
+                    && if open {
+                        toggle.contains(&paint.bounds.center())
+                            && paint.bounds.size.width <= toggle.size.width
+                    } else {
+                        paint.bounds.contains(&input_pos.scale(scale))
+                            && paint.bounds.contains(&toggle.center())
+                            && paint.bounds.size.width <= trigger.size.width.scale(scale)
+                    }
             }));
         });
     };
     view.simulate_mouse_move(toggle.center(), None, Modifiers::default());
-    assert_toggle_fill(&mut view);
+    assert_hover_fill(&mut view, false);
 
     // Clicking the chevron opens the preset popup below the trigger.
     click(&mut view, "word-font-size-toggle");
     let popup = view.debug_bounds("word-font-size-list").unwrap();
     assert!(popup.top() >= trigger.bottom());
-    view.simulate_mouse_move(trigger.center(), None, Modifiers::default());
-    assert_toggle_fill(&mut view);
+    view.simulate_mouse_move(
+        point(trigger.center().x, trigger.top() - px(8.)),
+        None,
+        Modifiers::default(),
+    );
+    assert_hover_fill(&mut view, true);
     // Index 13 in SIZES is 20 pt.
     click(&mut view, "word-font-size-option-13");
     assert!(view.debug_bounds("word-font-size-list").is_none());

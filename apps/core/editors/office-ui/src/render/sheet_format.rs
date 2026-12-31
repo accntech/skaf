@@ -571,15 +571,13 @@ impl SheetFormatting {
             let button = button.size(px(32.)).selected(drawing);
             if let Some(swatch) = swatch {
                 let glyph = if tool == FontColor {
-                    div().line_height(px(15.)).child("A").into_any_element()
+                    icon("font-color-glyph", 15.)
                 } else {
-                    icon(symbol, 15.).mt(px(2.)).top(px(1.5)).into_any_element()
+                    icon(symbol, 15.).mt(px(2.)).top(px(1.5))
                 };
                 button.child(
                     col()
                         .items_center()
-                        .text_size(px(14.))
-                        .font_weight(FontWeight::MEDIUM)
                         .child(glyph)
                         .child(div().my(px(1.)).w(px(14.)).h(px(3.)).squircle_frame(
                             px(1.),
@@ -588,7 +586,7 @@ impl SheetFormatting {
                         )),
                 )
             } else {
-                button.child(icon(symbol, ui::TOOL_ICON_SIZE))
+                button.child(ui::formatting_icon(symbol))
             }
         };
         if let Some(choice @ (FormatChoice::FontColor(_) | FormatChoice::Fill(_))) = choice {
@@ -737,17 +735,11 @@ impl SheetFormatting {
                     .p_0()
                     .tip(label)
                     .child(number_symbol(tool))
-            } else if matches!(tool, Bold | Italic) {
+            } else {
                 button
                     .size(px(32.))
                     .tip(label)
-                    .child(if matches!(tool, Bold) {
-                        div().font_weight(FontWeight::BOLD).child("B")
-                    } else {
-                        div().italic().child("I")
-                    })
-            } else {
-                button.tool_icon(symbol, label)
+                    .child(ui::formatting_icon(symbol))
             }
         }
         .debug_selector(move || id.to_string());
@@ -918,7 +910,7 @@ impl SheetFormatting {
 fn number_symbol(tool: Tool) -> Div {
     match tool {
         Accounting => div().text_size(px(15.)).child("$"),
-        Percent => div().child(icon("percent", 14.)),
+        Percent => div().child(ui::formatting_icon("percent")),
         IncreaseDecimal | DecreaseDecimal => {
             let (value, arrow) = if tool == IncreaseDecimal {
                 (".0", "arrow-left")

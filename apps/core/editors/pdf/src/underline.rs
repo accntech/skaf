@@ -46,6 +46,7 @@ pub(super) fn picker(
                 title,
                 selected,
                 show_label,
+                glyph: controls::glyph,
                 action: Box::new(move |w, cx| {
                     _ = editor.update(cx, |editor, cx| editor.dispatch(action(), w, cx));
                 }),

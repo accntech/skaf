@@ -461,21 +461,13 @@ impl<Editor: crate::Host> Palette<'_, '_, Editor> {
         .child(
             col()
                 .items_center()
-                .text_size(px(14.))
-                .font_weight(FontWeight::MEDIUM)
                 .child(match kind {
-                    ColorTool::Font { .. } => div()
-                        .line_height(px(COLOR_ICON_SIZE))
-                        .child("A")
-                        .into_any_element(),
-                    ColorTool::Highlighter { .. } => {
-                        icon("highlighter", COLOR_ICON_SIZE).into_any_element()
-                    }
+                    ColorTool::Font { .. } => icon("font-color-glyph", COLOR_ICON_SIZE),
+                    ColorTool::Highlighter { .. } => icon("highlighter", COLOR_ICON_SIZE),
                     // Center the bucket with the paragraph icons without moving its swatch.
                     ColorTool::Shading { .. } => icon("paragraph-shading", COLOR_ICON_SIZE)
                         .mt(px(::ui::TOOL_ICON_SIZE - COLOR_ICON_SIZE))
-                        .top(px(1.5))
-                        .into_any_element(),
+                        .top(px(1.5)),
                 })
                 .child(div().my(px(1.)).w(px(14.)).h(px(3.)).squircle_frame(
                     px(1.),
