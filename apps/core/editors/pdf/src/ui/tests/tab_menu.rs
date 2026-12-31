@@ -45,6 +45,173 @@ fn choose(view: &mut VisualTestContext, selector: &'static str, keys: &str) {
 }
 
 #[gpui::test]
+fn sheets_open_save_and_reopen_in_the_shared_tab_strip(cx: &mut TestAppContext) {
+    let (editor, mut view) = workspace(cx);
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("Workbook.xlsx");
+    let sheet = OpenDocument::Office(0);
+    let send = |view: &mut VisualTestContext, command| {
+        view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(command, w, cx)));
+        view.run_until_parked();
+        view.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    send(&mut view, Command::New(FileFormat::Sheets));
+    view.update(|_, cx| {
+        let e = editor.read(cx);
+        assert_eq!(e.active_document(), Some(sheet));
+        assert_eq!(e.ordered_tabs().len(), 4);
+        assert_eq!(cx.windows().len(), 1);
+        assert!(e.tab_dirty(sheet).unwrap());
+    });
+    let workbook = view.debug_bounds("active-tab").unwrap();
+    let pdf = view.debug_bounds("pdf-document-1").unwrap();
+    let docs = view.debug_bounds("word-document-1").unwrap();
+    assert_eq!(workbook.top(), pdf.top());
+    assert_eq!(workbook.top(), docs.top());
+    assert!(view.debug_bounds("office-document-tab-strip").is_none());
+    let status = view.debug_bounds("sheets-status-bar").unwrap();
+    assert!(status.bottom() <= px(760.));
+    send(&mut view, Command::Home);
+    let back = view.update(|_, cx| editor.read(cx).home_back_command().unwrap());
+    send(&mut view, back);
+    assert!(view.debug_bounds("sheets-formula-bar").is_some());
+
+    send(&mut view, Command::CloseTabs(vec![sheet]));
+    view.update(|_, cx| {
+        assert!(matches!(
+            editor.read(cx).dialog.as_ref().map(|d| &d.form),
+            Some(Form::Close(_))
+        ))
+    });
+    send(&mut view, Command::Accept);
+    cx.simulate_new_path_selection(|_| None);
+    view.run_until_parked();
+    view.update(|_, cx| assert_eq!(editor.read(cx).tab_dirty(sheet), Some(true)));
+
+    send(&mut view, Command::CloseTabs(vec![sheet]));
+    send(&mut view, Command::Accept);
+    cx.simulate_new_path_selection(|_| Some(file.clone()));
+    view.run_until_parked();
+    view.update(|_, cx| assert!(editor.read(cx).tab_dirty(sheet).is_none()));
+    assert!(file.is_file());
+
+    send(&mut view, Command::OpenPaths(vec![file.clone(), file]));
+    view.update(|_, cx| {
+        let e = editor.read(cx);
+        assert_eq!(e.ordered_tabs().len(), 4);
+        assert_eq!(cx.windows().len(), 1);
+        assert_eq!(e.active_document(), Some(OpenDocument::Office(1)));
+        assert_eq!(e.tab_dirty(OpenDocument::Office(1)), Some(false));
+    });
+    assert!(view.debug_bounds("active-tab").is_some());
+    send(&mut view, Command::Switch(skaf_pdf_engine::DocId(1)));
+    assert!(view.debug_bounds("sheet-document-1").is_some());
+    assert!(view.debug_bounds("sheets-formula-bar").is_none());
+}
+
+#[gpui::test]
+fn slides_open_switch_and_save_in_the_shared_tab_strip(cx: &mut TestAppContext) {
+    let (editor, mut view) = workspace(cx);
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("Field Notes.pptx");
+    let slide = OpenDocument::Office(0);
+    let docs = view.update(|_, cx| editor.read(cx).active_document().unwrap());
+    let send = |view: &mut VisualTestContext, command| {
+        view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(command, w, cx)));
+        view.run_until_parked();
+        view.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    send(&mut view, Command::New(FileFormat::Slides));
+    view.update(|_, cx| {
+        let e = editor.read(cx);
+        assert_eq!(cx.windows().len(), 1);
+        assert_eq!(e.active_document(), Some(slide));
+        assert_eq!(slide.format(e), FileFormat::Slides);
+        assert_eq!(e.tab_dirty(slide), Some(true));
+    });
+    let active = view.debug_bounds("active-tab").unwrap();
+    assert_eq!(
+        active.top(),
+        view.debug_bounds("word-document-1").unwrap().top()
+    );
+    assert!(view.debug_bounds("slides-format-tools").is_some());
+    assert!(view.debug_bounds("office-document-tab-strip").is_none());
+
+    send(&mut view, docs.switch_command());
+    assert!(view.debug_bounds("word-paper").is_some());
+    send(&mut view, slide.switch_command());
+    assert!(view.debug_bounds("slides-format-tools").is_some());
+
+    send(&mut view, Command::CloseTabs(vec![slide]));
+    view.update(|_, cx| {
+        assert!(matches!(
+            editor.read(cx).dialog.as_ref().map(|d| &d.form),
+            Some(Form::Close(_))
+        ));
+    });
+    send(&mut view, Command::Accept);
+    cx.simulate_new_path_selection(|_| None);
+    view.run_until_parked();
+    view.update(|_, cx| assert_eq!(editor.read(cx).tab_dirty(slide), Some(true)));
+
+    send(&mut view, Command::CloseTabs(vec![slide]));
+    send(&mut view, Command::Accept);
+    cx.simulate_new_path_selection(|_| Some(file.clone()));
+    view.run_until_parked();
+    view.update(|_, cx| assert!(editor.read(cx).tab_dirty(slide).is_none()));
+    assert!(file.is_file());
+
+    send(&mut view, Command::OpenPaths(vec![file.clone(), file]));
+    view.update(|_, cx| {
+        let e = editor.read(cx);
+        assert_eq!(cx.windows().len(), 1);
+        assert_eq!(e.ordered_tabs().len(), 4);
+        assert_eq!(e.active_document(), Some(OpenDocument::Office(1)));
+        assert_eq!(e.tab_dirty(OpenDocument::Office(1)), Some(false));
+    });
+}
+
+#[test]
+fn capture_slides_tab() -> anyhow::Result<()> {
+    let Some(folder) = std::env::var_os("SKAF_SLIDES_TAB_SCREENSHOTS") else {
+        return Ok(());
+    };
+    let mut cx = gpui::HeadlessAppContext::with_platform(
+        gpui_platform::current_text_system(),
+        std::sync::Arc::new(::ui::SolarIcons),
+        gpui_platform::current_headless_renderer,
+    );
+    cx.update(|cx| {
+        ::ui::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let window = cx.open_window(size(px(1200.), px(760.)), |w, cx| {
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
+        cx.new(|cx| Root::new(view, w, cx))
+    })?;
+    for (name, command) in [
+        ("docs-tab.png", Command::New(FileFormat::Docs)),
+        ("slides-tab.png", Command::New(FileFormat::Slides)),
+        (
+            "slides-save-on-close.png",
+            Command::CloseTabs(vec![OpenDocument::Office(0)]),
+        ),
+        ("slides-close-canceled.png", Command::Dismiss),
+    ] {
+        cx.update_window(window.into(), |root, w, cx| {
+            let root = root.downcast::<Root>().unwrap();
+            let editor = root.read(cx).view().clone().downcast::<Editor>().unwrap();
+            editor.update(cx, |e, cx| e.dispatch(command, w, cx));
+        })?;
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))?;
+        cx.capture_screenshot(window.into())?
+            .save(std::path::Path::new(&folder).join(name))?;
+    }
+    Ok(())
+}
+
+#[gpui::test]
 fn pin_and_close_to_right_follow_visible_order_on_background_tabs(cx: &mut TestAppContext) {
     let (editor, mut view) = workspace(cx);
     choose(&mut view, "word-document-1", "down enter");

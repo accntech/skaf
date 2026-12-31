@@ -73,6 +73,16 @@ impl Editor {
             }
             return;
         }
+        if self.dialog.is_none() && self.active_office().is_some() {
+            if key == "tab" && !w.default_prevented() {
+                if ev.keystroke.modifiers.shift {
+                    w.focus_prev(cx);
+                } else {
+                    w.focus_next(cx);
+                }
+            }
+            return;
+        }
         if self.dialog.is_none()
             && key != "tab"
             && self
@@ -261,6 +271,9 @@ impl Editor {
 
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.exit_slideshow_fullscreen) && window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
         self.sync_studio_property_inputs(window, cx);
         self.sync_focus_toolbar_visibility(window, cx);
         let c = self.colors();
@@ -320,12 +333,22 @@ impl Render for Editor {
                 }
             }))
             .when(
-                self.combine_open() || (self.pdf_active().is_none() && self.word().is_none()),
+                self.combine_open()
+                    || (self.pdf_active().is_none()
+                        && self.word().is_none()
+                        && !self.presenting(cx)),
                 |s| s.child(self.titlebar(width, window, cx)),
             );
         root = self.menu_actions(root, window, cx);
         window.set_window_edited(self.dirty());
-        if let Some(transition) = docs_transition {
+        if let Some(id) = self.active_office().filter(|_| !self.combine_open()) {
+            if let Some(view) = self.office_body(id, px(width), window, cx) {
+                if let Some(tab) = self.office_tabs.get(&id) {
+                    window.set_window_title(&format!("{} — {APP_NAME}", tab.name));
+                }
+                root = root.child(col().flex_1().min_h_0().child(view));
+            }
+        } else if let Some(transition) = docs_transition {
             let chrome = transition.chrome;
             if chrome > 0. {
                 let titlebar = self.titlebar(width, window, cx);

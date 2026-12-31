@@ -93,6 +93,12 @@ fn editable_book(formula_type: &str) -> Vec<u8> {
             <sheets><sheet name="Income" sheetId="1" r:id="first"/>
             <sheet name="Output" sheetId="2" r:id="second"/>
             <sheet name="Untouched" sheetId="3" r:id="untouched"/></sheets>
+            <definedNames>
+                <definedName name="Totals">'Output'!$A$1:$B$4</definedName>
+                <definedName name="Local" localSheetId="0">$B$2</definedName>
+                <definedName name="Dynamic">OFFSET(Income!$A$1,0,0)</definedName>
+                <definedName name="Hidden" hidden="1">Income!$A$1</definedName>
+            </definedNames>
             <calcPr calcId="191029" calcMode="manual" fullCalcOnLoad="0" />
             </workbook>"#,
         ),
@@ -377,6 +383,126 @@ fn sessions_keep_positions_and_recalculate_atomic_edits() {
 }
 
 #[test]
+fn workbook_navigation_reads_static_names_and_searches_current_cells() {
+    let mut book = WorkbookSession::open(editable_book("").into()).unwrap();
+    assert_eq!(
+        book.named_ranges(),
+        [
+            NamedRange {
+                name: "Totals".to_owned(),
+                scope: None,
+                first_cell: (1, 0, 0),
+                last_cell: (1, 3, 1),
+            },
+            NamedRange {
+                name: "Local".to_owned(),
+                scope: Some(0),
+                first_cell: (0, 1, 1),
+                last_cell: (0, 1, 1),
+            },
+        ]
+    );
+    assert_eq!(
+        book.find_cells("income!a1*2", 10),
+        [((1, 0, 0), "Income!A1*2".to_owned())]
+    );
+    book.set_cell(0, 25, 3, CellValue::Text("Quarterly budget"))
+        .unwrap();
+    assert_eq!(
+        book.find_cells("BUDGET", 1),
+        [((0, 25, 3), "Quarterly budget".to_owned())]
+    );
+    book.set_cell(0, 25, 3, CellValue::Blank).unwrap();
+    assert!(book.find_cells("budget", 10).is_empty());
+}
+
+#[test]
+fn unrelated_new_sheet_edits_keep_saved_formula_results() {
+    let bytes = formula_book(
+        r#"<row r="1">
+            <c r="A1"><f>UNKNOWN('Income'!A1)</f><v>88</v></c>
+            <c r="B1"><f>A1+1</f><v>89</v></c>
+            <c r="C1"><f>SUM(A:A)</f><v>88</v></c>
+        </row>"#,
+    );
+    let mut book = WorkbookSession::open(bytes.into()).unwrap();
+    let sheet = book.add_sheet().unwrap();
+    book.set_cell(
+        sheet,
+        0,
+        0,
+        CellValue::Text("Edit in an appended worksheet"),
+    )
+    .unwrap();
+    for (column, expected) in ["88", "89", "88"].into_iter().enumerate() {
+        let cell = book.cell(1, 0, column as u32).unwrap();
+        assert_eq!(cell.state, CellState::Cached);
+        assert_eq!(cell.value.unwrap().text, expected);
+    }
+    let reopened = WorkbookSession::open(book.save_bytes().unwrap().into()).unwrap();
+    assert_eq!(reopened.cell(1, 0, 1).unwrap().value.unwrap().text, "89");
+    assert_eq!(reopened.cell(1, 0, 2).unwrap().value.unwrap().text, "88");
+
+    book.set_cell(0, 0, 0, CellValue::Number(7.)).unwrap();
+    assert_eq!(book.cell(1, 0, 0).unwrap().state, CellState::Stale);
+    assert_eq!(book.cell(1, 0, 1).unwrap().state, CellState::Stale);
+}
+
+#[test]
+fn authored_formulas_follow_dependencies_and_survive_save_and_reopen() {
+    let mut book = WorkbookSession::open(editable_book("").into()).unwrap();
+    let scratch = book.add_sheet().unwrap();
+    let formula = format!("{}!A1*2", book.sheet_names()[scratch]);
+    book.edit_cell(scratch, 0, 0, CellValue::Formula("=1+2"))
+        .unwrap();
+    book.edit_cell(1, 0, 0, CellValue::Formula(&formula))
+        .unwrap();
+    book.edit_cell(scratch, 0, 1, CellValue::Formula("=Output!A1+1"))
+        .unwrap();
+    let read = |book: &WorkbookSession, sheet, col| book.cell(sheet, 0, col).unwrap();
+    assert_eq!(read(&book, scratch, 1).value.unwrap().text, "7");
+    book.edit_cell(scratch, 0, 0, CellValue::Formula("=4+5"))
+        .unwrap();
+    assert_eq!(read(&book, scratch, 1).value.unwrap().text, "19");
+    assert_eq!(
+        book.formula_positions().collect::<Vec<_>>(),
+        [(1, 0, 0), (scratch, 0, 0), (scratch, 0, 1)]
+    );
+    let mut reopened = WorkbookSession::open(book.save_bytes().unwrap().into()).unwrap();
+    assert_eq!(read(&reopened, scratch, 1).saved.unwrap().text, "19");
+    assert_eq!(
+        read(&reopened, 1, 0).formula.as_deref(),
+        Some(formula.as_str())
+    );
+    assert!(
+        reopened
+            .edit_cell(scratch, 0, 0, CellValue::Formula("=1+"))
+            .is_err()
+    );
+    assert_eq!(read(&reopened, scratch, 0).value.unwrap().text, "9");
+    reopened.edit_cell(scratch, 0, 0, CellValue::Blank).unwrap();
+    assert!(read(&reopened, scratch, 0).formula.is_none());
+    assert_eq!(read(&reopened, scratch, 1).value.unwrap().text, "1");
+    let saved = WorkbookSession::open(reopened.save_bytes().unwrap().into()).unwrap();
+    assert!(read(&saved, scratch, 0).formula.is_none());
+    assert_eq!(read(&saved, scratch, 1).value.unwrap().text, "1");
+}
+
+#[test]
+fn formulas_calculate_through_sheet_local_names() {
+    let bytes = formula_book(
+        r#"<row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c>
+            <c r="C1"><f>SUM(Totals)+'Income'!Local</f><v>0</v></c></row>
+            <row r="2"><c r="B2"><v>3</v></c></row>"#,
+    );
+    let mut book = WorkbookSession::open(bytes.into()).unwrap();
+    book.set_cell(0, 1, 1, CellValue::Number(4.)).unwrap();
+    assert_eq!(book.cell(1, 0, 2).unwrap().value.unwrap().text, "10");
+    book.set_cell(1, 1, 1, CellValue::Number(8.)).unwrap();
+    assert_eq!(book.cell(1, 0, 2).unwrap().value.unwrap().text, "15");
+}
+
+#[test]
 fn large_sparse_session_recalculates_only_the_edited_branch() {
     use std::fmt::Write as _;
     let mut body = String::new();
@@ -484,4 +610,452 @@ fn branches_skip_unused_cycles_and_subtotals_skip_nested_results() {
     for (c, value) in [(1, "7"), (2, "10"), (3, "6"), (4, "TRUE")] {
         assert_eq!(book.cell(1, 0, c).unwrap().value.unwrap().text, value);
     }
+}
+
+#[test]
+fn parses_styles_formats_layout_merges_and_comments() {
+    use crate::{BorderStyle, HorizontalAlign, VerticalAlign};
+
+    let mut package = Writer::new();
+    for (name, part) in [
+        (
+            "_rels/.rels",
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+            </Relationships>"#,
+        ),
+        (
+            "[Content_Types].xml",
+            r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+                <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+                <Default Extension="xml" ContentType="application/xml"/>
+                <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+                <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+                <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+                <Override PartName="/xl/comments1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml"/>
+            </Types>"#,
+        ),
+        (
+            "xl/workbook.xml",
+            r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                <sheets><sheet name="SFP" sheetId="1" r:id="rId1"/></sheets>
+            </workbook>"#,
+        ),
+        (
+            "xl/_rels/workbook.xml.rels",
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+                <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+            </Relationships>"#,
+        ),
+        (
+            "xl/styles.xml",
+            r###"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                <numFmts count="2">
+                    <numFmt numFmtId="164" formatCode="#,##0;(#,##0);&quot;-&quot;"/>
+                    <numFmt numFmtId="165" formatCode="[$₱-3409]#,##0.00;[Red]([$₱-3409]#,##0.00);&quot;-&quot;"/>
+                </numFmts>
+                <fonts count="2">
+                    <font><sz val="10"/><name val="Times New Roman"/></font>
+                    <font><b/><i/><sz val="12"/><color rgb="FF1F4E79"/><name val="Times New Roman"/></font>
+                </fonts>
+                <fills count="3">
+                    <fill><patternFill patternType="none"/></fill>
+                    <fill><patternFill patternType="gray125"/></fill>
+                    <fill><patternFill patternType="solid"><fgColor rgb="FFF2F2F2"/></patternFill></fill>
+                </fills>
+                <borders count="2">
+                    <border><left/><right/><top/><bottom/></border>
+                    <border><top style="thin"/><bottom style="double"><color rgb="FF000000"/></bottom></border>
+                </borders>
+                <cellXfs count="4">
+                    <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
+                    <xf numFmtId="0" fontId="1" fillId="2" borderId="0" applyFont="1" applyFill="1" applyAlignment="1">
+                        <alignment horizontal="center" vertical="center" wrapText="1"/>
+                    </xf>
+                    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyBorder="1"/>
+                    <xf numFmtId="165" fontId="0" fillId="0" borderId="0" applyNumberFormat="1"/>
+                </cellXfs>
+            </styleSheet>"###,
+        ),
+        (
+            "xl/worksheets/_rels/sheet1.xml.rels",
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments1.xml"/>
+            </Relationships>"#,
+        ),
+        (
+            "xl/comments1.xml",
+            r#"<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                <commentList><comment ref="C2"><text><t>Verified balance</t></text></comment></commentList>
+            </comments>"#,
+        ),
+        (
+            "xl/worksheets/sheet1.xml",
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                <sheetPr><tabColor rgb="FF107C41"/></sheetPr>
+                <sheetViews><sheetView tabSelected="1" showGridLines="0"/></sheetViews>
+                <sheetFormatPr defaultColWidth="10" defaultRowHeight="15"/>
+                <cols><col min="1" max="1" width="30" customWidth="1"/><col min="4" max="4" hidden="1"/></cols>
+                <sheetData>
+                    <row r="1" ht="24" customHeight="1">
+                        <c r="A1" s="1" t="inlineStr"><is><t>ASSETS</t></is></c>
+                    </row>
+                    <row r="2">
+                        <c r="A2" s="2"/>
+                        <c r="B2" s="2"><v>0</v></c>
+                        <c r="C2" s="2"><v>144875740</v></c>
+                        <c r="E2" s="3"><v>-1250.5</v></c>
+                    </row>
+                </sheetData>
+                <mergeCells count="1"><mergeCell ref="A1:C1"/></mergeCells>
+            </worksheet>"#,
+        ),
+    ] {
+        package
+            .add(name, part.as_bytes(), Compression::Stored)
+            .unwrap();
+    }
+    let bytes = package.finish().unwrap();
+    let mut book = WorkbookSession::open(bytes.into()).unwrap();
+
+    let layout = book.sheet_layout(0).unwrap();
+    assert!(!layout.show_gridlines);
+    assert_eq!(layout.tab_color, Some(0x107C41));
+    assert_eq!(layout.col_width_px(0), 210.0);
+    assert_eq!(layout.col_width_px(3), 0.0);
+    assert_eq!(layout.row_height_px(0), 32.0);
+    assert_eq!(layout.merges.len(), 1);
+    assert_eq!(layout.merge_at(0, 1).unwrap().first_col, 0);
+    assert_eq!(layout.merge_at(0, 1).unwrap().last_col, 2);
+    assert_eq!(book.cell_comment(0, 1, 2), Some("Verified balance"));
+
+    let header_style = book.cell_style(0, 0, 0).unwrap();
+    assert_eq!(header_style.font.family.as_deref(), Some("Times New Roman"));
+    assert!(header_style.font.bold && header_style.font.italic);
+    assert_eq!(header_style.font.color, Some(0x1F4E79));
+    assert_eq!(header_style.fill, Some(0xF2F2F2));
+    assert_eq!(header_style.alignment.horizontal, HorizontalAlign::Center);
+    assert_eq!(header_style.alignment.vertical, VerticalAlign::Center);
+    assert!(header_style.alignment.wrap_text);
+
+    // Styled empty cell A2 preserves its accounting borders.
+    let empty_styled = book.cell_style(0, 1, 0).unwrap();
+    assert_eq!(empty_styled.borders.top.unwrap().style, BorderStyle::Thin);
+    assert_eq!(
+        empty_styled.borders.bottom.unwrap().style,
+        BorderStyle::Double
+    );
+    assert!(book.formatted_cell(0, 1, 0).unwrap().is_none());
+
+    // Accounting zero dash, grouped thousands, and red negative currency.
+    assert_eq!(book.formatted_cell(0, 1, 1).unwrap().unwrap().text, "-");
+    assert_eq!(
+        book.formatted_cell(0, 1, 2).unwrap().unwrap().text,
+        "144,875,740"
+    );
+    let neg = book.formatted_cell(0, 1, 4).unwrap().unwrap();
+    assert_eq!(neg.text, "(₱1,250.50)");
+    assert_eq!(neg.format_color, Some(0xCC0000));
+
+    let accounting = book.cell_style(0, 1, 0).unwrap().clone();
+    assert!(book.format_cells(0, (0, 0), (0, 1), |style| style.font.bold = false).is_err());
+    assert!(book.cell_style(0, 0, 0).unwrap().font.bold);
+    book.format_cells(0, (1, 0), (1, 2), |style| style.font.bold = true).unwrap();
+    let reopened = WorkbookSession::open(book.save_bytes().unwrap().into()).unwrap();
+    let style = reopened.cell_style(0, 1, 0).unwrap();
+    assert!(style.font.bold);
+    assert_eq!(style.borders, accounting.borders);
+    assert_eq!(style.num_fmt, accounting.num_fmt);
+    assert_eq!(reopened.formatted_cell(0, 1, 2).unwrap().unwrap().text, "144,875,740");
+
+    let mut commented = reopened;
+    commented.edit_cell(0, 1, 2, CellValue::Blank).unwrap();
+    let across = CellMerge { first_row: 1, first_col: 1, last_row: 2, last_col: 2 };
+    assert!(matches!(
+        commented.validate_merge(0, across, MergeMode::Across),
+        Err(Error::MergeBlocked(cell)) if cell == "C2"
+    ));
+}
+
+#[test]
+fn formats_formulas_and_blank_cells_in_a_workbook_without_styles() -> Result<(), crate::Error> {
+    use crate::{BorderEdge, BorderStyle, HorizontalAlign, VerticalAlign};
+
+    let mut book = WorkbookSession::open(crate::new_workbook()?.into())?;
+    book.edit_cell(0, 0, 0, CellValue::Formula("(2+3)/100"))?;
+    let before = book.clone();
+    assert!(book.format_cells(0, (0, 0), (0, 1), |style| {
+        style.font.family = Some("Times New Roman".to_owned());
+        style.font.size_pt = Some(16.);
+        style.font.underline = true;
+        style.font.color = Some(0xff0000);
+        style.set_builtin_number_format(9);
+        style.fill = Some(0xffff00);
+        style.alignment.horizontal = HorizontalAlign::Center;
+        style.alignment.vertical = VerticalAlign::Top;
+        style.alignment.wrap_text = true;
+        style.borders.left = Some(BorderEdge { style: BorderStyle::Thin, color: None });
+    })?);
+    assert!(before.cell_style(0, 0, 0).is_none());
+    assert!(!book.format_cells(0, (0, 0), (0, 1), |style| style.font.underline = true)?);
+    let expected = book.cell_style(0, 0, 0).unwrap();
+    let base = WorkbookSession::open(book.save_recovery_base()?.into())?;
+    assert_eq!(base.cell_style(0, 0, 0), Some(expected));
+    assert!(base.cell(0, 0, 0)?.formula.is_none());
+    let reopened = WorkbookSession::open(book.save_bytes()?.into())?;
+    assert_eq!(reopened.cell_style(0, 0, 0), Some(expected));
+    assert_eq!(reopened.cell_style(0, 0, 1), Some(expected));
+    assert!(reopened.cell(0, 0, 1)?.value.is_none());
+    let formula = reopened.cell(0, 0, 0)?;
+    assert_eq!(formula.formula.as_deref(), Some("(2+3)/100"));
+    assert_eq!(formula.value.unwrap().text, "0.05");
+    assert_eq!(reopened.formatted_cell(0, 0, 0)?.unwrap().text, "5%");
+    Ok(())
+}
+
+#[test]
+fn custom_number_formats_round_trip_reuse_ids_and_keep_values() -> Result<(), Error> {
+    const CURRENCY: &str = r#"[$₱-3409]#,##0.000;[Red]([$₱-3409]#,##0.000)"#;
+    const PERCENT: &str = "0.000%";
+    const FRACTION: &str = "# ?/8";
+
+    let mut book = WorkbookSession::open(new_workbook()?.into())?;
+    book.edit_cell(0, 0, 0, CellValue::Number(-1234.5))?;
+    book.edit_cell(0, 0, 1, CellValue::Formula("1/8"))?;
+    let preview = book.preview_number_format(0, 0, 0, CURRENCY).unwrap();
+    assert_eq!(preview.text, "(₱1,234.500)");
+    assert_eq!(preview.format_color, Some(0xcc0000));
+    assert_eq!(book.preview_number_format(0, 0, 1, PERCENT).unwrap().text, "12.500%");
+    assert_eq!(book.preview_number_format(0, 1, 0, PERCENT), None);
+    book.format_cells(0, (0, 0), (1, 0), |style| {
+        style.font.bold = true;
+        style.set_number_format(CURRENCY);
+    })?;
+    book.format_cells(0, (0, 1), (0, 1), |style| style.set_number_format(PERCENT))?;
+    assert_eq!(book.custom_number_formats(), [CURRENCY, PERCENT]);
+    assert!(book.format_cells(0, (0, 0), (1, 0), |style| style.set_number_format(r#"0"oops"#)).is_err());
+
+    let mut restored = WorkbookSession::open(book.save_bytes()?.into())?;
+    let first = restored.resolved_cell_style(0, 0, 0).unwrap();
+    let currency_id = first.num_fmt_id;
+    let percent_id = restored.resolved_cell_style(0, 0, 1).unwrap().num_fmt_id;
+    assert!(currency_id >= 164 && percent_id >= 164 && currency_id != percent_id);
+    assert_eq!(restored.resolved_cell_style(0, 1, 0).unwrap().num_fmt_id, currency_id);
+    assert!(first.font.bold);
+    assert_eq!(restored.cell(0, 0, 0)?.value.unwrap().text, "-1234.5");
+    let formula = restored.cell(0, 0, 1)?;
+    assert_eq!(formula.formula.as_deref(), Some("1/8"));
+    assert_eq!(formula.value.unwrap().text, "0.125");
+    assert_eq!(restored.formatted_cell(0, 0, 0)?.unwrap().text, "(₱1,234.500)");
+    assert_eq!(restored.formatted_cell(0, 0, 1)?.unwrap().text, "12.500%");
+
+    restored.format_cells(0, (1, 1), (1, 1), |style| style.set_number_format(CURRENCY))?;
+    restored.format_cells(0, (0, 1), (0, 1), |style| style.set_number_format(FRACTION))?;
+    let restored = WorkbookSession::open(restored.save_bytes()?.into())?;
+    assert_eq!(restored.custom_number_formats(), [CURRENCY, PERCENT, FRACTION]);
+    assert_eq!(restored.resolved_cell_style(0, 1, 1).unwrap().num_fmt_id, currency_id);
+    let fraction = restored.resolved_cell_style(0, 0, 1).unwrap();
+    assert!(fraction.num_fmt_id >= 164 && ![currency_id, percent_id].contains(&fraction.num_fmt_id));
+    assert_eq!(restored.formatted_cell(0, 0, 1)?.unwrap().text.trim(), "1/8");
+    Ok(())
+}
+
+#[test]
+fn xlsx_round_trips_cell_orientation_and_indent() -> Result<(), Error> {
+    let mut book = WorkbookSession::open(new_workbook()?.into())?;
+    let orientations = [
+        (TextOrientation::Degrees(45), 45),
+        (TextOrientation::Degrees(-45), 135),
+        (TextOrientation::Vertical, 255),
+        (TextOrientation::Degrees(90), 90),
+        (TextOrientation::Degrees(-90), 180),
+        (TextOrientation::Degrees(1), 1),
+        (TextOrientation::Degrees(-1), 91),
+    ];
+    for (column, (orientation, _)) in orientations.into_iter().enumerate() {
+        let cell = (0, column as u32);
+        book.format_cells(0, cell, cell, |style| {
+            style.alignment.orientation = orientation;
+            style.alignment.set_indent(20);
+            style.alignment.wrap_text = true;
+        })?;
+    }
+    assert!(book.format_cells(0, (0, 0), (0, 1), |style| {
+        style.alignment.orientation = TextOrientation::Degrees(91);
+    }).is_err());
+    let bytes = book.save_bytes()?;
+    let limits = opc::Limits::new(100, 1 << 20, 1 << 20);
+    let mut package = opc::LazyPackage::open(&bytes, &limits)?;
+    let styles = package.read("xl/styles.xml")?.unwrap();
+    let styles = std::str::from_utf8(&styles).unwrap();
+    let mut reopened = WorkbookSession::open(bytes.clone().into())?;
+    for (column, (orientation, rotation)) in orientations.into_iter().enumerate() {
+        let alignment = reopened.resolved_cell_style(0, 0, column as u32).unwrap().alignment;
+        assert_eq!(alignment.orientation, orientation);
+        assert_eq!(alignment.indent, 20);
+        assert_eq!(alignment.horizontal, HorizontalAlign::Left);
+        assert!(alignment.wrap_text);
+        assert!(styles.contains(&format!(r#"textRotation="{rotation}""#)));
+    }
+    reopened.format_cells(0, (0, 0), (0, 0), |style| {
+        style.alignment.orientation = TextOrientation::default();
+    })?;
+    let reopened = WorkbookSession::open(reopened.save_bytes()?.into())?;
+    let alignment = reopened.resolved_cell_style(0, 0, 0).unwrap().alignment;
+    assert_eq!(alignment.orientation, TextOrientation::default());
+    assert_eq!(alignment.indent, 20);
+    assert!(alignment.wrap_text);
+    Ok(())
+}
+
+#[test]
+fn merge_and_center_round_trips_without_hiding_cell_contents() -> Result<(), crate::Error> {
+    use crate::{CellMerge, CellState, HorizontalAlign};
+
+    let mut initial = WorkbookSession::open(crate::new_workbook()?.into())?;
+    initial.edit_cell(0, 0, 0, CellValue::Formula("2+3"))?;
+    initial.edit_cell(0, 0, 1, CellValue::Text("Keep this"))?;
+    let mut book = WorkbookSession::open(initial.save_bytes()?.into())?;
+    let merge = CellMerge { first_row: 0, first_col: 0, last_row: 0, last_col: 2 };
+    assert!(matches!(
+        book.validate_merge_and_center(0, merge),
+        Err(crate::Error::MergeBlocked(cell)) if cell == "B1"
+    ));
+    assert!(book.merge_and_center(0, merge).is_err());
+    assert!(book.sheet_layout(0).unwrap().merges.is_empty());
+    assert_eq!(book.cell(0, 0, 1)?.value.unwrap().text, "Keep this");
+    book.edit_cell(0, 0, 1, CellValue::Blank)?;
+    book.merge_and_center(0, merge)?;
+    assert_eq!(book.sheet_layout(0).unwrap().merge_at(0, 2), Some(merge));
+    assert!(!book.can_edit_cell(0, 0, 1));
+    assert_eq!(book.resolved_cell_style(0, 0, 0).unwrap().alignment.horizontal, HorizontalAlign::Center);
+    let overlap = CellMerge { first_row: 0, first_col: 2, last_row: 0, last_col: 3 };
+    assert!(book.merge_and_center(0, overlap).is_err());
+    let new_sheet = book.add_sheet()?;
+    book.merge_and_center(new_sheet, merge)?;
+    let recovery = WorkbookSession::open(book.save_recovery_base()?.into())?;
+    assert_eq!(recovery.cell(0, 0, 1)?.state, CellState::Blank);
+    assert_eq!(recovery.sheet_layout(0).unwrap().merge_at(0, 2), Some(merge));
+    let mut reopened = WorkbookSession::open(book.save_bytes()?.into())?;
+    assert_eq!(reopened.cell(0, 0, 0)?.formula.as_deref(), Some("2+3"));
+    assert_eq!(reopened.sheet_layout(new_sheet).unwrap().merge_at(0, 2), Some(merge));
+    reopened.unmerge_cells(0, merge)?;
+    reopened.edit_cell(0, 0, 1, CellValue::Text("Separate again"))?;
+    let reopened = WorkbookSession::open(reopened.save_bytes()?.into())?;
+    assert!(reopened.sheet_layout(0).unwrap().merges.is_empty());
+    assert_eq!(reopened.cell(0, 0, 1)?.value.unwrap().text, "Separate again");
+    Ok(())
+}
+
+#[test]
+fn merge_across_keeps_each_row_and_unmerge_selection_preserves_other_merges() -> Result<(), Error> {
+    let mut book = WorkbookSession::open(new_workbook()?.into())?;
+    let selection = CellMerge { first_row: 0, first_col: 0, last_row: 1, last_col: 2 };
+    book.edit_cell(0, 0, 0, CellValue::Text("First row"))?;
+    book.edit_cell(0, 1, 0, CellValue::Formula("2+3"))?;
+    book.edit_cell(0, 1, 2, CellValue::Text("Second row warning"))?;
+    for (row, alignment) in [(0, HorizontalAlign::Left), (1, HorizontalAlign::Right)] {
+        book.format_cells(0, (row, 0), (row, 0), |style| {
+            style.alignment.horizontal = alignment;
+        })?;
+    }
+
+    assert!(matches!(
+        book.merge_cells(0, selection, MergeMode::Across),
+        Err(Error::MergeBlocked(cell)) if cell == "C2"
+    ));
+    assert!(book.sheet_layout(0).unwrap().merges.is_empty());
+    book.edit_cell(0, 1, 2, CellValue::Blank)?;
+    assert!(matches!(
+        book.validate_merge(0, selection, MergeMode::Cells),
+        Err(Error::MergeBlocked(cell)) if cell == "A2"
+    ));
+    assert!(book.validate_merge(0, CellMerge { last_col: 0, ..selection }, MergeMode::Across).is_err());
+    book.merge_cells(0, selection, MergeMode::Across)?;
+
+    let separate = CellMerge { first_row: 3, first_col: 0, last_row: 4, last_col: 1 };
+    book.format_cells(0, (3, 0), (3, 0), |style| style.alignment.horizontal = HorizontalAlign::Right)?;
+    book.merge_cells(0, separate, MergeMode::Cells)?;
+    let mut reopened = WorkbookSession::open(book.save_bytes()?.into())?;
+    let layout = reopened.sheet_layout(0).unwrap();
+    for row in 0..=1 {
+        assert_eq!(layout.merge_at(row, 2), Some(CellMerge { first_row: row, last_row: row, ..selection }));
+    }
+    assert_eq!(layout.merge_at(4, 1), Some(separate));
+    for (row, alignment) in [(0, HorizontalAlign::Left), (1, HorizontalAlign::Right), (3, HorizontalAlign::Right)] {
+        assert_eq!(reopened.resolved_cell_style(0, row, 0).unwrap().alignment.horizontal, alignment);
+    }
+    assert_eq!(reopened.cell(0, 0, 0)?.value.unwrap().text, "First row");
+    assert_eq!(reopened.cell(0, 1, 0)?.formula.as_deref(), Some("2+3"));
+
+    let followers = CellMerge { first_col: 1, last_col: 1, ..selection };
+    reopened.validate_unmerge_selection(0, followers)?;
+    reopened.unmerge_selection(0, followers)?;
+    assert!(reopened.validate_unmerge_selection(0, followers).is_err());
+    let reopened = WorkbookSession::open(reopened.save_bytes()?.into())?;
+    let layout = reopened.sheet_layout(0).unwrap();
+    assert_eq!(layout.merges, [separate]);
+    assert!(layout.merge_at(1, 1).is_none());
+    assert_eq!(layout.merge_at(4, 1), Some(separate));
+    assert_eq!(reopened.resolved_cell_style(0, 1, 0).unwrap().alignment.horizontal, HorizontalAlign::Right);
+    Ok(())
+}
+
+#[test]
+fn range_formatting_targets_whole_merges_once() -> Result<(), crate::Error> {
+    use crate::CellMerge;
+    use std::cell::Cell;
+
+    let mut book = WorkbookSession::open(crate::new_workbook()?.into())?;
+    book.merge_and_center(0, CellMerge {
+        first_row: 0,
+        first_col: 1,
+        last_row: 0,
+        last_col: 2,
+    })?;
+    book.format_cells(0, (0, 1), (0, 1), |style| style.font.size_pt = Some(11.))?;
+    book.format_cells(0, (0, 3), (0, 3), |style| style.font.size_pt = Some(16.))?;
+    let calls = Cell::new(0);
+    let update = |style: &mut crate::CellStyle| {
+        calls.set(calls.get() + 1);
+        style.font.size_pt = style.font.size_pt.map(|size| size + 1.);
+        style.font.bold = true;
+    };
+    assert!(book.format_cells(0, (0, 0), (0, 1), update).is_err());
+    assert!(book.format_cells(0, (0, 2), (0, 3), update).is_err());
+    assert_eq!(calls.get(), 0);
+    assert!(book.resolved_cell_style(0, 0, 0).is_none());
+    assert!(book.format_cells(0, (0, 1), (0, 3), update)?);
+    assert_eq!(calls.get(), 2);
+    let sizes = book.range_cell_styles(0, (0, 1), (0, 3))?
+        .map(|style| style.and_then(|style| style.font.size_pt))
+        .collect::<Vec<_>>();
+    assert_eq!(sizes, [Some(12.), Some(17.)]);
+
+    let reopened = WorkbookSession::open(book.save_bytes()?.into())?;
+    assert_eq!(reopened.cell_style(0, 0, 1).unwrap().font.size_pt, Some(12.));
+    assert!(reopened.cell_style(0, 0, 2).is_none());
+    assert_eq!(reopened.cell_style(0, 0, 3).unwrap().font.size_pt, Some(17.));
+    Ok(())
+}
+
+#[test]
+fn add_sheet_edits_and_round_trips_on_save() {
+    let bytes = crate::new_workbook().unwrap();
+    let mut book = WorkbookSession::open(bytes.into()).unwrap();
+    assert_eq!(book.sheet_names(), ["Sheet1"]);
+    let new_idx = book.add_sheet().unwrap();
+    assert_eq!(new_idx, 1);
+    assert_eq!(book.sheet_names(), ["Sheet1", "Sheet2"]);
+    assert!(book.has_cell_grid(1));
+    book.set_cell(1, 0, 0, CellValue::Text("New tab cell"))
+        .unwrap();
+    let saved = book.save_bytes().unwrap();
+    let reopened = WorkbookSession::open(saved.into()).unwrap();
+    assert_eq!(reopened.sheet_names(), ["Sheet1", "Sheet2"]);
+    assert_eq!(
+        reopened.cell(1, 0, 0).unwrap().value.unwrap().text,
+        "New tab cell"
+    );
 }

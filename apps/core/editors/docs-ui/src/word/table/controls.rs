@@ -285,7 +285,7 @@ impl WordTab {
                         ))
                 }),
             },
-            menu: Box::new(move |menu, state| {
+            menu: Box::new(move |menu, state, _, _| {
                 let item = |label: &'static str, symbol: &'static str, apply: flyout::Action| {
                     flyout::item(
                         state,

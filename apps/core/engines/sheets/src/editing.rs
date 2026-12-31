@@ -1,13 +1,17 @@
 use std::collections::{BTreeMap, HashSet};
 
 use opc::{LazyPackage, Limits};
-use xml_tree::{Canonical, Doctype, El, Node, Options};
+use xml_tree::{Canonical, Doctype, El, Local, Node, Options};
 
 use crate::{Error, MAX_WORKBOOK_BYTES, Workbook};
+use style::CellStyle;
+use style_writer::{STYLES_TYPE, StyleWriter, starter_styles};
 
 mod formula;
 mod grid;
 pub mod session;
+pub mod style;
+mod style_writer;
 
 const PACKAGE_LIMITS: Limits = Limits::new(20_000, 32 << 20, 256 << 20);
 const MAX_EDIT_BYTES: usize = 8 << 20;
@@ -29,20 +33,46 @@ const NAMES: Canonical<'static> = Canonical::new(&[
 ]);
 
 type Coord = (u32, u32);
-type CellEdits = BTreeMap<Coord, StoredValue>;
+type CellEdits = BTreeMap<Coord, SavedCell>;
+
+#[derive(Default)]
+struct SavedCell {
+    value: Option<StoredValue>,
+    style: Option<u32>,
+}
+
+/// Copy an A1 formula between zero-based (row, column) positions. Relative
+/// references shift with the copy, while absolute reference parts stay fixed.
+/// Reference parts shifted beyond the worksheet grid become `#REF!`.
+pub fn translate_formula(
+    formula: &str,
+    (source_row, source_column): (u32, u32),
+    (target_row, target_column): (u32, u32),
+) -> Result<String, Error> {
+    grid::coordinate(source_row, source_column)?;
+    grid::coordinate(target_row, target_column)?;
+    formula::shared::translate(
+        formula,
+        i64::from(target_row) - i64::from(source_row),
+        i64::from(target_column) - i64::from(source_column),
+    )
+    .ok_or(Error::Edit("The formula could not be copied."))
+}
 
 struct SharedStrings {
     root: El,
     indices: Vec<usize>,
 }
 
-/// A literal cell value. Text is stored as text, including any leading '='.
+/// A cell edit. Text is stored as text, including any leading '='.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CellValue<'a> {
     Text(&'a str),
     Number(f64),
     Boolean(bool),
     Blank,
+    /// An Excel formula, with or without its leading '='.
+    Formula(&'a str),
 }
 
 /// The literal type to use when editing an existing worksheet cell.
@@ -67,6 +97,7 @@ enum StoredValue {
     Number(f64),
     Boolean(bool),
     Blank,
+    Formula(String),
 }
 
 impl StoredValue {
@@ -83,12 +114,23 @@ impl StoredValue {
             CellValue::Number(_) => Err(Error::Edit("Cell numbers must be finite.")),
             CellValue::Boolean(b) => Ok(Self::Boolean(b)),
             CellValue::Blank => Ok(Self::Blank),
+            CellValue::Formula(source) => {
+                let source = source.trim();
+                let source = source.strip_prefix('=').unwrap_or(source).trim();
+                if source.is_empty()
+                    || source.len() > 8192
+                    || !source.chars().all(xml_tree::is_xml_char)
+                {
+                    return Err(Error::Edit("Enter a formula of up to 8,192 bytes."));
+                }
+                Ok(Self::Formula(source.to_owned()))
+            }
         }
     }
 
     fn text_bytes(&self) -> usize {
         match self {
-            Self::Text(text) => text.len(),
+            Self::Text(text) | Self::Formula(text) => text.len(),
             _ => 0,
         }
     }
@@ -98,7 +140,7 @@ impl StoredValue {
             Self::Text(text) => Some(text.clone()),
             Self::Number(n) => Some(n.to_string()),
             Self::Boolean(b) => Some(if *b { "TRUE" } else { "FALSE" }.to_owned()),
-            Self::Blank => None,
+            Self::Blank | Self::Formula(_) => None,
         }
     }
 }
@@ -186,6 +228,9 @@ struct Parts {
     extension: &'static str,
     sheets: Vec<Option<String>>,
     shared_strings: Option<String>,
+    styles: Option<String>,
+    theme: Option<String>,
+    named_ranges: Vec<session::NamedRange>,
 }
 
 impl Parts {
@@ -262,6 +307,50 @@ impl Parts {
                 part_name(&package, &rel.target).ok_or(Error::Edit("Shared strings are missing."))
             })
             .transpose()?;
+        let styles = relations
+            .list
+            .iter()
+            .find(|rel| rel.kind() == "styles" && !rel.external)
+            .and_then(|rel| part_name(&package, &rel.target));
+        let theme = relations
+            .list
+            .iter()
+            .find(|rel| rel.kind() == "theme" && !rel.external)
+            .and_then(|rel| part_name(&package, &rel.target));
+        let named_ranges = book
+            .child("x:definedNames")
+            .into_iter()
+            .flat_map(|names| names.children("x:definedName"))
+            .filter_map(|entry| {
+                let name = entry.attr("name")?;
+                if matches!(entry.attr("hidden"), Some("1" | "true")) || name.starts_with("_xlnm.")
+                {
+                    return None;
+                }
+                let scope = match entry.attr("localSheetId") {
+                    Some(index) => Some(index.parse::<usize>().ok()?),
+                    None => None,
+                };
+                let expression = entry.deep_text();
+                let reference = expression.trim().trim_start_matches('=');
+                if !reference.contains('!') && scope.is_none() {
+                    return None;
+                }
+                let (first_cell, height, width) =
+                    formula::direct_reference(reference, scope.unwrap_or(0), &workbook.names)?;
+                sheets.get(first_cell.0)?.as_ref()?;
+                Some(session::NamedRange {
+                    name: name.to_owned(),
+                    scope,
+                    first_cell,
+                    last_cell: (
+                        first_cell.0,
+                        first_cell.1 + height as u32 - 1,
+                        first_cell.2 + width as u32 - 1,
+                    ),
+                })
+            })
+            .collect();
         Ok(Self {
             date_1904: matches!(
                 book.child("x:workbookPr").and_then(|e| e.attr("date1904")),
@@ -271,38 +360,251 @@ impl Parts {
             extension,
             sheets,
             shared_strings,
+            styles,
+            theme,
+            named_ranges,
         })
     }
 
-    fn save(
+    fn save<'a>(
         &self,
         bytes: &[u8],
-        changes: &BTreeMap<usize, CellEdits>,
+        mut changes: BTreeMap<usize, CellEdits>,
+        styles: impl Iterator<Item = (formula::Address, u32, Option<&'a CellStyle>, &'a CellStyle)>,
+        layouts: &BTreeMap<usize, std::sync::Arc<style::SheetLayout>>,
+        added_sheets: &[String],
+        refresh_formulas: bool,
         result: impl Fn(formula::Address) -> Option<formula::Scalar>,
     ) -> Result<Vec<u8>, Error> {
         let mut package = LazyPackage::open(bytes, &PACKAGE_LIMITS)?;
         let mut replacements = BTreeMap::new();
+        let mut additions = BTreeMap::new();
         let mut recalculate = false;
+        let mut formula_changed = false;
         let mut removed_shared_reference = false;
         let empty = CellEdits::new();
+        let mut styles = styles.peekable();
+        let mut new_styles = None;
+        let dir = self.main.rsplit_once('/').map_or("", |(prefix, _)| prefix);
+        if styles.peek().is_some() {
+            let root = if let Some(part) = &self.styles {
+                let (original, canonical) = trees(&mut package, part)?;
+                if !canonical.is("x:styleSheet") {
+                    return Err(Error::Edit("Invalid workbook style table."));
+                }
+                original
+            } else {
+                let (book, _) = trees(&mut package, &self.main)?;
+                let namespace = if book.prefix().is_empty() {
+                    book.attr("xmlns")
+                } else {
+                    book.attr(&format!("xmlns:{}", book.prefix()))
+                }.ok_or(Error::Edit("Workbook namespace is missing."))?;
+                starter_styles(namespace)
+            };
+            let mut writer = StyleWriter::new(root);
+            for ((sheet, row, column), id, base, style) in styles {
+                let style_id = writer.apply(id, base.unwrap_or(&CellStyle::default()), style);
+                changes.entry(sheet).or_default().entry((row, column)).or_default().style = Some(style_id);
+            }
+            if let Some(part) = &self.styles {
+                replacements.insert(opc::normalize(part), writer.finish());
+            } else {
+                for index in 0.. {
+                    let name = if index == 0 { "styles.xml".to_owned() } else { format!("styles{index}.xml") };
+                    let part = if dir.is_empty() { name.clone() } else { format!("{dir}/{name}") };
+                    if package.canonical(&part).is_none() {
+                        additions.insert(part.clone(), writer.finish());
+                        new_styles = Some((name, part));
+                        break;
+                    }
+                }
+            }
+        }
         for (index, part) in self.sheets.iter().enumerate() {
             let Some(part) = part else {
                 continue;
             };
+            let layout = layouts.get(&index);
+            if !refresh_formulas && !changes.contains_key(&index) && layout.is_none() {
+                continue;
+            }
             let (mut original, canonical) = trees(&mut package, part)?;
             let edits = changes.get(&index).unwrap_or(&empty);
-            let outcome = grid::rewrite(&mut original, &canonical, edits, |(row, col)| {
+            let outcome = grid::rewrite(&mut original, &canonical, edits, refresh_formulas, |(row, col)| {
                 result((index, row, col))
             })?;
             recalculate |= outcome.formulas;
+            formula_changed |= outcome.formula_changed;
             removed_shared_reference |= outcome.removed_shared_reference;
-            if outcome.changed {
+            if let Some(layout) = layout {
+                grid::write_merges(&mut original, &layout.merges);
+            }
+            if outcome.changed || layout.is_some() {
                 replacements.insert(opc::normalize(part), opc::encode_xml(&original));
             }
         }
-        if recalculate {
+        let reset_chain = formula_changed
+            || changes
+                .range(self.sheets.len()..)
+                .flat_map(|(_, edits)| edits.values())
+                .any(|edit| matches!(edit.value, Some(StoredValue::Formula(_))));
+        let chain = if reset_chain {
+            package
+                .rels(&self.main)?
+                .list
+                .into_iter()
+                .find(|rel| rel.kind() == "calcChain" && !rel.external)
+                .map(|rel| rel.id)
+        } else {
+            None
+        };
+        let mut new_parts: Vec<(String, String, String)> = Vec::new();
+        if !added_sheets.is_empty() || chain.is_some() || new_styles.is_some() {
+            let rels_part = workbook_rels_path(&self.main);
+            let rels_bytes = package
+                .read(&rels_part)?
+                .ok_or(Error::Edit("Workbook relationships are missing."))?;
+            let (mut rels_xml, _) = opc::editable_xml(
+                &rels_part,
+                &rels_bytes,
+                &Canonical::new(&[(
+                    "pr",
+                    "http://schemas.openxmlformats.org/package/2006/relationships",
+                )]),
+            )?;
+            if let Some(chain) = &chain {
+                // Calc chains are optional. Detach the old chain after a formula
+                // edit so Excel rebuilds its dependency order on open.
+                rels_xml
+                    .children
+                    .retain(|node| !matches!(node, Node::El(el) if el.attr("Id") == Some(chain)));
+            }
+            let mut used_ids: HashSet<String> = rels_xml
+                .elements()
+                .filter_map(|el| el.attr("Id").map(str::to_owned))
+                .collect();
+            let mut next_rel = used_ids.len() + 1;
+            let mut next_id = || loop {
+                let candidate = format!("rId{next_rel}");
+                next_rel += 1;
+                if used_ids.insert(candidate.clone()) {
+                    break candidate;
+                }
+            };
+            if let Some((name, _)) = &new_styles {
+                if let Some(relation) = rels_xml.children.iter_mut().find_map(|node| match node {
+                    Node::El(el) if el.is(Local("Relationship"))
+                        && el.attr("Type").is_some_and(|kind| kind.ends_with("/styles"))
+                        && el.attr("TargetMode") != Some("External") => Some(el),
+                    _ => None,
+                }) {
+                    relation.set_attr("Target", name);
+                } else {
+                    let relationship_prefix = rels_xml.elements()
+                        .filter_map(|element| element.attr("Type"))
+                        .find_map(|kind| kind.strip_suffix("/worksheet"))
+                        .unwrap_or("http://schemas.openxmlformats.org/officeDocument/2006/relationships");
+                    let element = El::new(qualified(&rels_xml, "Relationship"))
+                        .with_attr("Id", next_id())
+                        .with_attr("Type", format!("{relationship_prefix}/styles"))
+                        .with_attr("Target", name);
+                    rels_xml.children.push(element.into());
+                }
+            }
+            let mut next_sheet_file = self.sheets.len() + 1;
+            for (offset, name) in added_sheets.iter().enumerate() {
+                let sheet_index = self.sheets.len() + offset;
+                let part_path = loop {
+                    let candidate = if dir.is_empty() {
+                        format!("worksheets/sheet{next_sheet_file}.xml")
+                    } else {
+                        format!("{dir}/worksheets/sheet{next_sheet_file}.xml")
+                    };
+                    next_sheet_file += 1;
+                    if package.canonical(&candidate).is_none()
+                        && !additions.contains_key(&candidate)
+                    {
+                        break candidate;
+                    }
+                };
+                let rel_id = next_id();
+                let rel_target = if dir.is_empty() {
+                    part_path.clone()
+                } else {
+                    part_path
+                        .strip_prefix(&format!("{dir}/"))
+                        .unwrap_or(&part_path)
+                        .to_owned()
+                };
+                let rel_el = El::new(qualified(&rels_xml, "Relationship"))
+                    .with_attr("Id", &rel_id)
+                    .with_attr(
+                        "Type",
+                        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet",
+                    )
+                    .with_attr("Target", &rel_target);
+                rels_xml.children.push(rel_el.into());
+
+                let mut sheet_xml = El::new("worksheet")
+                    .with_attr(
+                        "xmlns",
+                        "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
+                    )
+                    .with_child(El::new("sheetData"));
+                let edits = changes.get(&sheet_index).unwrap_or(&empty);
+                if !edits.is_empty() {
+                    let raw = opc::encode_xml(&sheet_xml);
+                    let (mut orig, canon) = opc::editable_xml(&part_path, &raw, &NAMES)?;
+                    let outcome = grid::rewrite(&mut orig, &canon, edits, refresh_formulas, |(row, col)| {
+                        result((sheet_index, row, col))
+                    })?;
+                    recalculate |= outcome.formulas;
+                    sheet_xml = orig;
+                }
+                if let Some(layout) = layouts.get(&sheet_index) {
+                    grid::write_merges(&mut sheet_xml, &layout.merges);
+                }
+                additions.insert(part_path.clone(), opc::encode_xml(&sheet_xml));
+                new_parts.push((name.clone(), rel_id, part_path));
+            }
+            replacements.insert(opc::normalize(&rels_part), opc::encode_xml(&rels_xml));
+
+            if (!new_parts.is_empty() || new_styles.is_some())
+                && let Some(ct_bytes) = package.read("[Content_Types].xml")?
+            {
+                let (mut ct_xml, _) = opc::editable_xml(
+                    "[Content_Types].xml",
+                    &ct_bytes,
+                    &Canonical::new(&[(
+                        "ct",
+                        "http://schemas.openxmlformats.org/package/2006/content-types",
+                    )]),
+                )?;
+                let new_content = new_parts.iter().map(|(_, _, part)| {
+                    (part, "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml")
+                }).chain(new_styles.iter().map(|(_, part)| (part, STYLES_TYPE)));
+                for (part_path, content_type) in new_content {
+                    let part_name = format!("/{}", part_path.trim_start_matches('/'));
+                    let over = El::new(qualified(&ct_xml, "Override"))
+                        .with_attr("PartName", part_name)
+                        .with_attr("ContentType", content_type);
+                    ct_xml.children.push(over.into());
+                }
+                replacements.insert(
+                    opc::normalize("[Content_Types].xml"),
+                    opc::encode_xml(&ct_xml),
+                );
+            }
+        }
+        if recalculate || !new_parts.is_empty() {
             let (mut book, canonical) = trees(&mut package, &self.main)?;
-            mark_for_recalculation(&mut book, &canonical);
+            if !new_parts.is_empty() {
+                append_workbook_sheets(&mut book, &canonical, &new_parts)?;
+            }
+            if recalculate {
+                mark_for_recalculation(&mut book, &canonical);
+            }
             replacements.insert(opc::normalize(&self.main), opc::encode_xml(&book));
         }
         if removed_shared_reference {
@@ -318,7 +620,8 @@ impl Parts {
                 replacements.insert(opc::normalize(part), opc::encode_xml(&strings));
             }
         }
-        let bytes = opc::rewrite_parts(bytes, &PACKAGE_LIMITS, replacements)?;
+        let bytes =
+            opc::rewrite_parts_with_additions(bytes, &PACKAGE_LIMITS, replacements, additions)?;
         if bytes.len() > MAX_WORKBOOK_BYTES {
             return Err(Error::TooLarge);
         }
@@ -422,6 +725,50 @@ fn qualified(parent: &El, local: &str) -> String {
     } else {
         format!("{}:{local}", parent.prefix())
     }
+}
+
+fn workbook_rels_path(part: &str) -> String {
+    match part.rsplit_once('/') {
+        Some((dir, file)) => format!("{dir}/_rels/{file}.rels"),
+        None => format!("_rels/{part}.rels"),
+    }
+}
+
+fn append_workbook_sheets(
+    book: &mut El,
+    canonical: &El,
+    new_parts: &[(String, String, String)],
+) -> Result<(), Error> {
+    let sheets_idx = canonical
+        .children
+        .iter()
+        .position(|node| matches!(node, Node::El(el) if el.is("x:sheets")))
+        .ok_or(Error::Edit("Workbook sheets list is missing."))?;
+    let Some(Node::El(sheets_el)) = book.children.get_mut(sheets_idx) else {
+        return Err(Error::Edit("Workbook sheets list is missing."));
+    };
+    let mut max_sheet_id = 0u32;
+    let mut rel_attr_name = "r:id".to_owned();
+    for child in sheets_el.elements() {
+        if let Some(id) = child.attr("sheetId").and_then(|v| v.parse::<u32>().ok()) {
+            max_sheet_id = max_sheet_id.max(id);
+        }
+        for (k, _) in &child.attrs {
+            if k.ends_with(":id") {
+                rel_attr_name = k.clone();
+            }
+        }
+    }
+    let sheet_tag = qualified(sheets_el, "sheet");
+    for (name, rel_id, _) in new_parts {
+        max_sheet_id += 1;
+        let el = El::new(&sheet_tag)
+            .with_attr("name", name)
+            .with_attr("sheetId", max_sheet_id)
+            .with_attr(&rel_attr_name, rel_id);
+        sheets_el.children.push(el.into());
+    }
+    Ok(())
 }
 
 fn mark_for_recalculation(book: &mut El, canonical: &El) {

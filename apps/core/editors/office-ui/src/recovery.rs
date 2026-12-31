@@ -47,6 +47,10 @@ pub(crate) struct ViewState {
     pub(crate) origin: (u32, u32),
     pub(crate) selection: Option<Target>,
     pub(crate) draft: Option<(String, DraftKind)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) notes_draft: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) inline_shape: Option<u32>,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -166,6 +170,8 @@ mod tests {
                     origin: (2, 3),
                     selection: Some(Target::Cell(1, 2, 3)),
                     draft: Some(("draft".to_owned(), DraftKind::Text)),
+                    notes_draft: None,
+                    inline_shape: None,
                 },
                 edits: vec![(Target::Cell(1, 2, 3), DraftValue::Number(4.))],
             },

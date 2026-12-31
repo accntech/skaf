@@ -53,6 +53,7 @@ pub struct SlideLayout {
 pub struct SlideShape {
     pub id: u32,
     pub name: String,
+    pub is_title: bool,
     pub bounds: ShapeBounds,
     pub editable: bool,
     pub fill: Option<u32>,
@@ -92,6 +93,38 @@ pub struct PictureData {
 pub enum PictureFormat {
     Png,
     Jpeg,
+}
+
+pub(crate) fn inserted_picture(format: PictureFormat, bytes: &[u8]) -> Result<PictureData, Error> {
+    let signature = match format {
+        PictureFormat::Png => b"\x89PNG\r\n\x1a\n".as_slice(),
+        PictureFormat::Jpeg => b"\xff\xd8\xff".as_slice(),
+    };
+    if !bytes.starts_with(signature) || bytes.len() as u64 > MAX_PICTURE_BYTES {
+        return Err(Error::Edit("Choose a PNG or JPEG picture up to 8 MiB."));
+    }
+    let (width, height) = units::picture::dimensions(bytes)
+        .filter(|&(w, h)| w != 0 && h != 0)
+        .ok_or(Error::Edit("The picture has invalid dimensions."))?;
+    if u64::from(width) * u64::from(height) > MAX_PREVIEW_PIXELS {
+        return Err(Error::Edit(
+            "Choose a picture with at most 12 million pixels.",
+        ));
+    }
+    units::picture::decode_memory(bytes)
+        .map_err(|_| Error::Edit("The picture could not be decoded."))?;
+    Ok(picture_data(format, bytes.to_vec()))
+}
+
+fn picture_data(format: PictureFormat, bytes: Vec<u8>) -> PictureData {
+    let mut digest = DefaultHasher::new();
+    format.hash(&mut digest);
+    bytes.hash(&mut digest);
+    PictureData {
+        bytes,
+        format,
+        fingerprint: digest.finish(),
+    }
 }
 
 struct Pictures<'a, 'b> {
@@ -144,14 +177,7 @@ impl<'a, 'b> Pictures<'a, 'b> {
                 self.remaining_pixels = self
                     .remaining_pixels
                     .checked_sub(u64::from(width) * u64::from(height))?;
-                let mut digest = DefaultHasher::new();
-                format.hash(&mut digest);
-                bytes.hash(&mut digest);
-                Some(Arc::new(PictureData {
-                    bytes,
-                    format,
-                    fingerprint: digest.finish(),
-                }))
+                Some(Arc::new(picture_data(format, bytes)))
             })
             .clone()?;
         let crop = ["l", "t", "r", "b"].map(|side| {
@@ -184,6 +210,7 @@ pub enum Align {
 #[derive(Clone, Debug)]
 pub struct SlideParagraph {
     pub alignment: Align,
+    pub bullets: bool,
     pub runs: Vec<SlideRun>,
 }
 
@@ -194,6 +221,8 @@ pub struct SlideRun {
     pub size: u32,
     pub bold: bool,
     pub italic: bool,
+    pub underline: bool,
+    pub font: Option<String>,
     pub color: u32,
 }
 
@@ -231,11 +260,11 @@ fn unrotated(xfrm: &El) -> bool {
 }
 
 pub(crate) fn movable(shape: &El) -> bool {
-    shape.is("p:sp")
+    matches!(shape.name.as_str(), "p:sp" | "p:pic")
         && transform(shape).is_some_and(|xf| unrotated(xf) && read_bounds(xf).is_some())
         && shape
             .descendants()
-            .find(|el| el.is("a:spLocks"))
+            .find(|el| el.is("a:spLocks") || el.is("a:picLocks"))
             .is_none_or(|locks| !locks.flag("noMove", false) && !locks.flag("noResize", false))
 }
 
@@ -410,10 +439,20 @@ fn paragraphs(
                 size,
                 bold: matches!(props("b"), Some("1" | "true")),
                 italic: matches!(props("i"), Some("1" | "true")),
+                underline: props("u").is_some_and(|value| value != "none"),
+                font: attrs
+                    .and_then(|el| el.child_attr("a:latin", "typeface"))
+                    .or_else(|| defaults.and_then(|el| el.child_attr("a:latin", "typeface")))
+                    .filter(|font| !font.is_empty() && !font.starts_with('+') && font.len() <= 256)
+                    .map(str::to_owned),
                 color,
             });
         }
-        output.push(SlideParagraph { alignment, runs });
+        output.push(SlideParagraph {
+            alignment,
+            bullets: properties.is_some_and(|props| props.child("a:buChar").is_some()),
+            runs,
+        });
     }
     Ok(output)
 }
@@ -423,6 +462,7 @@ pub(crate) fn read_layout(
     part: &str,
     root: &El,
     size: Option<SlideSize>,
+    inserted_picture: impl Fn(u32) -> Option<Arc<PictureData>>,
 ) -> Result<SlideLayout, Error> {
     let (layout, master, theme) = related_parts(package, part);
     let palette = Palette::from_theme(theme.as_ref());
@@ -498,10 +538,18 @@ pub(crate) fn read_layout(
             Some("title" | "ctrTitle")
         );
         let properties = element.child("p:spPr");
-        let picture = element
-            .is("p:pic")
-            .then(|| pictures.read(element))
-            .flatten();
+        let picture = if let Some(data) = inserted_picture(id) {
+            units::picture::dimensions(&data.bytes).and_then(|(width, height)| {
+                pictures.remaining_pixels = pictures
+                    .remaining_pixels
+                    .checked_sub(u64::from(width) * u64::from(height))?;
+                Some(SlidePicture { data, crop: [0; 4] })
+            })
+        } else if element.is("p:pic") {
+            pictures.read(element)
+        } else {
+            None
+        };
         let geometry = if picture.is_some() {
             Geometry::Picture
         } else if !element.is("p:sp") {
@@ -535,6 +583,7 @@ pub(crate) fn read_layout(
         shapes.push(SlideShape {
             id,
             name,
+            is_title: title,
             bounds,
             editable: movable(element) && !duplicates.contains(&id),
             fill: properties.and_then(|el| palette.solid(el)),

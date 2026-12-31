@@ -1,7 +1,9 @@
 use anyhow::{Context as _, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use skaf_sheets_engine::{CellEdit, CellValue, WorkbookSession};
-use skaf_slides_engine::{Presentation, PresentationEditor, ShapeBounds, SlideLayout};
+use skaf_slides_engine::{
+    Presentation, PresentationEditor, ShapeBounds, SlideCommand, SlideCommandResult, SlideLayout,
+};
 
 use crate::recovery::{self, ViewState};
 use std::{
@@ -10,14 +12,12 @@ use std::{
     sync::Arc,
 };
 
-pub(crate) const ROWS: u32 = 18;
-pub(crate) const COLUMNS: u32 = 8;
 pub(crate) const GRID_ROWS: u32 = 1_048_576;
 pub(crate) const GRID_COLUMNS: u32 = 16_384;
 pub(crate) const MAX_BYTES: u64 = 256 << 20;
 const MAX_DRAFT_BYTES: usize = 8 << 20;
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Kind {
     Workbook,
     Presentation,
@@ -110,10 +110,7 @@ impl Source {
                     index == 0 || index < names.len(),
                     "The recovered sheet is missing."
                 );
-                Contents::Workbook {
-                    names,
-                    grid: workbook_grid(editor, index, origin)?,
-                }
+                Contents::Workbook { names }
             }
             Edits::Slides(changes) => {
                 let deck = changes.editor.presentation();
@@ -170,7 +167,7 @@ fn extension(path: &Path) -> Option<&'static str> {
 }
 
 pub(crate) enum Contents {
-    Workbook { names: Vec<String>, grid: Grid },
+    Workbook { names: Vec<String> },
     Slides { layout: Option<SlideLayout> },
 }
 
@@ -193,7 +190,7 @@ pub(crate) enum Edits {
 }
 
 pub(crate) enum Projection {
-    Grid(Grid),
+    Workbook,
     Slide(Option<SlideLayout>),
 }
 
@@ -219,16 +216,12 @@ impl Edits {
                     })
                     .collect::<Result<Vec<_>>>()?;
                 if !cells.is_empty() {
-                    workbook.apply(&cells)?;
+                    workbook.edit_cells(&cells)?;
                 }
                 Ok(Self::Workbook(workbook))
             }
             Kind::Presentation => {
-                let mut staged = SlideEdits {
-                    editor: PresentationEditor::open_shared(bytes)?,
-                    changes: Changes::default(),
-                    text_box_ids: Arc::new(BTreeMap::new()),
-                };
+                let mut staged = SlideEdits::new(PresentationEditor::open_shared(bytes)?, false);
                 for (key, value) in changes.into_iter().collect::<BTreeMap<_, _>>() {
                     staged.stage(key, value)?;
                 }
@@ -240,7 +233,7 @@ impl Edits {
     pub(crate) fn stage(&mut self, key: Target, value: DraftValue) -> Result<()> {
         match (self, key) {
             (Self::Workbook(workbook), Target::Cell(sheet, row, column)) => {
-                workbook.set_cell(sheet, row, column, value.cell_value()?)?;
+                workbook.edit_cell(sheet, row, column, value.cell_value()?)?;
             }
             (Self::Slides(changes), _) => changes.stage(key, value)?,
             _ => bail!("The change does not match the Office document."),
@@ -248,9 +241,9 @@ impl Edits {
         Ok(())
     }
 
-    pub(crate) fn project(&self, index: usize, origin: (u32, u32)) -> Result<Projection> {
+    pub(crate) fn project(&self, index: usize) -> Result<Projection> {
         Ok(match self {
-            Self::Workbook(workbook) => Projection::Grid(workbook_grid(workbook, index, origin)?),
+            Self::Workbook(_) => Projection::Workbook,
             Self::Slides(changes) => Projection::Slide(slide_layout(&changes.editor, index)?),
         })
     }
@@ -269,14 +262,63 @@ impl Edits {
         }
     }
 
+    pub(crate) fn slide_editor(&self) -> Option<&PresentationEditor<'static>> {
+        match self {
+            Self::Slides(edits) => Some(&edits.editor),
+            Self::Workbook(_) => None,
+        }
+    }
+
+    pub(crate) fn inserted_text_target(&self, slide: usize, shape: u32) -> Option<Target> {
+        let Self::Slides(edits) = self else {
+            return None;
+        };
+        edits.text_box_ids.iter().find_map(|(&(index, id), &key)| {
+            (index == slide && key == shape).then_some(Target::TextBox(index, id))
+        })
+    }
+
+    pub(crate) fn inserted_shape_id(&self, slide: usize, text_box: usize) -> Option<u32> {
+        let Self::Slides(edits) = self else {
+            return None;
+        };
+        edits.text_box_ids.get(&(slide, text_box)).copied()
+    }
+
+    pub(crate) fn apply_slide_command(
+        self,
+        command: SlideCommand,
+    ) -> Result<(Self, SlideCommandResult)> {
+        let Self::Slides(mut edits) = self else {
+            bail!("Open a presentation first.");
+        };
+        let selection = edits.editor.execute(command)?;
+        let editor = edits.editor.checkpoint()?;
+        Ok((Self::Slides(SlideEdits::new(editor, true)), selection))
+    }
+
+    pub(crate) fn recovery_base<'a>(&'a self, original: &'a [u8]) -> &'a [u8] {
+        match self {
+            Self::Slides(edits) => edits.editor.base_bytes(),
+            Self::Workbook(_) => original,
+        }
+    }
+
     pub(crate) fn snapshot_weight(&self) -> usize {
         match self {
-            Self::Slides(edits) => edits
-                .changes
-                .0
-                .values()
-                .map(|value| value.weight() + 128)
-                .sum(),
+            Self::Slides(edits) => {
+                let draft: usize = edits
+                    .changes
+                    .0
+                    .values()
+                    .map(|value| value.weight() + 128)
+                    .sum();
+                draft.saturating_add(if edits.rebased {
+                    edits.editor.base_bytes().len()
+                } else {
+                    0
+                })
+            }
             Self::Workbook(workbook) => workbook.snapshot_weight(),
         }
     }
@@ -285,6 +327,7 @@ impl Edits {
         match self {
             Self::Workbook(workbook) => workbook
                 .draft_cells()
+                .filter(|edit| !workbook.is_merged_follower(edit.sheet, edit.row, edit.column))
                 .map(|edit| {
                     (
                         Target::Cell(edit.sheet, edit.row, edit.column),
@@ -301,21 +344,12 @@ impl Edits {
         }
     }
 
-    fn encode(&self) -> Result<Vec<u8>> {
+    pub(crate) fn encode(&self) -> Result<Vec<u8>> {
         match self {
             Self::Workbook(workbook) => Ok(workbook.save_bytes()?),
             Self::Slides(edits) => Ok(edits.editor.save_bytes()?),
         }
     }
-}
-
-fn workbook_grid(workbook: &WorkbookSession, sheet: usize, origin: (u32, u32)) -> Result<Grid> {
-    if !workbook.has_cell_grid(sheet) {
-        return Ok(Vec::new());
-    }
-    let rows = ROWS.min(GRID_ROWS - origin.0);
-    let columns = COLUMNS.min(GRID_COLUMNS - origin.1);
-    Ok(workbook.read_grid(sheet, origin.0, origin.1, rows, columns)?)
 }
 
 fn slide_layout(editor: &PresentationEditor<'_>, index: usize) -> Result<Option<SlideLayout>> {
@@ -327,7 +361,6 @@ fn slide_layout(editor: &PresentationEditor<'_>, index: usize) -> Result<Option<
 }
 
 pub(crate) use skaf_sheets_engine::{CellKind, GridCell};
-pub(crate) type Grid = Vec<Vec<Option<GridCell>>>;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) enum DraftValue {
@@ -337,9 +370,19 @@ pub(crate) enum DraftValue {
     Blank,
     Geometry(Geometry),
     TextBox { bounds: Geometry, text: String },
+    Formula(String),
 }
 
 impl DraftValue {
+    pub(crate) fn parse_cell_editor(input: String, kind: CellKind) -> Result<Self> {
+        match input.as_str() {
+            "" => Ok(Self::Blank),
+            text if text.starts_with('=') => Ok(Self::Formula(input)),
+            text if text.starts_with('\'') => Ok(Self::Text(text[1..].to_owned())),
+            _ => Self::parse(input, kind),
+        }
+    }
+
     pub(crate) fn parse(input: String, kind: CellKind) -> Result<Self> {
         match kind {
             CellKind::Text if input.is_empty() => Ok(Self::Blank),
@@ -355,14 +398,15 @@ impl DraftValue {
 
     pub(crate) fn weight(&self) -> usize {
         match self {
-            Self::Text(text) | Self::TextBox { text, .. } => text.len(),
+            Self::Text(text) | Self::Formula(text) | Self::TextBox { text, .. } => text.len(),
             _ => 0,
         }
     }
 
-    fn cell_value(&self) -> Result<CellValue<'_>> {
+    pub(crate) fn cell_value(&self) -> Result<CellValue<'_>> {
         Ok(match self {
             Self::Text(value) => CellValue::Text(value),
+            Self::Formula(value) => CellValue::Formula(value),
             Self::Number(value) => CellValue::Number(*value),
             Self::Boolean(value) => CellValue::Boolean(*value),
             Self::Blank => CellValue::Blank,
@@ -370,9 +414,10 @@ impl DraftValue {
         })
     }
 
-    fn from_cell(cell: CellValue<'_>) -> Self {
+    pub(crate) fn from_cell(cell: CellValue<'_>) -> Self {
         match cell {
             CellValue::Text(value) => Self::Text(value.to_owned()),
+            CellValue::Formula(value) => Self::Formula(value.to_owned()),
             CellValue::Number(value) => Self::Number(value),
             CellValue::Boolean(value) => Self::Boolean(value),
             CellValue::Blank => Self::Blank,
@@ -455,31 +500,61 @@ impl Changes {
 #[derive(Clone)]
 pub(crate) struct SlideEdits {
     editor: PresentationEditor<'static>,
+    rebased: bool,
     changes: Changes,
     text_box_ids: Arc<BTreeMap<(usize, usize), u32>>,
 }
 
 impl SlideEdits {
+    fn new(editor: PresentationEditor<'static>, rebased: bool) -> Self {
+        Self {
+            editor,
+            rebased,
+            changes: Changes::default(),
+            text_box_ids: Arc::default(),
+        }
+    }
+
     fn stage(&mut self, target: Target, value: DraftValue) -> Result<()> {
-        match (target, &value) {
+        let command = match (target, &value) {
             (Target::Paragraph(slide, paragraph), DraftValue::Text(text)) => {
-                self.editor.set_paragraph(slide, paragraph, text)?;
-            }
-            (Target::Hidden(slide), DraftValue::Boolean(hidden)) => {
-                self.editor.set_hidden(slide, *hidden)?;
-            }
-            (Target::TextBox(slide, index), DraftValue::TextBox { bounds, text }) => {
-                if let Some(id) = self.text_box_ids.get(&(slide, index)) {
-                    self.editor.set_inserted_text(slide, *id, text)?;
-                } else {
-                    let id = self.editor.insert_text_box(slide, (*bounds).into(), text)?;
-                    Arc::make_mut(&mut self.text_box_ids).insert((slide, index), id);
+                SlideCommand::SetParagraph {
+                    slide,
+                    paragraph,
+                    text: text.clone(),
                 }
             }
-            (Target::Shape(slide, id), DraftValue::Geometry(bounds)) => {
-                self.editor.set_shape_bounds(slide, id, (*bounds).into())?;
+            (Target::Hidden(slide), DraftValue::Boolean(hidden)) => SlideCommand::SetHidden {
+                slide,
+                hidden: *hidden,
+            },
+            (Target::TextBox(slide, index), DraftValue::TextBox { bounds, text }) => {
+                if let Some(&shape) = self.text_box_ids.get(&(slide, index)) {
+                    SlideCommand::SetInsertedText {
+                        slide,
+                        shape,
+                        text: text.clone(),
+                    }
+                } else {
+                    SlideCommand::InsertTextBox {
+                        slide,
+                        bounds: (*bounds).into(),
+                        text: text.clone(),
+                    }
+                }
+            }
+            (Target::Shape(slide, shape), DraftValue::Geometry(bounds)) => {
+                SlideCommand::SetBounds {
+                    slide,
+                    shape,
+                    bounds: (*bounds).into(),
+                }
             }
             _ => bail!("The recovery contains an invalid presentation edit."),
+        };
+        let result = self.editor.execute(command)?;
+        if let (Target::TextBox(slide, index), Some(shape)) = (target, result.shape) {
+            Arc::make_mut(&mut self.text_box_ids).insert((slide, index), shape);
         }
         self.changes.0.insert(target, Arc::new(value));
         self.changes.check_size()
@@ -501,6 +576,22 @@ fn directory(path: &Path) -> Result<(confined_files::Root, &Path)> {
 pub(crate) fn read_local(path: &Path, limit: u64) -> Result<Vec<u8>> {
     let (root, name) = directory(path)?;
     Ok(root.read(name, limit).map_err(anyhow::Error::msg)?.1)
+}
+
+pub(crate) fn save_slide_export(mut path: PathBuf, format: &str, bytes: &[u8]) -> Result<PathBuf> {
+    if path.extension().is_none() {
+        path.set_extension(format);
+    }
+    ensure!(
+        path.extension()
+            .is_some_and(|value| value.eq_ignore_ascii_case(format)),
+        "Use a .{format} extension for the export."
+    );
+    let (root, name) = directory(&path)?;
+    root.save_bytes(name, bytes)
+        .map_err(anyhow::Error::msg)
+        .context("Could not save the export. Choose a new name if the file already exists.")?;
+    Ok(path)
 }
 
 pub(crate) fn save_copy(mut path: PathBuf, source: &Source, edits: &Edits) -> Result<PathBuf> {
@@ -526,8 +617,10 @@ pub(crate) fn save_copy(mut path: PathBuf, source: &Source, edits: &Edits) -> Re
 
 pub(crate) fn address(input: &str) -> Option<(u32, u32)> {
     let input = input.trim();
+    let input = input.strip_prefix('$').unwrap_or(input);
     let split = input.find(|ch: char| !ch.is_ascii_alphabetic())?;
     let (column, row) = input.split_at(split);
+    let row = row.strip_prefix('$').unwrap_or(row);
     if column.is_empty()
         || column.len() > 3
         || row.len() > 7
@@ -640,6 +733,66 @@ mod tests {
         let document = Presentation::open(&fs::read(saved)?)?;
         assert_eq!(document.slides()[0].paragraphs[0], "Progress update");
         assert!(document.slides()[0].hidden);
+        Ok(())
+    }
+
+    #[test]
+    fn presentation_rebase_preserves_deck_and_object_changes_in_recovery() -> Result<()> {
+        use skaf_slides_engine::{Geometry, speaker_notes};
+
+        let original = skaf_slides_engine::new_presentation()?;
+        let mut edits = Edits::open(Kind::Presentation, original.clone().into(), vec![])?;
+        edits.stage(
+            Target::Paragraph(0, 0),
+            DraftValue::Text("West Ridge".into()),
+        )?;
+        let bounds = ShapeBounds {
+            x: 900_000,
+            y: 2_000_000,
+            width: 3_500_000,
+            height: 2_000_000,
+        };
+        let (edits, inserted) = edits.apply_slide_command(SlideCommand::InsertShape {
+            slide: 0,
+            bounds,
+            geometry: Geometry::Ellipse,
+        })?;
+        let shape = inserted.shape.context("Expected an inserted shape")?;
+        let (edits, added) = edits.apply_slide_command(SlideCommand::Add {
+            after: 0,
+            layout: None,
+        })?;
+        assert_eq!(added.slide, 1);
+        let (rebased, _) = edits.apply_slide_command(SlideCommand::SetNotes {
+            slide: added.slide,
+            text: "Check the ridge.".into(),
+        })?;
+        let recovered = Edits::open(
+            Kind::Presentation,
+            Arc::from(rebased.recovery_base(&original)),
+            rebased.draft(),
+        )?;
+        let output = recovered.encode()?;
+        let deck = Presentation::open(&output)?;
+        assert_eq!(deck.slides().len(), 2);
+        assert_eq!(deck.slides()[0].paragraphs[0], "West Ridge");
+        assert_eq!(speaker_notes(&output, 1)?, "Check the ridge.");
+        let layout = recovered
+            .slide_editor()
+            .context("Expected recovered slide editor")?
+            .slide_layout(0)?;
+        assert!(
+            layout
+                .shapes
+                .iter()
+                .any(|item| item.id == shape && item.bounds == bounds)
+        );
+        assert_eq!(Presentation::open(&original)?.slides().len(), 1);
+        let png = skaf_slides_engine::DeckCraftPreview::open(&output)?.render_png(0, 320, 180)?;
+        let folder = tempfile::tempdir()?;
+        let exported = save_slide_export(folder.path().join("Slide 1"), "png", &png)?;
+        assert_eq!(fs::read(&exported)?, png);
+        assert!(save_slide_export(exported, "png", &png).is_err());
         Ok(())
     }
 }

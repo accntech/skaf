@@ -215,7 +215,7 @@ impl Definition {
             editor: cx.weak_entity(),
         };
         let chooser = |key, label, value| {
-            dropdown_button(key, label, value, 126., true)
+            ::ui::chrome::toolbar_dropdown(key, label, value, px(126.), true)
                 .w_full()
                 .h(px(28.))
         };

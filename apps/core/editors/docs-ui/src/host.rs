@@ -46,6 +46,7 @@ pub type ClosePlan = desktop_shell::workspace::ClosePlan<Tab>;
 pub enum Tab {
     Other(u64),
     Word(WordId),
+    Office(usize),
 }
 
 pub enum WordDialog {

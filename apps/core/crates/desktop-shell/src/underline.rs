@@ -173,7 +173,7 @@ pub fn picker<T: 'static>(
     row().flex_none().child(flyout::Picker {
         id,
         trigger,
-        menu: Box::new(move |menu, state| {
+        menu: Box::new(move |menu, state, _, _| {
             let mut menu = menu.accessibility_label("Underline style").min_w(px(232.)).check_side(Side::Right).scrollable(true);
             for style in Style::ALL {
                 let name = label(style);

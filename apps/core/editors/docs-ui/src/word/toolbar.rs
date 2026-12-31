@@ -125,26 +125,6 @@ fn picker_item(
     }
 }
 
-fn dropdown_button(
-    id: &'static str,
-    label: &'static str,
-    value: String,
-    width: f32,
-    enabled: bool,
-) -> ::ui::Button {
-    ::ui::Button::new(id, format!("{label}, {value}"))
-        .tip(label)
-        .outline()
-        .enabled(enabled)
-        .w(px(width))
-        .h(px(32.))
-        .px(px(8.))
-        .gap(px(4.))
-        .justify_between()
-        .child(div().truncate().min_w_0().child(value))
-        .child(icon("chevron-down", 13.).flex_none())
-}
-
 impl<Editor: crate::Host> MenuTarget<Editor> {
     fn change_case(&self, mode: &'static str, w: &mut Window, cx: &mut App) {
         let _ = self.editor.update(cx, |editor, cx| {
@@ -215,7 +195,7 @@ fn case_button<Editor: crate::Host>(
             action,
             style: Box::new(style),
         },
-        menu: Box::new(move |menu, state| case_options(menu, &target, current, Some(state))),
+        menu: Box::new(move |menu, state, _, _| case_options(menu, &target, current, Some(state))),
     }
     .into_any_element()
 }
@@ -616,7 +596,7 @@ fn paragraph_button(
             action,
             style: Box::new(style),
         },
-        menu: Box::new(menu),
+        menu: Box::new(move |popup, state, _, _| menu(popup, state)),
     }
     .into_any_element()
 }
@@ -859,10 +839,7 @@ fn menu_icon(name: &str) -> gpui_component::Icon {
     icon(name, 16.).mr(px(4.))
 }
 
-pub(super) fn more_height(window: &Window) -> Pixels {
-    use ::ui::chrome::{TITLEBAR_HEIGHT, TOOLBAR_HEIGHT};
-    (window.viewport_size().height - px(TITLEBAR_HEIGHT + TOOLBAR_HEIGHT + 8.)).max(px(32.))
-}
+pub(super) use desktop_shell::controls::font_family::picker_height as more_height;
 
 pub(super) fn picker_panel(
     content: impl IntoElement,
@@ -1573,11 +1550,11 @@ pub(super) fn writing_bar<Editor: crate::Host>(
     } else {
         72.
     };
-    let trigger = dropdown_button(
+    let trigger = ::ui::chrome::toolbar_dropdown(
         "word-font",
         "Font family",
         font.clone(),
-        font_width,
+        px(font_width),
         state.enabled,
     );
     let mut tools = row()

@@ -51,6 +51,7 @@ impl Editor {
                 .filter(|doc| doc.dirty)
                 .map(|doc| (doc.edit_generation(), 0)),
             OpenDocument::Word(id) => self.workspace.secondary.get(id)?.recovery_revision(),
+            OpenDocument::Office(_) => None,
         }
     }
 
@@ -68,6 +69,7 @@ impl Editor {
                 .get(id)?
                 .recovery_snapshot()
                 .map(|snapshot| Snapshot::Word(Box::new(snapshot))),
+            OpenDocument::Office(_) => None,
         }
     }
 

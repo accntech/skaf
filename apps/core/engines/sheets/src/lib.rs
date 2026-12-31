@@ -6,8 +6,15 @@ mod new;
 pub use new::new_workbook;
 
 mod editing;
-pub use editing::session::{CellEdit, CellInfo, CellState, WorkbookSession};
-pub use editing::{CellKind, CellValue, GridCell, WorkbookEditor};
+mod gridcraft;
+pub use editing::session::{CellEdit, CellInfo, CellState, MergeMode, NamedRange, WorkbookSession};
+pub use editing::style::{
+    BorderEdge, BorderStyle, CellAlignment, CellBorders, CellMerge, CellStyle,
+    DEFAULT_COL_WIDTH_PX, DEFAULT_ROW_HEIGHT_PX, FontStyle, FormattedCell, HorizontalAlign,
+    SheetLayout, TextOrientation, VerticalAlign,
+};
+pub use editing::{CellKind, CellValue, GridCell, WorkbookEditor, translate_formula};
+pub use gridcraft::{FunctionHelp, function_library};
 
 const MAX_WORKBOOK_BYTES: usize = 256 << 20;
 
@@ -23,6 +30,8 @@ pub enum Error {
     UnsupportedEdit,
     #[error("Cannot edit the workbook. {0}")]
     Edit(&'static str),
+    #[error("{0} contains data or a comment. Move or clear it before merging.")]
+    MergeBlocked(String),
     #[error(transparent)]
     Package(#[from] opc::Error),
 }

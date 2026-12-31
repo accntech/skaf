@@ -343,7 +343,6 @@ fn new_file_choices_work_from_home_the_picker_and_native_actions(cx: &mut TestAp
         v.simulate_click(bounds.center(), Modifiers::default());
         draw(v);
     };
-    let windows = std::cell::Cell::new(1usize);
     let check = |v: &mut VisualTestContext, expected| {
         v.run_until_parked();
         draw(v);
@@ -369,12 +368,14 @@ fn new_file_choices_work_from_home_the_picker_and_native_actions(cx: &mut TestAp
                 ));
             } else {
                 assert!(e.dialog.is_none());
-                windows.set(windows.get() + 1);
-                assert_eq!(cx.windows().len(), windows.get());
+                assert_eq!(cx.windows().len(), 1);
+                assert_eq!(e.active_document().unwrap().format(e), expected);
             }
         });
         if expected == FileFormat::Pdf {
             v.simulate_keystrokes("escape");
+        } else {
+            v.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Home, w, cx)));
         }
         draw(v);
         v.update(|_, cx| assert!(editor.read(cx).dialog.is_none()));
@@ -451,7 +452,11 @@ fn startup_and_search_use_the_same_editor_for_each_format(cx: &mut TestAppContex
         } else {
             assert!(view.debug_bounds("dialog-card").is_none());
             view.run_until_parked();
-            view.update(|_, cx| assert_eq!(cx.windows().len(), before + 2));
+            view.update(|_, cx| {
+                let editor = editor.as_ref().unwrap().read(cx);
+                assert_eq!(cx.windows().len(), before + 1);
+                assert_eq!(editor.active_document().unwrap().format(editor), format);
+            });
         }
         view.update(|w, cx| w.draw(cx).clear(cx));
         view.dispatch_action(crate::Palette);
@@ -468,7 +473,8 @@ fn startup_and_search_use_the_same_editor_for_each_format(cx: &mut TestAppContex
             view.run_until_parked();
             view.update(|_, cx| {
                 assert!(editor.read(cx).dialog.is_none());
-                assert_eq!(cx.windows().len(), before + 3);
+                assert_eq!(cx.windows().len(), before + 1);
+                assert_eq!(editor.read(cx).office_tabs.len(), 2);
             });
         }
     }

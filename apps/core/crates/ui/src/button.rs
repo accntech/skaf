@@ -415,6 +415,17 @@ impl Button {
         self
     }
 
+    /// Set tab semantics while retaining the caller's surface styling.
+    pub fn tab_role(mut self, selected: bool) -> Self {
+        self.base = self.base.role(Role::Tab).aria_selected(selected);
+        self
+    }
+
+    pub fn description(mut self, description: impl Into<SharedString>) -> Self {
+        self.base = self.base.aria_description(description);
+        self
+    }
+
     pub fn expanded(mut self, expanded: bool) -> Self {
         self.base = self.base.aria_expanded(expanded);
         self.pressed_fill = false;
@@ -437,6 +448,12 @@ impl Button {
 
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.base = self.base.disabled(!enabled);
+        self
+    }
+
+    /// Control whether this button takes focus or supports keyboard activation.
+    pub fn focusable(mut self, focusable: bool) -> Self {
+        self.base = self.base.focusable(focusable);
         self
     }
 

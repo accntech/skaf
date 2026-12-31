@@ -1,10 +1,22 @@
 use super::{ERRORS, MAX_CELLS, Op, Program, Scalar, grid};
+use crate::editing::session::NamedRange;
 
 impl Program {
+    #[cfg(test)]
     pub fn compile(
         source: &str,
         sheet: usize,
         sheets: &[String],
+        budget: &mut usize,
+    ) -> Option<Self> {
+        Self::compile_with_names(source, sheet, sheets, &[], budget)
+    }
+
+    pub fn compile_with_names(
+        source: &str,
+        sheet: usize,
+        sheets: &[String],
+        names: &[NamedRange],
         budget: &mut usize,
     ) -> Option<Self> {
         if source.len() > 8192 {
@@ -14,6 +26,7 @@ impl Program {
             rest: source.trim().strip_prefix('=').unwrap_or(source.trim()),
             sheet,
             sheets,
+            names,
             code: vec![],
             remaining: (*budget).min(MAX_CELLS),
         };
@@ -57,24 +70,32 @@ impl Program {
 }
 
 pub(super) fn indirect(source: &str, sheet: usize, sheets: &[String]) -> Option<super::Arg> {
+    let (key, height, width) = direct_reference(source, sheet, sheets)?;
+    Some(super::Arg::range(key, height, width))
+}
+
+pub(in crate::editing) fn direct_reference(
+    source: &str,
+    sheet: usize,
+    sheets: &[String],
+) -> Option<(super::Address, usize, usize)> {
     let mut p = Parser {
         rest: source,
         sheet,
         sheets,
+        names: &[],
         code: vec![],
         remaining: MAX_CELLS,
     };
     let Op::Reference(key, h, w) = p.reference()? else {
         return None;
     };
-    p.rest
-        .trim()
-        .is_empty()
-        .then(|| super::Arg::range(key, h, w))
+    p.rest.trim().is_empty().then_some((key, h, w))
 }
 struct Parser<'a> {
     rest: &'a str,
     sheets: &'a [String],
+    names: &'a [NamedRange],
     sheet: usize,
     code: Vec<Op>,
     remaining: usize,
@@ -118,8 +139,23 @@ impl<'a> Parser<'a> {
         self.rest = tail;
         Some(word)
     }
+
+    fn reference_endpoint(&mut self) -> Option<&'a str> {
+        self.rest = self.rest.trim_start();
+        if let Some(token) = self
+            .rest
+            .get(..5)
+            .filter(|token| token.eq_ignore_ascii_case("#REF!"))
+        {
+            self.rest = &self.rest[token.len()..];
+            Some(token)
+        } else {
+            self.token()
+        }
+    }
+
     fn reference(&mut self) -> Option<Op> {
-        let sheet = if self.eat("'") {
+        let (sheet, qualified) = if self.eat("'") {
             let mut name = String::new();
             loop {
                 let (part, tail) = self.rest.split_once('\'')?;
@@ -133,24 +169,68 @@ impl<'a> Parser<'a> {
             if !self.eat("!") {
                 return None;
             }
-            self.sheets
-                .iter()
-                .position(|s| s.eq_ignore_ascii_case(&name))?
-        } else {
-            let start = self.rest;
-            let name = self.token()?;
-            if self.eat("!") {
+            (
                 self.sheets
                     .iter()
-                    .position(|s| s.eq_ignore_ascii_case(name))?
+                    .position(|s| s.eq_ignore_ascii_case(&name))?,
+                true,
+            )
+        } else {
+            let start = self.rest;
+            if let Some(name) = self.token()
+                && self.eat("!")
+            {
+                (
+                    self.sheets
+                        .iter()
+                        .position(|s| s.eq_ignore_ascii_case(name))?,
+                    true,
+                )
             } else {
                 self.rest = start;
-                self.sheet
+                (self.sheet, false)
             }
         };
-        let first = self.token()?;
+        let first = self.reference_endpoint()?;
         let paired = self.eat(":");
-        let last = if paired { self.token()? } else { first };
+        let last = if paired {
+            self.reference_endpoint()?
+        } else {
+            first
+        };
+        // A copied range can have one or two endpoints outside the grid. The
+        // error is a value inside the expression and can propagate normally.
+        if [first, last]
+            .iter()
+            .any(|endpoint| endpoint.eq_ignore_ascii_case("#REF!"))
+        {
+            return Some(Op::Constant(super::REF));
+        }
+        if !paired && grid::cell_ref(first).is_err() {
+            let matches = |name: &&NamedRange| name.name.eq_ignore_ascii_case(first);
+            let range = self
+                .names
+                .iter()
+                .filter(matches)
+                .find(|r| r.scope == Some(sheet))
+                .or_else(|| {
+                    (!qualified)
+                        .then(|| {
+                            self.names
+                                .iter()
+                                .filter(matches)
+                                .find(|r| r.scope.is_none())
+                        })
+                        .flatten()
+                })?;
+            let (_, row, column) = range.first_cell;
+            let (_, end, right) = range.last_cell;
+            return Some(Op::Reference(
+                range.first_cell,
+                (end - row + 1) as usize,
+                (right - column + 1) as usize,
+            ));
+        }
         let ((r, c), (end, right)) = if paired
             && first
                 .trim_start_matches('$')
@@ -216,13 +296,20 @@ impl<'a> Parser<'a> {
             }
             self.emit(Op::Constant(Scalar::Text(text)))?;
         } else if self.rest.starts_with('#') {
+            let start = self.rest;
             let e = ERRORS.into_iter().find(|e| {
                 self.rest
                     .get(..e.len())
                     .is_some_and(|s| s.eq_ignore_ascii_case(e))
             })?;
             self.rest = &self.rest[e.len()..];
-            self.emit(Op::Constant(Scalar::Error(e)))?;
+            if e == "#REF!" && self.rest.trim_start().starts_with(':') {
+                self.rest = start;
+                let reference = self.reference()?;
+                self.emit(reference)?;
+            } else {
+                self.emit(Op::Constant(Scalar::Error(e)))?;
+            }
         } else if self.rest.starts_with('\'') {
             let key = self.reference()?;
             self.emit(key)?;
@@ -231,14 +318,14 @@ impl<'a> Parser<'a> {
             let word = self.token()?;
             if self.eat("(") {
                 self.function(&word.to_ascii_uppercase(), depth + 1)?;
+            } else if self.rest.starts_with([':', '!']) {
+                self.rest = start;
+                let key = self.reference()?;
+                self.emit(key)?;
             } else if word.eq_ignore_ascii_case("TRUE") || word.eq_ignore_ascii_case("FALSE") {
                 self.emit(Op::Constant(Scalar::Boolean(
                     word.eq_ignore_ascii_case("TRUE"),
                 )))?;
-            } else if self.rest.starts_with(':') || self.rest.starts_with('!') {
-                self.rest = start;
-                let key = self.reference()?;
-                self.emit(key)?;
             } else if word.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
                 let mut number = word;
                 if word.ends_with(['e', 'E']) && self.rest.starts_with(['+', '-']) {

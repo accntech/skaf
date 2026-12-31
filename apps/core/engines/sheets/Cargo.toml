@@ -12,7 +12,10 @@ workspace = true
 
 [dependencies]
 formats.workspace = true
+gridcraft-engine = { git = "https://github.com/storytold/gridcraft", rev = "fc9fd456b70041e7beced6d295085b83349c3ea3" }
 opc = { version = "0.1.0", path = "../../crates/opc" }
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 xml-tree = { version = "0.1.0", path = "../../crates/xml-tree" }
 

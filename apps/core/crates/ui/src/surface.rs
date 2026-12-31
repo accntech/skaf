@@ -170,6 +170,99 @@ pub fn footer(color: Rgba) -> Canvas<()> {
     .inset_0()
 }
 
+/// Paint an active bottom tab with outward concave squircle fillets at the top
+/// junctions, convex squircle bottom corners, a continuous 1 px border along
+/// the left/bottom/right contour, and an open top edge joining seamlessly into
+/// the surface above.
+pub fn bottom_tab(
+    radius: Pixels,
+    fill: impl Into<Background>,
+    edge: impl Into<Background>,
+) -> Canvas<()> {
+    let fill = fill.into();
+    let edge = edge.into();
+    canvas(
+        |_, _, _| (),
+        move |b, _, w, _| {
+            if b.is_empty() {
+                return;
+            }
+            let scale = w.scale_factor();
+            let snap = |p: Pixels| (p * scale).round() / scale;
+            let outer = Bounds::from_corners(b.origin.map(snap), b.bottom_right().map(snap));
+            let ear = (radius * 1.15)
+                .min(outer.size.height * 0.36)
+                .min(outer.size.width * 0.22);
+            let inner_width = (outer.size.width - ear * 2.).max(px(0.));
+            let bot = (radius * 1.65)
+                .min(inner_width * 0.5)
+                .min(outer.size.height * 0.45);
+
+            let build_tab = |left: Pixels,
+                             right: Pixels,
+                             top: Pixels,
+                             bottom: Pixels,
+                             ear_r: Pixels,
+                             bot_r: Pixels,
+                             top_inset_y: Pixels| {
+                let mut path = PathBuilder::fill();
+                let x_l = left + ear_r;
+                let x_r = right - ear_r;
+                let y_ear = top + top_inset_y;
+                let ex = point(ear_r, px(0.));
+                let ey = point(px(0.), ear_r);
+                let bx = point(bot_r, px(0.));
+                let by = point(px(0.), bot_r);
+
+                path.move_to(point(left, top));
+                if top_inset_y > px(0.) {
+                    path.line_to(point(left, y_ear));
+                }
+                // Top-left outward concave squircle fillet.
+                corner(&mut path, point(x_l, y_ear), -ex, ey);
+                // Bottom-left convex squircle corner.
+                corner(&mut path, point(x_l, bottom), -by, bx);
+                // Bottom-right convex squircle corner.
+                corner(&mut path, point(x_r, bottom), -bx, -by);
+                // Top-right outward concave squircle fillet.
+                corner(&mut path, point(x_r, y_ear), ey, ex);
+                if top_inset_y > px(0.) {
+                    path.line_to(point(right, top));
+                }
+                path.close();
+                path.build().ok()
+            };
+
+            // Continuous 1 px border following both top concave fillets and bottom squircle corners.
+            if let Some(path) = build_tab(
+                outer.left(),
+                outer.right(),
+                outer.top(),
+                outer.bottom(),
+                ear,
+                bot,
+                px(1.),
+            ) {
+                w.paint_path(path, edge);
+            }
+            // Pure white/surface fill inset by 1 px on left, right, and bottom, open at top.
+            if let Some(path) = build_tab(
+                outer.left(),
+                outer.right(),
+                outer.top(),
+                outer.bottom() - px(1.),
+                ear + px(1.),
+                (bot - px(1.65)).max(px(0.)),
+                px(0.),
+            ) {
+                w.paint_path(path, fill);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 pub fn outline(radius: Pixels, width: Pixels, color: impl Into<Hsla>) -> Canvas<()> {
     let color = color.into();
     canvas(

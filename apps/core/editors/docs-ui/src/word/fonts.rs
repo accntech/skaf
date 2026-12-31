@@ -44,41 +44,7 @@ trait WordFontsExt: crate::Host {
 }
 impl<T: crate::Host> WordFontsExt for T {}
 
-pub(super) fn panel(picker: &Picker, back: Option<::ui::Button>, cx: &App) -> Div {
-    let header = row()
-        .h(toolbar::BACK_HEIGHT)
-        .gap(px(4.))
-        .when(back.is_none(), |s| s.pl(px(5.)))
-        .children(back)
-        .text_size(px(15.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(::ui::palette(cx).fg)
-        .child("Font family");
-    toolbar::picker_panel(
-        col().child(header).child(picker.clone()),
-        ::ui::choice::INSET,
-        None,
-        cx,
-    )
-}
-
-pub(super) fn picker_popover(
-    id: &'static str,
-    trigger: ::ui::Button,
-    picker: Option<&Picker>,
-    cx: &App,
-) -> Popover {
-    Popover::new(id)
-        .anchor(gpui::Anchor::TopRight)
-        .trigger(trigger)
-        .open(picker.is_some())
-        .appearance(false)
-        .when_some(picker, |popup, picker| {
-            popup
-                .track_focus(&picker.focus_handle(cx))
-                .child(panel(picker, None, cx))
-        })
-}
+pub(super) use desktop_shell::controls::font_family::{panel, popover as picker_popover};
 
 // The toolbar and inspector can both be visible. Only the opener owns the popup.
 pub(super) fn picker_for<'a>(tab: &'a WordTab, panel: bool, cx: &App) -> Option<&'a Picker> {

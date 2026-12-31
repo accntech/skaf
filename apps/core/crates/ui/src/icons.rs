@@ -288,6 +288,85 @@ const ICON_PATHS: &[(&str, &str)] = &[
     ("icons/search.svg", "magnifier-linear.svg"),
     ("icons/settings-2.svg", "tuning-2-linear.svg"),
     ("icons/settings.svg", "settings-linear.svg"),
+    ("icons/sheet-border-all.svg", "sheet-border-all-linear.svg"),
+    (
+        "icons/sheet-border-bottom-double.svg",
+        "sheet-border-bottom-double-linear.svg",
+    ),
+    (
+        "icons/sheet-border-bottom-thick.svg",
+        "sheet-border-bottom-thick-linear.svg",
+    ),
+    (
+        "icons/sheet-border-bottom.svg",
+        "sheet-border-bottom-linear.svg",
+    ),
+    (
+        "icons/sheet-border-color.svg",
+        "sheet-border-color-linear.svg",
+    ),
+    (
+        "icons/sheet-border-draw-grid.svg",
+        "sheet-border-draw-grid-linear.svg",
+    ),
+    (
+        "icons/sheet-border-draw.svg",
+        "sheet-border-draw-linear.svg",
+    ),
+    (
+        "icons/sheet-border-left.svg",
+        "sheet-border-left-linear.svg",
+    ),
+    (
+        "icons/sheet-border-none.svg",
+        "sheet-border-none-linear.svg",
+    ),
+    (
+        "icons/sheet-border-outside.svg",
+        "sheet-border-outside-linear.svg",
+    ),
+    (
+        "icons/sheet-border-right.svg",
+        "sheet-border-right-linear.svg",
+    ),
+    (
+        "icons/sheet-border-style.svg",
+        "sheet-border-style-linear.svg",
+    ),
+    (
+        "icons/sheet-border-thick-box.svg",
+        "sheet-border-thick-box-linear.svg",
+    ),
+    (
+        "icons/sheet-border-top-bottom.svg",
+        "sheet-border-top-bottom-linear.svg",
+    ),
+    (
+        "icons/sheet-border-top-double-bottom.svg",
+        "sheet-border-top-double-bottom-linear.svg",
+    ),
+    (
+        "icons/sheet-border-top-thick-bottom.svg",
+        "sheet-border-top-thick-bottom-linear.svg",
+    ),
+    ("icons/sheet-border-top.svg", "sheet-border-top-linear.svg"),
+    (
+        "icons/sheet-cell-alignment.svg",
+        "sheet-cell-alignment-linear.svg",
+    ),
+    (
+        "icons/sheet-indent-decrease.svg",
+        "sheet-indent-decrease-linear.svg",
+    ),
+    (
+        "icons/sheet-indent-increase.svg",
+        "sheet-indent-increase-linear.svg",
+    ),
+    ("icons/sheet-merge-across.svg", "sheet-merge-across-linear.svg"),
+    ("icons/sheet-merge-cells.svg", "sheet-merge-cells-linear.svg"),
+    ("icons/sheet-merge-center.svg", "sheet-merge-center-linear.svg"),
+    ("icons/sheet-unmerge-cells.svg", "sheet-unmerge-cells-linear.svg"),
+    ("icons/sheet-wrap-text.svg", "sheet-wrap-text-linear.svg"),
     ("icons/sheet.svg", "sheet-linear.svg"),
     ("icons/shield.svg", "shield-linear.svg"),
     ("icons/shrink.svg", "quit-full-screen-linear.svg"),
@@ -312,6 +391,7 @@ const ICON_PATHS: &[(&str, &str)] = &[
     ("icons/strikethrough.svg", "text-cross-linear.svg"),
     ("icons/stroke-style.svg", "stroke-style-linear.svg"),
     ("icons/subscript.svg", "subscript-linear.svg"),
+    ("icons/sum.svg", "sum-linear.svg"),
     ("icons/sun.svg", "sun-linear.svg"),
     ("icons/superscript.svg", "superscript-linear.svg"),
     (
@@ -330,7 +410,16 @@ const ICON_PATHS: &[(&str, &str)] = &[
         "text-align-justify-linear.svg",
     ),
     ("icons/text-align-start.svg", "text-align-left-linear.svg"),
+    (
+        "icons/text-angle-clockwise.svg",
+        "text-angle-clockwise-linear.svg",
+    ),
     ("icons/text-cursor-input.svg", "text-field-focus-linear.svg"),
+    ("icons/text-horizontal.svg", "text-horizontal-linear.svg"),
+    ("icons/text-orientation.svg", "text-orientation-linear.svg"),
+    ("icons/text-rotate-down.svg", "text-rotate-down-linear.svg"),
+    ("icons/text-rotate-up.svg", "text-rotate-up-linear.svg"),
+    ("icons/text-vertical.svg", "text-vertical-linear.svg"),
     ("icons/trash.svg", "trash-bin-trash-linear.svg"),
     ("icons/triangle-alert.svg", "danger-triangle-linear.svg"),
     ("icons/type.svg", "text-format-linear.svg"),

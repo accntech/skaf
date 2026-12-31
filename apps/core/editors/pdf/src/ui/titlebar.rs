@@ -23,11 +23,19 @@ impl Editor {
         let compact = compact_workspace(width);
         let combine = self.combine_open();
         let document = self.doc().filter(|_| !combine);
-        let title = document.map(Document::display_name).or_else(|| {
-            self.word()
-                .filter(|_| !combine)
-                .map(|tab| tab.display_name().to_owned())
-        });
+        let title = document
+            .map(Document::display_name)
+            .or_else(|| {
+                self.word()
+                    .filter(|_| !combine)
+                    .map(|tab| tab.display_name().to_owned())
+            })
+            .or_else(|| {
+                self.active_office()
+                    .filter(|_| !combine)
+                    .and_then(|id| self.office_tabs.get(&id))
+                    .map(|tab| tab.name.clone())
+            });
         let home = !combine && title.is_none();
         let navigation = if home {
             self.home_back_command().map(|command| {
@@ -71,14 +79,11 @@ impl Editor {
                     pinned,
                     ..
                 } = info;
-                let (select, action) = id.controls(&name, pinned, cx);
+                let (select, action) = id.controls(self, &name, pinned, cx);
                 let mut colors = c;
-                let symbol = if matches!(id, OpenDocument::Word(_)) {
-                    colors.file_icon = FileFormat::Docs.color(c);
-                    FileFormat::Docs.symbol()
-                } else {
-                    "file-text"
-                };
+                let format = id.format(self);
+                colors.file_icon = format.color(c);
+                let symbol = format.symbol();
                 let tab = DocumentTab {
                     name: name.into(),
                     symbol,
@@ -133,6 +138,10 @@ impl Editor {
             colors: c,
             title,
             pdf: document.is_some(),
+            presentation: self
+                .active_document()
+                .is_some_and(|tab| tab.format(self) == FileFormat::Slides),
+            save_copy: self.active_office().is_some(),
             navigation,
             workspace,
             protection,

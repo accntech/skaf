@@ -68,6 +68,7 @@ impl Editor {
             match &cmd {
                 Home
                 | Switch(_)
+                | SwitchOffice(_)
                 | Word(_)
                 | New(_)
                 | Recent(_)
@@ -163,6 +164,14 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         use Command::*;
+        if self.active_office().is_some()
+            && matches!(
+                cmd,
+                Undo | Redo | Search | Zoom(_) | ZoomTo(_) | Actual | ToggleFocusMode | Sheet(_)
+            )
+        {
+            return;
+        }
         if self.comment.is_none()
             && !(matches!(cmd, Undo | Redo) && self.can_step_text_format(matches!(cmd, Undo), cx))
             && !matches!(

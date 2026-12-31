@@ -7,18 +7,36 @@ use opc::LazyPackage;
 use xml_tree::{El, Node};
 
 use crate::{
-    Budget, Error, Format, MAX_PACKAGE_BYTES, MAX_TEXT, OOXML, PACKAGE_LIMITS, Presentation,
-    ShapeBounds, SlideLayout, layout,
+    Budget, Error, Format, Geometry, MAX_PACKAGE_BYTES, MAX_TEXT, OOXML, PACKAGE_LIMITS,
+    PictureData, PictureFormat, Presentation, ShapeBounds, SlideLayout, layout,
 };
 
 const MAX_EDIT_BYTES: usize = 8 << 20;
 const MAX_PARAGRAPH_BYTES: usize = 64 << 10;
 const MAX_SHAPE_EDITS: usize = 16_384;
+const MAX_INSERTED_PICTURE_BYTES: usize = 32 << 20;
+
+mod commands;
+mod objects;
+mod style;
+pub use commands::{SlideCommand, SlideCommandResult};
+pub use style::TextStyle;
 
 #[derive(Clone, Debug)]
-struct InsertedTextBox {
+struct InsertedObject {
     bounds: ShapeBounds,
-    text: Arc<str>,
+    kind: InsertedKind,
+}
+
+#[derive(Clone, Debug)]
+enum InsertedKind {
+    Text(Arc<str>),
+    Shape(Geometry),
+    Picture {
+        data: Arc<PictureData>,
+        part: String,
+        relation: String,
+    },
 }
 
 #[derive(Clone, Default, Debug)]
@@ -26,7 +44,9 @@ struct SlideEdit {
     paragraphs: BTreeMap<usize, Arc<str>>,
     hidden: Option<bool>,
     positions: BTreeMap<u32, ShapeBounds>,
-    inserted: BTreeMap<u32, InsertedTextBox>,
+    inserted: BTreeMap<u32, InsertedObject>,
+    layers: Option<Vec<u32>>,
+    styles: BTreeMap<u32, style::TextStyles>,
 }
 
 #[derive(Clone, Debug)]
@@ -44,7 +64,7 @@ impl AsRef<[u8]> for Source<'_> {
     }
 }
 
-/// Stage text, geometry and visibility changes in an existing PPTX package.
+/// Editable PPTX session with staged slide edits and package-preserving output.
 #[derive(Clone, Debug)]
 pub struct PresentationEditor<'a> {
     source: Source<'a>,
@@ -52,6 +72,7 @@ pub struct PresentationEditor<'a> {
     slides: Arc<BTreeMap<usize, Arc<SlideEdit>>>,
     text_bytes: usize,
     shape_edits: usize,
+    picture_bytes: usize,
 }
 
 impl PresentationEditor<'static> {
@@ -107,6 +128,7 @@ impl<'a> PresentationEditor<'a> {
             slides: Arc::default(),
             text_bytes: 0,
             shape_edits: 0,
+            picture_bytes: 0,
         })
     }
 
@@ -184,6 +206,42 @@ impl<'a> PresentationEditor<'a> {
         Ok(())
     }
 
+    /// Locate editable source paragraph indices for a top-level shape. The
+    /// original index is retained when a staged edit clears a paragraph.
+    pub fn shape_paragraph_indices(
+        &self,
+        slide: usize,
+        shape_id: u32,
+    ) -> Result<Vec<usize>, Error> {
+        let part = self.part(slide)?;
+        let mut package = LazyPackage::open(self.source.as_ref(), &PACKAGE_LIMITS)?;
+        let root = Self::read_slide(&mut package, slide, part)?;
+        let shape = layout::find_shape(&root, shape_id)
+            .ok_or(Error::Edit("The shape no longer exists."))?;
+        let paragraphs: HashSet<_> = shape
+            .descendants()
+            .filter(|element| element.is("a:p"))
+            .map(std::ptr::from_ref)
+            .collect();
+        let mut budget = Budget::new("Slide text", MAX_TEXT);
+        let mut index = 0;
+        let mut result = Vec::new();
+        if let Some(body) = root.child("p:cSld") {
+            for paragraph in body.descendants().filter(|element| element.is("a:p")) {
+                if crate::text(paragraph, Format::PowerPoint, &mut budget)?.is_empty() {
+                    continue;
+                }
+                if paragraphs.contains(&std::ptr::from_ref(paragraph))
+                    && check_paragraph(paragraph).is_ok()
+                {
+                    result.push(index);
+                }
+                index += 1;
+            }
+        }
+        Ok(result)
+    }
+
     /// Set the slide's hidden flag using its zero-based deck index.
     pub fn set_hidden(&mut self, slide: usize, hidden: bool) -> Result<(), Error> {
         let original = self
@@ -206,7 +264,16 @@ impl<'a> PresentationEditor<'a> {
         } else {
             Self::read_slide(&mut package, slide, part)?
         };
-        layout::read_layout(&mut package, part, &root, self.presentation.slide_size())
+        layout::read_layout(
+            &mut package,
+            part,
+            &root,
+            self.presentation.slide_size(),
+            |id| match &self.slides.get(&slide)?.inserted.get(&id)?.kind {
+                InsertedKind::Picture { data, .. } => Some(data.clone()),
+                _ => None,
+            },
+        )
     }
 
     /// Move and resize a directly positioned, unlocked shape by its slide-local ID.
@@ -227,7 +294,7 @@ impl<'a> PresentationEditor<'a> {
                 .edit_mut(slide)
                 .inserted
                 .get_mut(&shape_id)
-                .ok_or(Error::Edit("The staged text box could not be located."))?;
+                .ok_or(Error::Edit("The staged object could not be located."))?;
             item.bounds = bounds;
             return Ok(());
         }
@@ -267,10 +334,18 @@ impl<'a> PresentationEditor<'a> {
         if self.text_bytes + text.len() > MAX_EDIT_BYTES {
             return Err(Error::Edit("Too much slide text is staged."));
         }
+        let id = self.next_shape_id(slide)?;
+        self.insert_object(slide, id, bounds, InsertedKind::Text(text.into()));
+        self.text_bytes += text.len();
+        Ok(id)
+    }
+
+    fn next_shape_id(&self, slide: usize) -> Result<u32, Error> {
         self.check_shape_budget()?;
         let part = self.part(slide)?;
-        let edit = self.slides.get(&slide);
-        let latest = edit
+        let latest = self
+            .slides
+            .get(&slide)
             .and_then(|edit| edit.inserted.last_key_value())
             .map(|(&id, _)| id);
         let max_id = if let Some(id) = latest {
@@ -285,19 +360,18 @@ impl<'a> PresentationEditor<'a> {
                 .max()
                 .unwrap_or(1)
         };
-        let id = max_id
+        max_id
             .checked_add(1)
-            .ok_or(Error::Edit("The slide has no free shape identifiers."))?;
-        self.edit_mut(slide).inserted.insert(
-            id,
-            InsertedTextBox {
-                bounds,
-                text: text.into(),
-            },
-        );
+            .ok_or(Error::Edit("The slide has no free shape identifiers."))
+    }
+
+    fn insert_object(&mut self, slide: usize, id: u32, bounds: ShapeBounds, kind: InsertedKind) {
+        let edit = self.edit_mut(slide);
+        edit.inserted.insert(id, InsertedObject { bounds, kind });
+        if let Some(order) = &mut edit.layers {
+            order.push(id);
+        }
         self.shape_edits += 1;
-        self.text_bytes += text.len();
-        Ok(id)
     }
 
     /// Change the text in a staged insertion without changing its shape ID or bounds.
@@ -310,10 +384,13 @@ impl<'a> PresentationEditor<'a> {
             .ok_or(Error::Edit(
                 "The text box was not inserted in this editing session.",
             ))?;
-        if previous.text.as_ref() == text {
+        let InsertedKind::Text(previous) = &previous.kind else {
+            return Err(Error::Edit("The inserted object is not a text box."));
+        };
+        if previous.as_ref() == text {
             return Ok(());
         }
-        let text_bytes = self.text_bytes - previous.text.len() + text.len();
+        let text_bytes = self.text_bytes - previous.len() + text.len();
         if text_bytes > MAX_EDIT_BYTES {
             return Err(Error::Edit("Too much slide text is staged."));
         }
@@ -321,8 +398,8 @@ impl<'a> PresentationEditor<'a> {
             .edit_mut(slide)
             .inserted
             .get_mut(&id)
-            .ok_or(Error::Edit("The staged text box could not be located."))?;
-        item.text = text.into();
+            .ok_or(Error::Edit("The staged object could not be located."))?;
+        item.kind = InsertedKind::Text(text.into());
         self.text_bytes = text_bytes;
         Ok(())
     }
@@ -341,14 +418,30 @@ impl<'a> PresentationEditor<'a> {
     pub fn save_bytes(&self) -> Result<Vec<u8>, Error> {
         let mut package = LazyPackage::open(self.source.as_ref(), &PACKAGE_LIMITS)?;
         let mut replacements = BTreeMap::new();
+        let mut additions = BTreeMap::new();
+        let mut media = Vec::new();
         for (&slide, edit) in self.slides.iter() {
             if !edit.is_empty() {
                 let part = self.part(slide)?;
                 let updated = self.rewrite_slide(&mut package, slide, part, edit)?;
                 replacements.insert(opc::normalize(part), updated);
+                objects::stage_picture_parts(
+                    &mut package,
+                    part,
+                    edit,
+                    &mut replacements,
+                    &mut additions,
+                    &mut media,
+                )?;
             }
         }
-        let bytes = opc::rewrite_parts(self.source.as_ref(), &PACKAGE_LIMITS, replacements)?;
+        objects::stage_picture_types(&mut package, media, &mut replacements)?;
+        let bytes = opc::rewrite_parts_with_additions(
+            self.source.as_ref(),
+            &PACKAGE_LIMITS,
+            replacements,
+            additions,
+        )?;
         if bytes.len() > MAX_PACKAGE_BYTES {
             return Err(Error::TooLarge);
         }
@@ -394,7 +487,11 @@ impl<'a> PresentationEditor<'a> {
         }
         // Match the canonical tree before appending the new nodes. Existing
         // branches retain their original namespace prefixes and extensions.
-        if !edit.positions.is_empty() || !edit.inserted.is_empty() {
+        if !edit.positions.is_empty()
+            || !edit.inserted.is_empty()
+            || edit.layers.is_some()
+            || !edit.styles.is_empty()
+        {
             edit_shapes(&mut original, &canonical, edit)?;
         }
         Ok(opc::encode_xml(&original))
@@ -428,6 +525,8 @@ impl SlideEdit {
             && self.paragraphs.is_empty()
             && self.positions.is_empty()
             && self.inserted.is_empty()
+            && self.layers.is_none()
+            && self.styles.is_empty()
     }
 }
 
@@ -471,6 +570,9 @@ fn edit_shapes(original: &mut El, canonical: &El, edit: &SlideEdit) -> Result<()
             extent.set_attr("cy", bounds.height);
             modified += 1;
         }
+        if let Some(styles) = layout::shape_id(spec).and_then(|id| edit.styles.get(&id)) {
+            styles.apply(shape, spec, drawing_ns);
+        }
     }
     if modified != edit.positions.len() {
         return Err(Error::Edit("A staged shape could not be located."));
@@ -480,22 +582,57 @@ fn edit_shapes(original: &mut El, canonical: &El, edit: &SlideEdit) -> Result<()
         .iter()
         .position(|node| matches!(node, Node::El(el) if el.is("p:extLst")))
         .unwrap_or(original.children.len());
+    let mut indices: BTreeMap<_, _> = canonical
+        .children
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| match item {
+            Node::El(node) => layout::shape_id(node).map(|id| (id, index)),
+            _ => None,
+        })
+        .collect();
+    for index in indices.values_mut() {
+        if *index >= insert_at {
+            *index += edit.inserted.len();
+        }
+    }
+    for (offset, &id) in edit.inserted.keys().enumerate() {
+        indices.insert(id, insert_at + offset);
+    }
     original.children.splice(
         insert_at..insert_at,
-        edit.inserted
-            .iter()
-            .map(|(&id, shape)| Node::El(text_box(id, shape, &presentation_ns, drawing_ns))),
+        edit.inserted.iter().map(|(&id, shape)| {
+            let mut element = match &shape.kind {
+                InsertedKind::Text(text) => {
+                    text_box(id, shape.bounds, text, &presentation_ns, drawing_ns)
+                }
+                InsertedKind::Shape(geometry) => {
+                    objects::shape(id, shape.bounds, *geometry, &presentation_ns, drawing_ns)
+                }
+                InsertedKind::Picture { relation, .. } => {
+                    objects::picture(id, shape.bounds, relation, &presentation_ns, drawing_ns)
+                }
+            };
+            if let Some(styles) = edit.styles.get(&id) {
+                let canonical = element.clone();
+                styles.apply(&mut element, &canonical, drawing_ns);
+            }
+            Node::El(element)
+        }),
     );
+    if let Some(order) = &edit.layers {
+        objects::apply_layer_order(&mut original.children, &indices, order)?;
+    }
     Ok(())
 }
 
-fn text_box(id: u32, shape: &InsertedTextBox, presentation_ns: &str, drawing_ns: &str) -> El {
-    let ShapeBounds {
-        x,
-        y,
-        width,
-        height,
-    } = shape.bounds;
+fn text_box(
+    id: u32,
+    bounds: ShapeBounds,
+    value: &str,
+    presentation_ns: &str,
+    drawing_ns: &str,
+) -> El {
     let identity = El::new("p:nvSpPr")
         .with_child(
             El::new("p:cNvPr")
@@ -505,15 +642,7 @@ fn text_box(id: u32, shape: &InsertedTextBox, presentation_ns: &str, drawing_ns:
         .with_child(El::new("p:cNvSpPr").with_attr("txBox", 1))
         .with_child(El::new("p:nvPr"));
     let properties = El::new("p:spPr")
-        .with_child(
-            El::new("a:xfrm")
-                .with_child(El::new("a:off").with_attr("x", x).with_attr("y", y))
-                .with_child(
-                    El::new("a:ext")
-                        .with_attr("cx", width)
-                        .with_attr("cy", height),
-                ),
-        )
+        .with_child(objects::transform(bounds))
         .with_child(
             El::new("a:prstGeom")
                 .with_attr("prst", "rect")
@@ -527,7 +656,7 @@ fn text_box(id: u32, shape: &InsertedTextBox, presentation_ns: &str, drawing_ns:
             El::new("a:p").with_child(
                 El::new("a:r")
                     .with_child(El::new("a:rPr").with_attr("sz", 1800))
-                    .with_child(El::new("a:t").with_text(shape.text.as_ref())),
+                    .with_child(El::new("a:t").with_text(value)),
             ),
         );
     El::new("p:sp")

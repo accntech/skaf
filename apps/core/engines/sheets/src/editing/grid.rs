@@ -1,9 +1,10 @@
 use std::collections::btree_map::Range;
 
-use xml_tree::{El, Node};
+use xml_tree::{El, Local, Node};
 
 use super::formula::Scalar;
-use super::{CellEdits, Coord, StoredValue, qualified};
+use super::style::CellMerge;
+use super::{CellEdits, Coord, SavedCell, StoredValue, qualified};
 use crate::Error;
 
 const MAX_ROWS: u32 = 1_048_576;
@@ -127,35 +128,72 @@ impl TargetRules {
         let mut merges = Vec::new();
         if let Some(items) = sheet.child("x:mergeCells") {
             for item in items.children("x:mergeCell") {
-                let (first, last) = item
-                    .attr("ref")
-                    .and_then(|value| value.split_once(':'))
-                    .ok_or(Error::Edit("Invalid merged cell range."))?;
-                merges.push((cell_ref(first)?, cell_ref(last)?));
+                merges.push(merge_coordinates(item)?);
             }
         }
         Ok(Self { protected, merges })
     }
-    pub fn check(&self, position: Coord) -> Result<(), Error> {
+    pub fn merges(&self) -> &[(Coord, Coord)] {
+        &self.merges
+    }
+    pub fn check_protection(&self) -> Result<(), Error> {
         if self.protected {
             return Err(Error::Edit("The worksheet is protected."));
-        }
-        for &(first, last) in &self.merges {
-            if first != position
-                && (first.0..=last.0).contains(&position.0)
-                && (first.1..=last.1).contains(&position.1)
-            {
-                return Err(Error::Edit("Use the first cell in the merged range."));
-            }
         }
         Ok(())
     }
 }
 
+fn merge_coordinates(item: &El) -> Result<(Coord, Coord), Error> {
+    let (first, last) = item.attr("ref").and_then(|value| value.split_once(':'))
+        .ok_or(Error::Edit("Invalid merged cell range."))?;
+    Ok((cell_ref(first)?, cell_ref(last)?))
+}
+
+pub(super) fn write_merges(sheet: &mut El, merges: &[CellMerge]) {
+    let mut expected: std::collections::BTreeSet<_> = merges.iter().map(|merge| {
+        ((merge.first_row, merge.first_col), (merge.last_row, merge.last_col))
+    }).collect();
+    let index = sheet.children.iter().position(|node| matches!(node, Node::El(el) if el.is(Local("mergeCells"))));
+    let index = index.unwrap_or_else(|| {
+        // SpreadsheetML places mergeCells before these optional worksheet sections.
+        let index = sheet.children.iter().position(|node| matches!(node, Node::El(el) if matches!(el.local(),
+            "phoneticPr" | "conditionalFormatting" | "dataValidations" | "hyperlinks" | "printOptions"
+            | "pageMargins" | "pageSetup" | "headerFooter" | "rowBreaks" | "colBreaks" | "customProperties"
+            | "cellWatches" | "ignoredErrors" | "smartTags" | "drawing" | "legacyDrawing" | "legacyDrawingHF"
+            | "drawingHF" | "picture" | "oleObjects" | "controls" | "webPublishItems" | "tableParts" | "extLst"
+        ))).unwrap_or(sheet.children.len());
+        sheet.children.insert(index, El::new(qualified(sheet, "mergeCells")).into());
+        index
+    });
+    let Node::El(list) = &mut sheet.children[index] else { return };
+    list.children.retain(|node| {
+        let Node::El(merge) = node else { return true };
+        if !merge.is(Local("mergeCell")) {
+            return true;
+        }
+        merge_coordinates(merge).is_ok_and(|((r1, c1), (r2, c2))| {
+            expected.remove(&((r1.min(r2), c1.min(c2)), (r1.max(r2), c1.max(c2))))
+        })
+    });
+    let name = qualified(list, "mergeCell");
+    for (first, last) in expected {
+        list.children.push(El::new(&name).with_attr("ref", format!("{}:{}", reference(first), reference(last))).into());
+    }
+    if merges.is_empty() {
+        sheet.children.remove(index);
+    } else {
+        list.set_attr("count", merges.len());
+    }
+}
+
 pub(super) fn check_cell(cell: &El) -> Result<(), Error> {
-    if cell.child("x:f").is_some() || cell.has_attr("cm") || cell.has_attr("vm") {
+    let special_formula = cell
+        .child("x:f")
+        .is_some_and(|f| !matches!(f.attr("t"), None | Some("normal")) || f.has_attr("ref"));
+    if special_formula || cell.has_attr("cm") || cell.has_attr("vm") {
         return Err(Error::Edit(
-            "Formula results and cells with value metadata are read-only.",
+            "Shared or array formulas and cells with value metadata are read-only.",
         ));
     }
     Ok(())
@@ -166,6 +204,7 @@ pub(super) struct Outcome {
     pub(super) changed: bool,
     pub(super) formulas: bool,
     pub(super) removed_shared_reference: bool,
+    pub(super) formula_changed: bool,
     added_cell: bool,
 }
 
@@ -173,6 +212,7 @@ pub(super) fn rewrite(
     original: &mut El,
     canonical: &El,
     edits: &CellEdits,
+    refresh_formulas: bool,
     result: impl Fn(Coord) -> Option<Scalar>,
 ) -> Result<Outcome, Error> {
     sheet_data(canonical)?;
@@ -209,6 +249,7 @@ pub(super) fn rewrite(
                         row,
                         edits_for_row(edits, row),
                         &mut state,
+                        &result,
                     );
                     while pending.next_if(|(position, _)| position.0 == row).is_some() {}
                 }
@@ -218,6 +259,7 @@ pub(super) fn rewrite(
                     index,
                     edits_for_row(edits, index),
                     &mut state,
+                    refresh_formulas,
                     &result,
                 )?;
                 while pending
@@ -238,6 +280,7 @@ pub(super) fn rewrite(
             row,
             edits_for_row(edits, row),
             &mut state,
+            &result,
         );
         while pending.next_if(|(position, _)| position.0 == row).is_some() {}
     }
@@ -255,7 +298,7 @@ pub(super) fn rewrite(
     Ok(state)
 }
 
-fn edits_for_row(edits: &CellEdits, row: u32) -> Range<'_, Coord, StoredValue> {
+fn edits_for_row(edits: &CellEdits, row: u32) -> Range<'_, Coord, SavedCell> {
     edits.range((row, 0)..=(row, MAX_COLUMNS - 1))
 }
 
@@ -263,13 +306,21 @@ fn append_row(
     output: &mut Vec<Node>,
     row_name: &str,
     index: u32,
-    edits: Range<'_, Coord, StoredValue>,
+    edits: Range<'_, Coord, SavedCell>,
     state: &mut Outcome,
+    result: &impl Fn(Coord) -> Option<Scalar>,
 ) {
     let mut row = El::new(row_name).with_attr("r", index + 1);
     let cell_name = qualified(&row, "c");
     for (&position, value) in edits {
-        insert_cell(&mut row.children, &cell_name, position, value, state);
+        insert_cell(
+            &mut row.children,
+            &cell_name,
+            position,
+            value,
+            state,
+            result,
+        );
     }
     if !row.children.is_empty() {
         output.push(row.into());
@@ -280,8 +331,9 @@ fn rewrite_row(
     row: &mut El,
     canonical: &El,
     index: u32,
-    edits: Range<'_, Coord, StoredValue>,
+    edits: Range<'_, Coord, SavedCell>,
     state: &mut Outcome,
+    refresh_formulas: bool,
     result: &impl Fn(Coord) -> Option<Scalar>,
 ) -> Result<(), Error> {
     let mut pending = edits.peekable();
@@ -298,7 +350,8 @@ fn rewrite_row(
             (node, source) => {
                 if matches!(source, Node::El(el) if el.is("x:extLst")) {
                     for (&position, value) in pending.by_ref() {
-                        inserted |= insert_cell(&mut output, &cell_name, position, value, state);
+                        inserted |=
+                            insert_cell(&mut output, &cell_name, position, value, state, result);
                     }
                 }
                 output.push(node);
@@ -307,59 +360,46 @@ fn rewrite_row(
         };
         let column = cell_column(source, index, &mut next)?;
         while let Some((&position, value)) = pending.next_if(|(position, _)| position.1 < column) {
-            inserted |= insert_cell(&mut output, &cell_name, position, value, state);
+            inserted |= insert_cell(&mut output, &cell_name, position, value, state, result);
         }
-        if let Some((_, value)) = pending.next_if(|(position, _)| position.1 == column) {
+        let edit = pending.next_if(|(position, _)| position.1 == column).map(|(_, edit)| edit);
+        if let Some(style) = edit.and_then(|edit| edit.style) {
+            cell.set_attr("s", style);
+            state.changed = true;
+        }
+        if let Some(value) = edit.and_then(|edit| edit.value.as_ref()) {
             check_cell(source)?;
             state.changed = true;
             state.removed_shared_reference |= source.attr("t") == Some("s");
-            clear_value(&mut cell, source);
-            write_cell(&mut cell, value);
-        } else if let Some(formula) = source.child("x:f") {
+            clear_value(&mut cell, source, true);
+            let formula_changed =
+                source.child("x:f").is_some() || matches!(value, StoredValue::Formula(_));
+            state.formulas |= formula_changed;
+            state.formula_changed |= formula_changed;
+            write_cell(&mut cell, value, || result((index, column)));
+        } else if refresh_formulas && let Some(formula) = source.child("x:f") {
             if !matches!(formula.attr("t"), None | Some("normal" | "shared")) {
                 return Err(Error::Edit(
                     "Array formulas and data tables require a spreadsheet application.",
                 ));
             }
             state.formulas = true;
-            let computed = result((index, column));
-            if computed.is_some() || source.child("x:v").is_some() || source.child("x:is").is_some()
-            {
+            if let Some(computed) = result((index, column)) {
                 state.changed = true;
                 state.removed_shared_reference |= source.attr("t") == Some("s");
-                clear_value(&mut cell, source);
-                let cached = match computed {
-                    Some(Scalar::Number(n)) => Some(n.to_string()),
-                    Some(Scalar::Boolean(b)) => {
-                        cell.set_attr("t", "b");
-                        Some(u8::from(b).to_string())
-                    }
-                    Some(Scalar::Text(text)) => {
-                        cell.set_attr("t", "str");
-                        Some(encode_text(&text))
-                    }
-                    Some(Scalar::Error(message)) => {
-                        cell.set_attr("t", "e");
-                        Some(message.to_owned())
-                    }
-                    _ => None,
-                };
-                if let Some(text) = cached {
-                    let pos = source
-                        .children
-                        .iter()
-                        .take_while(|n| !matches!(n,Node::El(e) if e.is("x:f")))
-                        .count();
-                    let value = El::new(qualified(&cell, "v")).with_text(text);
-                    cell.children
-                        .insert((pos + 1).min(cell.children.len()), value.into());
-                }
+                let pos = source
+                    .children
+                    .iter()
+                    .take_while(|n| !matches!(n, Node::El(e) if e.is("x:f")))
+                    .count();
+                clear_value(&mut cell, source, false);
+                write_formula_cache(&mut cell, (pos + 1).min(source.children.len()), computed);
             }
         }
         output.push(cell.into());
     }
     for (&position, value) in pending {
-        inserted |= insert_cell(&mut output, &cell_name, position, value, state);
+        inserted |= insert_cell(&mut output, &cell_name, position, value, state, result);
     }
     if inserted {
         row.remove_attr("spans");
@@ -368,13 +408,14 @@ fn rewrite_row(
     Ok(())
 }
 
-fn clear_value(cell: &mut El, source: &El) {
+fn clear_value(cell: &mut El, source: &El, clear_formula: bool) {
     cell.remove_attr("t");
     let mut index = 0;
     cell.children.retain(|_| {
         let keep = !matches!(
             source.children.get(index),
             Some(Node::El(node)) if node.is("x:v") || node.is("x:is")
+                || (clear_formula && node.is("x:f"))
         );
         index += 1;
         keep
@@ -385,17 +426,25 @@ fn insert_cell(
     output: &mut Vec<Node>,
     name: &str,
     position: Coord,
-    value: &StoredValue,
+    edit: &SavedCell,
     state: &mut Outcome,
+    result: &impl Fn(Coord) -> Option<Scalar>,
 ) -> bool {
-    if matches!(value, StoredValue::Blank) {
+    if edit.style.is_none() && matches!(edit.value, None | Some(StoredValue::Blank)) {
         return false;
     }
     let mut cell = El::new(name).with_attr("r", reference(position));
-    write_cell(&mut cell, value);
+    if let Some(style) = edit.style {
+        cell.set_attr("s", style);
+    }
+    if let Some(value) = &edit.value {
+        write_cell(&mut cell, value, || result(position));
+    }
     output.push(cell.into());
     state.changed = true;
     state.added_cell = true;
+    state.formulas |= matches!(edit.value, Some(StoredValue::Formula(_)));
+    state.formula_changed |= matches!(edit.value, Some(StoredValue::Formula(_)));
     true
 }
 
@@ -414,7 +463,7 @@ pub(super) fn reference((row, column): Coord) -> String {
     label
 }
 
-fn write_cell(cell: &mut El, value: &StoredValue) {
+fn write_cell(cell: &mut El, value: &StoredValue, result: impl FnOnce() -> Option<Scalar>) {
     let value = match value {
         StoredValue::Text(text) => {
             cell.set_attr("t", "inlineStr");
@@ -430,9 +479,33 @@ fn write_cell(cell: &mut El, value: &StoredValue) {
             El::new(qualified(cell, "v")).with_text(if *b { "1" } else { "0" })
         }
         StoredValue::Blank => return,
+        StoredValue::Formula(source) => {
+            let formula = El::new(qualified(cell, "f")).with_text(source);
+            cell.children.insert(0, formula.into());
+            if let Some(computed) = result() {
+                write_formula_cache(cell, 1, computed);
+            }
+            return;
+        }
     };
     // A cell's extension list follows its value.
     cell.children.insert(0, value.into());
+}
+
+fn write_formula_cache(cell: &mut El, position: usize, computed: Scalar) {
+    let (kind, text) = match computed {
+        Scalar::Number(n) => (None, n.to_string()),
+        Scalar::Boolean(b) => (Some("b"), u8::from(b).to_string()),
+        Scalar::Text(text) => (Some("str"), encode_text(&text)),
+        Scalar::Error(message) => (Some("e"), message.to_owned()),
+        Scalar::Blank | Scalar::Unknown => return,
+    };
+    if let Some(kind) = kind {
+        cell.set_attr("t", kind);
+    }
+    let value = El::new(qualified(cell, "v")).with_text(text);
+    cell.children
+        .insert(position.min(cell.children.len()), value.into());
 }
 
 fn escape_unit(value: &str) -> Option<u16> {

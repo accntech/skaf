@@ -12,7 +12,6 @@ impl docs::Host for Editor {
     fn activate_word(&mut self, id: WordId) {
         self.workspace.select(Some(OpenDocument::Word(id)));
     }
-
     fn words(&self) -> &word::Words {
         &self.workspace.secondary
     }
@@ -108,10 +107,11 @@ impl docs::Host for Editor {
         self.switch(None, cx)
     }
     fn resume_document(&mut self, cx: &mut Context<Self>) {
-        self.switch(
-            self.workspace.primary.session.docs().last().map(|d| d.id),
-            cx,
-        )
+        if let Some(id) = self.workspace.primary.session.docs().last().map(|d| d.id) {
+            self.switch(Some(id), cx);
+        } else {
+            self.resume_open_document(cx);
+        }
     }
     fn reset_zoom_input(&mut self) {
         self.zoom_input = None;
@@ -207,6 +207,7 @@ impl Command {
 pub(crate) fn docs_close_plan(plan: ClosePlan) -> docs::ClosePlan {
     plan.map_ids(|tab| match tab {
         OpenDocument::Word(id) => docs::Tab::Word(id),
+        OpenDocument::Office(id) => docs::Tab::Office(id),
         OpenDocument::Pdf(DocId(id)) => docs::Tab::Other(id),
     })
 }
@@ -214,6 +215,7 @@ pub(crate) fn docs_close_plan(plan: ClosePlan) -> docs::ClosePlan {
 fn workspace_close_plan(plan: docs::ClosePlan) -> ClosePlan {
     plan.map_ids(|tab| match tab {
         docs::Tab::Word(id) => OpenDocument::Word(id),
+        docs::Tab::Office(id) => OpenDocument::Office(id),
         docs::Tab::Other(id) => OpenDocument::Pdf(DocId(id)),
     })
 }

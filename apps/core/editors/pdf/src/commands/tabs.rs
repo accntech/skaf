@@ -81,10 +81,17 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         use desktop_shell::workspace::{CloseStep, next_close};
+        if tabs.iter().any(|tab| matches!(tab, OpenDocument::Office(id) if self.office_tabs.get(id).is_some_and(|sheet| sheet.busy))) {
+            self.message("Wait for the current operation to finish.".to_owned(), cx);
+            return;
+        }
         while let Some(step) = next_close(&mut tabs, |&tab| self.tab_dirty(tab)) {
             match step {
                 CloseStep::Close(OpenDocument::Pdf(id)) => self.close_tab(id, false, cx),
                 CloseStep::Close(OpenDocument::Word(id)) => self.close_word(id, false, cx),
+                CloseStep::Close(OpenDocument::Office(id)) => {
+                    self.close_office(id, false, None, cx)
+                }
                 CloseStep::Confirm(tab) => {
                     self.activate_document(tab, cx);
                     self.show(Form::Close(ClosePlan::Tabs(tabs)), w, cx);
@@ -104,15 +111,12 @@ impl Editor {
         self.tab_previews.remove(id);
         if closing {
             let last_word = self.workspace.secondary.ids().next_back();
-            if self.workspace.primary.session.docs().is_empty()
-                && let Some(id) = last_word
-            {
+            if let Some(id) = self.workspace.primary.session.docs().last().map(|d| d.id) {
+                self.switch(Some(id), cx);
+            } else if let Some(id) = last_word {
                 self.switch_word(id, cx);
             } else {
-                self.switch(
-                    self.workspace.primary.session.docs().last().map(|d| d.id),
-                    cx,
-                );
+                self.resume_open_document(cx);
             }
         }
     }
@@ -143,6 +147,10 @@ impl Editor {
     }
 
     pub(super) fn ask_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.office_tabs.values().any(|tab| tab.busy) {
+            self.message("Wait for the current operation to finish.".to_owned(), cx);
+            return;
+        }
         let dirty = self
             .workspace
             .secondary
@@ -156,6 +164,11 @@ impl Editor {
                     .iter()
                     .find(|doc| doc.dirty)
                     .map(|doc| OpenDocument::Pdf(doc.id))
+            })
+            .or_else(|| {
+                self.office_tabs
+                    .iter()
+                    .find_map(|(&id, tab)| tab.dirty.then_some(OpenDocument::Office(id)))
             });
         let Some(dirty) = dirty else {
             self.flush_reading_history();

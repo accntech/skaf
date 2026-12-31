@@ -7,6 +7,9 @@ enum Unlocked {
 
 impl Editor {
     pub(super) fn run_command(&mut self, cmd: Command, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.menu_item_enabled(&cmd, cx) {
+            return;
+        }
         self.close_dialog(w, cx);
         w.focus(&self.focus, cx);
         self.dispatch(cmd, w, cx);
@@ -134,6 +137,8 @@ impl Editor {
                         w,
                         cx,
                     )?;
+                } else if let Some(id) = self.active_office() {
+                    self.save_office(id, Some(plan), w, cx);
                 } else {
                     self.save_dialog(false, Some(plan), w, cx)?;
                 }
@@ -240,16 +245,12 @@ impl Editor {
                 return Ok(());
             }
             Form::NewFile | Form::Commands | Form::More | Form::CompactTools => {
-                let cmd = menu_items(
-                    &form,
-                    self.pdf_active().is_some(),
-                    self.word().is_some(),
-                    &text,
-                )
-                .into_iter()
-                .nth(d.selected)
-                .context("No matching command.")?
-                .2;
+                let cmd = self
+                    .editor_menu_items(&form, &text, cx)
+                    .into_iter()
+                    .nth(d.selected)
+                    .context("No matching command.")?
+                    .2;
                 self.run_command(cmd, w, cx);
                 return Ok(());
             }

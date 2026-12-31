@@ -12,6 +12,8 @@ workspace = true
 
 [dependencies]
 archive = { path = "../../crates/archive" }
+deckcraft-engine.workspace = true
+deckcraft-pptx.workspace = true
 export = { version = "0.1.0", path = "../../crates/export" }
 opc = { path = "../../crates/opc" }
 thiserror.workspace = true

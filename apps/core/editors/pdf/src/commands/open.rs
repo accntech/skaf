@@ -3,6 +3,7 @@ use super::*;
 enum Opened {
     Pdf(Box<skaf_pdf_engine::PreparedDocument>),
     Word(skaf_docs::WordOpen),
+    Office(Box<skaf_office_ui::PreparedOffice>),
 }
 
 impl Editor {
@@ -96,17 +97,20 @@ impl Editor {
                 self.switch_word(id, cx);
                 continue;
             }
-            if skaf_office_ui::supports(&path) {
-                match skaf_office_ui::open(path.clone(), cx) {
-                    Ok(()) => self.prefs.remember(&path),
-                    Err(error) => self.error(error, window, cx),
-                }
+            if let Some(id) = self.office_for_path(&path) {
+                self.switch_office(id, cx);
                 continue;
             }
             self.files.opening = true;
             let context = self.workspace.primary.session.open_context();
             let source = path.clone();
             let job = cx.background_spawn(async move {
+                if skaf_office_ui::supports(&source) {
+                    std::fs::metadata(&source).map_err(FileOpenError::Read)?;
+                    return skaf_office_ui::PreparedOffice::open(source)
+                        .map(|office| Opened::Office(Box::new(office)))
+                        .map_err(FileOpenError::Office);
+                }
                 let raw = input::read(&source).map_err(FileOpenError::Read)?;
                 if !raw.starts_with(b"%PDF")
                     && source
@@ -178,6 +182,22 @@ impl Editor {
                             Ok(Opened::Word(skaf_docs::WordOpen::PasswordRequired)) => {
                                 this.show(Form::UnlockWord(path), window, cx);
                             }
+                            Ok(Opened::Office(office)) => {
+                                let format = if office.is_workbook() {
+                                    FileFormat::Sheets
+                                } else {
+                                    FileFormat::Slides
+                                };
+                                this.add_office(
+                                    format,
+                                    Some(*office),
+                                    Some(path.clone()),
+                                    window,
+                                    cx,
+                                );
+                                this.prefs.remember(&path);
+                                this.open_next(window, cx);
+                            }
                             Ok(Opened::Pdf(prepared)) => {
                                 let id = this.workspace.primary.session.commit_open(*prepared);
                                 this.restore_tab_pin(OpenDocument::Pdf(id));
@@ -198,7 +218,7 @@ impl Editor {
                                     cx,
                                 );
                             }
-                            Err(FileOpenError::Word(error)) => {
+                            Err(FileOpenError::Word(error) | FileOpenError::Office(error)) => {
                                 this.error(
                                     format!("{}: {error}", document::name(&path)),
                                     window,

@@ -10,6 +10,7 @@ const MENU_WIDTH: f32 = 26.;
 impl OpenDocument {
     pub(super) fn controls(
         self,
+        editor: &Editor,
         name: &str,
         pinned: bool,
         cx: &Context<Editor>,
@@ -33,6 +34,35 @@ impl OpenDocument {
                 "Close document",
                 Command::Word(Action::Close(id)),
             ),
+            Self::Office(id) => {
+                let (kind, tab, close, unpin, label) = if self.format(editor) == FileFormat::Slides
+                {
+                    (
+                        "slide",
+                        "slide-tab",
+                        "slide-close",
+                        "slide-unpin",
+                        "Close presentation",
+                    )
+                } else {
+                    (
+                        "sheet",
+                        "sheet-tab",
+                        "sheet-close",
+                        "sheet-unpin",
+                        "Close workbook",
+                    )
+                };
+                (
+                    kind,
+                    tab,
+                    close,
+                    unpin,
+                    id,
+                    label,
+                    Command::CloseTabs(vec![self]),
+                )
+            }
         };
         let select = bind((key, number), name.to_owned(), self.switch_command(), cx)
             .debug_selector(move || format!("{kind}-document-{number}"));
@@ -137,7 +167,7 @@ impl Editor {
                 dirty,
                 pinned,
             } = info;
-            let (select, action) = tab.controls(&name, pinned, cx);
+            let (select, action) = tab.controls(self, &name, pinned, cx);
             let selected = tab.active(self);
             let label = if dirty {
                 format!("{name} (unsaved changes)")

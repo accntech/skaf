@@ -18,6 +18,8 @@ pub struct Titlebar {
     pub colors: Colors,
     pub title: Option<String>,
     pub pdf: bool,
+    pub presentation: bool,
+    pub save_copy: bool,
     pub navigation: Option<Button>,
     pub workspace: Option<Div>,
     pub protection: Option<&'static str>,
@@ -32,7 +34,7 @@ pub fn titlebar_icon(button: Button, symbol: &str, tip: SharedString, compact: b
 
 impl Titlebar {
     pub fn render(self, bar: Div, window: &Window, button: impl Fn(&'static str, SharedString, Action) -> Button) -> Div {
-        let Self { width, compact, colors: c, title, pdf, navigation, workspace, protection, theme } = self;
+        let Self { width, compact, colors: c, title, pdf, presentation, save_copy, navigation, workspace, protection, theme } = self;
         let action = |id, symbol, tip: &'static str, command| titlebar_icon(button(id, tip.into(), command), symbol, tip.into(), compact);
         let phone = width < 520.;
         let combine = workspace.is_some();
@@ -48,7 +50,12 @@ impl Titlebar {
             .children(navigation)
             .when(title.is_some(), |bar| {
                 let (print_id, save_id) = if pdf { ("print", "save") } else { ("word-print", "word-save") };
-                bar.child(action(print_id, "printer", "Print", Action::Print)).child(action(save_id, "save", "Save", Action::Save))
+                bar.when(!presentation, |bar| bar.child(action(print_id, "printer", "Print", Action::Print))).child(action(
+                    save_id,
+                    "save",
+                    if save_copy { "Save a Copy" } else { "Save" },
+                    Action::Save,
+                ))
             })
             .when(combine && !compact, |s| s.child(rule(c)))
             .children(workspace)
@@ -77,7 +84,7 @@ impl Titlebar {
             .when(compact, |s| {
                 s.child(action("commands", "command", "Find a tool", Action::Commands).when(!phone || title.is_none(), |b| b.w(px(TOUCH_TARGET))))
             })
-            .when(!phone && title.is_some(), |s| {
+            .when(!phone && title.is_some() && !presentation, |s| {
                 s.child(action(
                     "titlebar-focus",
                     "focus",

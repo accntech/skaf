@@ -1,11 +1,13 @@
 //! Native editing windows for Excel and PowerPoint Open XML documents.
 #![forbid(unsafe_code)]
+#![recursion_limit = "256"]
 
 mod document;
 mod history;
 mod recovery;
 mod render;
 mod slide_canvas;
+mod slides_workspace;
 
 use anyhow::{Result, anyhow};
 use document::{
@@ -13,27 +15,44 @@ use document::{
     Target,
 };
 use gpui::{prelude::*, *};
-use gpui_component::input::TextareaState;
-use history::History;
+use gpui_component::{WindowExt as _, input::{InputEvent, TextareaState}};
+use history::{Entry, History};
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     time::Duration,
 };
 use ui::{InputState, Root};
 
-actions!(skaf_office, [SaveCopy, CloseOffice, UndoOffice, RedoOffice]);
+actions!(
+    skaf_office,
+    [
+        SaveCopy,
+        CloseOffice,
+        UndoOffice,
+        RedoOffice,
+        FindSlideTool,
+        CancelSlideEdit
+    ]
+);
 
 struct OfficeBindings;
 impl Global for OfficeBindings {}
 
 pub use recovery::{EXTENSION as RECOVERY_EXTENSION, configure as configure_recovery};
+pub use render::SheetTool;
 
 pub fn supports(path: &Path) -> bool {
     Source::recovery_path(path) || Source::from_path(path.to_owned()).is_some()
 }
 
 pub fn open(path: PathBuf, cx: &mut App) -> Result<()> {
-    let source = if Source::recovery_path(&path) {
+    start(office_source(path)?, None, cx);
+    Ok(())
+}
+
+fn office_source(path: PathBuf) -> Result<Source> {
+    Ok(if Source::recovery_path(&path) {
         Source {
             kind: Kind::Workbook,
             path: Some(path),
@@ -42,21 +61,23 @@ pub fn open(path: PathBuf, cx: &mut App) -> Result<()> {
     } else {
         Source::from_path(path)
             .ok_or_else(|| anyhow!("Choose an XLSX, XLSM, PPTX, or Skaf Office recovery file."))?
-    };
-    start(source, cx);
-    Ok(())
+    })
 }
 
-pub fn new_workbook(cx: &mut App) -> Result<()> {
-    start(
-        Source {
-            kind: Kind::Workbook,
-            path: None,
-            extension: "xlsx",
-        },
-        cx,
-    );
-    Ok(())
+pub struct PreparedOffice(Loaded);
+
+impl PreparedOffice {
+    pub fn open(path: PathBuf) -> Result<Self> {
+        office_source(path)?.load().map(Self)
+    }
+
+    pub fn is_workbook(&self) -> bool {
+        matches!(self.0.source.kind, Kind::Workbook)
+    }
+
+    pub fn open_window(self, cx: &mut App) {
+        start(self.0.source.clone(), Some(self.0), cx);
+    }
 }
 
 pub fn new_presentation(cx: &mut App) -> Result<()> {
@@ -66,12 +87,13 @@ pub fn new_presentation(cx: &mut App) -> Result<()> {
             path: None,
             extension: "pptx",
         },
+        None,
         cx,
     );
     Ok(())
 }
 
-fn start(source: Source, cx: &mut App) {
+fn start(source: Source, prepared: Option<Loaded>, cx: &mut App) {
     if cx.try_global::<OfficeBindings>().is_none() {
         let (save, close, undo, redo) = if cfg!(target_os = "macos") {
             ("cmd-shift-s", "cmd-w", "cmd-z", "cmd-shift-z")
@@ -83,21 +105,34 @@ fn start(source: Source, cx: &mut App) {
             KeyBinding::new(close, CloseOffice, Some("SkafOffice")),
             KeyBinding::new(undo, UndoOffice, Some("SkafOffice && !Input")),
             KeyBinding::new(redo, RedoOffice, Some("SkafOffice && !Input")),
+            KeyBinding::new(
+                if cfg!(target_os = "macos") {
+                    "cmd-k"
+                } else {
+                    "ctrl-k"
+                },
+                FindSlideTool,
+                Some("SkafOffice"),
+            ),
+            KeyBinding::new("escape", CancelSlideEdit, Some("SkafOffice")),
         ]);
         cx.set_global(OfficeBindings);
     }
     let bounds = Bounds::centered(None, size(px(1080.), px(760.)), cx);
+    let presentation = matches!(source.kind, Kind::Presentation);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(560.), px(440.))),
         titlebar: Some(TitlebarOptions {
             title: Some(format!("{} — Skaf", source.title()).into()),
+            appears_transparent: presentation && cfg!(target_os = "macos"),
+            traffic_light_position: presentation.then(|| point(px(16.), px(10.))),
             ..Default::default()
         }),
         ..Default::default()
     };
     let task = cx.open_window(options, move |window, cx| {
-        let view = cx.new(|cx| OfficeView::new(source, window, cx));
+        let view = cx.new(|cx| OfficeView::build(source, prepared, false, window, cx));
         let weak = view.downgrade();
         window.on_window_should_close(cx, move |window, cx| {
             weak.update(cx, |view, cx| view.may_close(window, cx))
@@ -114,10 +149,10 @@ fn start(source: Source, cx: &mut App) {
     .detach();
 }
 
-struct OfficeView {
+pub struct OfficeView {
     source: Source,
     opened: Option<Opened>,
-    history: History<Edits>,
+    history: History<Edits, render::SheetResize>,
     recovery: recovery::Recovery,
     focus: FocusHandle,
     index: usize,
@@ -127,6 +162,10 @@ struct OfficeView {
     show_navigation: bool,
     show_inspector: bool,
     show_all_tools: bool,
+    sheets: render::SheetsChrome,
+    sheet_views: BTreeMap<usize, SheetViewState>,
+    formula_references: render::FormulaReferences,
+    slides: slides_workspace::SlidesChrome,
     selection: Option<Target>,
     input: Entity<TextareaState>,
     go_to: Entity<InputState>,
@@ -136,12 +175,190 @@ struct OfficeView {
     closing: bool,
     status: Option<(bool, String)>,
     output: Option<PathBuf>,
+    embedded: bool,
+    document_strip: Option<Div>,
+}
+
+#[derive(Clone, Copy)]
+struct SheetViewState {
+    offset: (f64, f64),
+    selection: Option<Target>,
+    selection_end: Option<(u32, u32)>,
+    gridlines: bool,
+    zoom: f32,
 }
 
 impl OfficeView {
+    #[cfg(test)]
     fn new(source: Source, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Enter a value"));
+        Self::build(source, None, false, window, cx)
+    }
+
+    pub fn workbook_tab(
+        prepared: Option<PreparedOffice>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::office_tab(Kind::Workbook, prepared, window, cx)
+    }
+
+    pub fn presentation_tab(
+        prepared: Option<PreparedOffice>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::office_tab(Kind::Presentation, prepared, window, cx)
+    }
+
+    fn office_tab(
+        kind: Kind,
+        prepared: Option<PreparedOffice>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let source = prepared.as_ref().map_or_else(
+            || Source {
+                kind,
+                path: None,
+                extension: match kind {
+                    Kind::Workbook => "xlsx",
+                    Kind::Presentation => "pptx",
+                },
+            },
+            |prepared| prepared.0.source.clone(),
+        );
+        Self::build(
+            source,
+            prepared.map(|prepared| prepared.0),
+            true,
+            window,
+            cx,
+        )
+    }
+
+    pub fn tab_name(&self) -> String {
+        self.tab_path().and_then(Path::file_name).map_or_else(
+            || self.source.title(),
+            |name| name.to_string_lossy().into_owned(),
+        )
+    }
+
+    pub fn tab_path(&self) -> Option<&Path> {
+        self.output.as_deref().or(self.source.path.as_deref())
+    }
+
+    pub fn tab_dirty(&self, cx: &App) -> bool {
+        self.history.dirty() || self.draft_changed(cx) || self.slide_notes_changed(cx)
+    }
+
+    pub fn tab_busy(&self) -> bool {
+        self.busy && self.opened.is_some()
+    }
+
+    pub fn set_document_strip(&mut self, strip: Div) {
+        self.document_strip = Some(strip);
+    }
+
+    pub fn document_strip_width(&self, width: Pixels) -> Pixels {
+        if self.source.kind == Kind::Presentation {
+            return render::slide_document_width(
+                width,
+                !self.slides_sorting() && self.show_navigation,
+                !self.slides_sorting() && self.show_inspector,
+            );
+        }
+        render::sheet_document_width(
+            width,
+            self.show_navigation,
+            self.show_inspector,
+            self.opened.is_some(),
+        )
+    }
+
+    pub fn focus_tab(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+    }
+
+    pub fn tab_presenting(&self) -> bool {
+        self.slides_playing()
+    }
+
+    pub fn leave_tab(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.embedded && self.slides_playing() {
+            self.clear_slide_show();
+            cx.notify();
+        }
+        self.take_slide_show_fullscreen()
+    }
+
+    pub fn workspace_command(
+        &mut self,
+        command: OfficeCommand,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match command {
+            OfficeCommand::History(redo) => {
+                if !self.focused_input(w, cx) {
+                    self.step_history(redo, w, cx);
+                }
+            }
+            OfficeCommand::Find if self.source.kind == Kind::Presentation => {
+                self.find_slide_tool(w, cx)
+            }
+            OfficeCommand::Find => self.find_sheet(w, cx),
+            OfficeCommand::Zoom(factor) if self.source.kind == Kind::Presentation => {
+                self.slides.zoom = (self.slides.zoom * factor).clamp(0.25, 4.);
+                cx.notify();
+            }
+            OfficeCommand::ZoomTo(scale) if self.source.kind == Kind::Presentation => {
+                self.slides.zoom = scale.clamp(0.25, 4.);
+                cx.notify();
+            }
+            _ if self.source.kind == Kind::Presentation => {}
+            OfficeCommand::Copy => self.copy_cells(w, cx),
+            OfficeCommand::Paste => self.paste_cells(w, cx),
+            OfficeCommand::Focus => self.toggle_sheet_focus(w, cx),
+            OfficeCommand::Zoom(factor) => self.set_sheet_zoom(self.sheets.zoom * factor, w, cx),
+            OfficeCommand::ZoomTo(scale) => self.set_sheet_zoom(scale * 100., w, cx),
+        }
+    }
+
+    fn build(
+        source: Source,
+        prepared: Option<Loaded>,
+        embedded: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let input = cx.new(|cx| TextareaState::new(window, cx).submit_on_enter(true));
+        cx.subscribe_in(&input, window, |view, _, event, window, cx| {
+            if view.slides.inline.is_some() {
+                match event {
+                    InputEvent::PressEnter { shift: false, .. } => {
+                        view.finish_slide_text(window, cx)
+                    }
+                    InputEvent::Blur if view.draft_changed(cx) => {
+                        view.finish_slide_text(window, cx)
+                    }
+                    _ => {}
+                }
+            } else if view.source.kind == Kind::Workbook
+                && matches!(event, InputEvent::Focus | InputEvent::Blur)
+            {
+                cx.notify();
+            }
+        })
+        .detach();
         let go_to = cx.new(|cx| InputState::new(window, cx).placeholder("Cell, e.g. D24"));
+        let sheets = render::SheetsChrome::new(window, cx);
+        let slides = slides_workspace::SlidesChrome::new(window, cx);
+        cx.subscribe_in(&go_to, window, |view, _, event, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                view.go_to(window, cx);
+            }
+        })
+        .detach();
         cx.observe(&input, |_, _, cx| cx.notify()).detach();
         let mut view = Self {
             source: source.clone(),
@@ -153,9 +370,13 @@ impl OfficeView {
             origin: (0, 0),
             paragraph_page: 0,
             selected_shape: None,
-            show_navigation: true,
-            show_inspector: true,
+            show_navigation: false,
+            show_inspector: source.kind == Kind::Workbook,
             show_all_tools: false,
+            sheets,
+            sheet_views: BTreeMap::new(),
+            formula_references: render::FormulaReferences::default(),
+            slides,
             selection: None,
             input,
             go_to,
@@ -165,17 +386,25 @@ impl OfficeView {
             closing: false,
             status: None,
             output: None,
+            embedded,
+            document_strip: None,
         };
-        view.run(
-            window,
-            cx,
-            move || source.load(),
-            |view, loaded, window, cx| view.opened(loaded, window, cx),
-        );
+        if let Some(prepared) = prepared {
+            view.opened(prepared, window, cx);
+        } else {
+            view.run(
+                window,
+                cx,
+                move || source.load(),
+                |view, loaded, window, cx| view.opened(loaded, window, cx),
+            );
+        }
         view.start_recovery(window, cx);
         cx.observe_global_in::<recovery::Config>(window, Self::start_recovery)
             .detach();
-        window.focus(&view.focus, cx);
+        if !embedded {
+            window.focus(&view.focus, cx);
+        }
         view
     }
 
@@ -184,10 +413,13 @@ impl OfficeView {
         if self.source.path.is_none() {
             self.history.mark_unsaved();
         }
-        let mut first_cell =
-            matches!(&loaded.opened.contents, Contents::Workbook { grid, .. } if !grid.is_empty())
-                .then_some(Target::Cell(0, 0, 0));
+        let mut first_cell = match &loaded.opened.edits {
+            Edits::Workbook(book) if book.has_cell_grid(0) => Some(Target::Cell(0, 0, 0)),
+            _ => None,
+        };
         let mut draft = None;
+        let mut notes_draft = None;
+        let mut inline_shape = None;
         let recovered = loaded.view.is_some();
         if let Some(restored) = loaded.view {
             self.index = restored.index;
@@ -197,23 +429,40 @@ impl OfficeView {
             }
             first_cell = restored.selection;
             draft = restored.draft;
+            notes_draft = restored.notes_draft;
+            inline_shape = restored.inline_shape;
         }
         self.opened = Some(loaded.opened);
+        if let Some(book) = self.workbook_session() {
+            let layout = book.sheet_layout(self.index);
+            let zoom = layout.and_then(|l| l.zoom_percent).unwrap_or(100);
+            self.sheets.grid.sync_sheet(self.index, layout);
+            self.sheets.gridlines = layout.is_none_or(|l| l.show_gridlines);
+            self.set_sheet_zoom(f32::from(zoom), window, cx);
+        }
+        self.sheets.grid.jump(self.origin);
         if let Some(target) = first_cell {
             self.select(target, window, cx);
             if let Some((draft, kind)) = draft {
                 self.cell_kind = kind.into();
                 self.input
                     .update(cx, |input, cx| input.set_value(draft, window, cx));
+                self.restore_slide_input(target, inline_shape, window, cx);
             }
         }
-        window.set_window_title(&format!("{} — Skaf", self.source.title()));
+        if !self.embedded {
+            window.set_window_title(&format!("{} — Skaf", self.source.title()));
+        }
         if recovered {
             self.status = Some((
                 false,
                 "Recovered edits. Save a copy to keep them.".to_owned(),
             ));
         }
+        if let Some(notes) = notes_draft {
+            self.restore_slide_notes(notes, window, cx);
+        }
+        self.refresh_slide_thumbnails(window, cx);
     }
 
     fn start_recovery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -259,14 +508,15 @@ impl OfficeView {
                             view: state,
                             edits: edits.draft(),
                         };
-                        recovery::Pending::write(&target, &bytes, &manifest)
+                        if let Edits::Workbook(book) = &edits && book.has_layout_edits() {
+                            recovery::Pending::write(&target, &book.save_recovery_base()?, &manifest)
+                        } else {
+                            recovery::Pending::write(&target, edits.recovery_base(&bytes), &manifest)
+                        }
                     })
                     .await;
                 let _ = view.update(cx, |view, cx| {
-                    if view
-                        .recovery_stamp(cx)
-                        .is_some_and(|now| now.revision == stamp.revision)
-                    {
+                    if view.recovery_stamp(cx).is_some_and(|now| now == stamp) {
                         match result.and_then(recovery::Pending::publish) {
                             Ok(path) => view.recovery.last = Some((stamp, path)),
                             Err(error) => {
@@ -290,16 +540,23 @@ impl OfficeView {
                 self.cell_kind.into(),
             )
         });
-        if !self.history.dirty() && draft.is_none() {
+        let notes_draft = self.pending_slide_notes(cx);
+        if !self.history.dirty() && draft.is_none() && notes_draft.is_none() {
             return None;
         }
         Some(recovery::Stamp {
             revision: self.history.revision(),
             view: recovery::ViewState {
                 index: self.index,
-                origin: self.origin,
+                origin: if self.workbook_session().is_some() && !self.browsing_formula_sheet() {
+                    self.sheets.grid.origin()
+                } else {
+                    self.origin
+                },
                 selection: self.selection,
                 draft,
+                notes_draft,
+                inline_shape: self.slides.inline,
             },
         })
     }
@@ -308,7 +565,7 @@ impl OfficeView {
         if self.busy && self.opened.is_some() {
             return false;
         }
-        if !self.history.dirty() && !self.draft_changed(cx) {
+        if !self.tab_dirty(cx) {
             self.recovery.last = None;
             return true;
         }
@@ -352,6 +609,24 @@ impl OfficeView {
         work: impl FnOnce() -> Result<T> + Send + 'static,
         on_success: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
     ) {
+        self.run_with_result(
+            window,
+            cx,
+            work,
+            |view, outcome, window, cx| match outcome {
+                Ok(value) => on_success(view, value, window, cx),
+                Err(error) => view.status = Some((true, error.to_string())),
+            },
+        );
+    }
+
+    fn run_with_result<T: Send + 'static>(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        work: impl FnOnce() -> Result<T> + Send + 'static,
+        finished: impl FnOnce(&mut Self, Result<T>, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         self.busy = true;
         self.status = None;
         cx.notify();
@@ -361,10 +636,7 @@ impl OfficeView {
             let _ = cx.update(|window, cx| {
                 weak.update(cx, |view, cx| {
                     view.busy = false;
-                    match outcome {
-                        Ok(value) => on_success(view, value, window, cx),
-                        Err(error) => view.status = Some((true, error.to_string())),
-                    }
+                    finished(view, outcome, window, cx);
                     cx.notify();
                 })
             });
@@ -381,8 +653,13 @@ impl OfficeView {
         if self.busy {
             return false;
         }
-        if self.draft_changed(cx) {
+        if self.draft_changed(cx) || self.browsing_formula_sheet() {
             self.status = Some((true, "Apply or revert the current change first.".to_owned()));
+            cx.notify();
+            return false;
+        }
+        if self.slide_notes_changed(cx) {
+            self.status = Some((true, "Apply the speaker notes first.".into()));
             cx.notify();
             return false;
         }
@@ -405,13 +682,28 @@ impl OfficeView {
         if !self.allow_navigation(cx) {
             return;
         }
+        if self.status.as_ref().is_some_and(|(error, _)| *error) {
+            self.status = None;
+        }
         self.selected_shape = None;
         self.selection = Some(target);
-        self.baseline = self.value(target).unwrap_or_default();
+        self.sheets.grid.set_selection_end(None);
+        if let Target::Cell(_, row, column) = target {
+            self.go_to.update(cx, |input, cx| {
+                input.set_value(
+                    format!("{}{}", document::column_label(column), row + 1),
+                    window,
+                    cx,
+                )
+            });
+        }
+        self.baseline = self.edit_value(target).unwrap_or_default();
         self.revert_draft(window, cx);
     }
 
     fn revert_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_formula_references(window, cx);
+        self.sheets.grid.finish_edit();
         self.cell_kind = self.baseline.kind;
         self.input.update(cx, |input, cx| {
             input.set_value(self.baseline.text.clone(), window, cx)
@@ -438,12 +730,11 @@ impl OfficeView {
         let opened = self.opened.as_ref()?;
         let contents = &opened.contents;
         match (contents, target) {
-            (Contents::Workbook { grid, .. }, Target::Cell(tab, row, column))
-                if tab == self.index =>
-            {
-                grid.get(row.checked_sub(self.origin.0)? as usize)?
-                    .get(column.checked_sub(self.origin.1)? as usize)?
-                    .clone()
+            (Contents::Workbook { .. }, Target::Cell(tab, row, column)) if tab == self.index => {
+                self.workbook_session()?
+                    .grid_cell(tab, row, column)
+                    .ok()
+                    .flatten()
             }
             (Contents::Slides { .. }, Target::Paragraph(slide, paragraph)) => {
                 let text = opened
@@ -463,73 +754,159 @@ impl OfficeView {
         }
     }
 
+    fn edit_value(&self, target: Target) -> Option<GridCell> {
+        if let Some(formula) = self.formula(target).and_then(|info| info.formula) {
+            return Some(GridCell {
+                text: format!("={}", formula.trim_start_matches('=')),
+                kind: CellKind::Text,
+            });
+        }
+        let mut value = self.value(target)?;
+        if matches!(target, Target::Cell(..)) && value.text.starts_with(['=', '\'']) {
+            value.text.insert(0, '\'');
+        }
+        Some(value)
+    }
+
+    fn can_edit_selected_cell(&self) -> bool {
+        let Some(Target::Cell(sheet, row, column)) = self.selection else {
+            return false;
+        };
+        !self.busy
+            && self
+                .workbook_session()
+                .is_some_and(|book| book.can_edit_cell(sheet, row, column))
+    }
+
     fn select_tab(&mut self, tab: usize, window: &mut Window, cx: &mut Context<Self>) {
         if tab >= self.tab_count() || !self.allow_navigation(cx) {
             return;
         }
-        self.load_projection(tab, (0, 0), window, cx);
+        if self.workbook_session().is_some() {
+            self.switch_sheet(tab, window, cx);
+        } else if let Some(opened) = &self.opened {
+            let edits = opened.edits.clone();
+            self.run(
+                window,
+                cx,
+                move || edits.project(tab),
+                move |view, projection, window, cx| {
+                    view.set_projection(projection);
+                    view.index = tab;
+                    view.origin = (0, 0);
+                    view.paragraph_page = 0;
+                    view.selected_shape = None;
+                    view.clear_selection(window, cx);
+                    view.clear_slide_notes(window, cx);
+                    view.sync_slide_geometry(window, cx);
+                    view.refresh_slide_thumbnails(window, cx);
+                },
+            );
+        }
     }
 
-    fn load_grid(
-        &mut self,
-        tab: usize,
-        origin: (u32, u32),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.load_projection(tab, origin, window, cx);
-    }
-
-    fn load_projection(
-        &mut self,
-        tab: usize,
-        origin: (u32, u32),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.allow_navigation(cx) {
+    fn switch_sheet(&mut self, tab: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if tab == self.index || tab >= self.tab_count() || !self.allow_navigation(cx) {
             return;
         }
-        let Some(opened) = &self.opened else {
-            return;
-        };
-        let edits = opened.edits.clone();
-        self.run(
-            window,
-            cx,
-            move || edits.project(tab, origin),
-            move |view, projection, window, cx| {
-                let first_cell = matches!(&projection, Projection::Grid(grid) if !grid.is_empty());
-                view.set_projection(projection);
-                view.index = tab;
-                view.origin = origin;
-                view.paragraph_page = 0;
-                view.selected_shape = None;
-                if first_cell {
-                    view.select(Target::Cell(tab, origin.0, origin.1), window, cx);
-                } else {
-                    view.clear_selection(window, cx);
-                }
+        self.remember_sheet_view();
+        self.restore_sheet_view(tab, window, cx);
+    }
+
+    fn remember_sheet_view(&mut self) {
+        self.sheet_views.insert(
+            self.index,
+            SheetViewState {
+                offset: self.sheets.grid.offset(),
+                selection: self.selection,
+                selection_end: self.sheets.grid.selection_end(),
+                gridlines: self.sheets.gridlines,
+                zoom: self.sheets.zoom,
             },
         );
     }
 
-    fn set_projection(&mut self, projection: Projection) {
-        if let Some(opened) = &mut self.opened {
-            match (&mut opened.contents, projection) {
-                (Contents::Workbook { grid, .. }, Projection::Grid(replacement)) => {
-                    *grid = replacement
-                }
-                (Contents::Slides { layout, .. }, Projection::Slide(replacement)) => {
-                    *layout = replacement
-                }
-                _ => {}
+    fn show_sheet_grid(
+        &mut self,
+        tab: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<SheetViewState> {
+        let book = self.workbook_session()?;
+        let layout = book.sheet_layout(tab);
+        let state = self.sheet_views.get(&tab).copied().unwrap_or(SheetViewState {
+            offset: (0., 0.),
+            selection: Some(Target::Cell(tab, 0, 0)),
+            selection_end: None,
+            gridlines: layout.is_none_or(|l| l.show_gridlines),
+            zoom: f32::from(layout.and_then(|l| l.zoom_percent).unwrap_or(100)),
+        });
+        self.sheets.grid.sync_sheet(tab, layout);
+        self.sheets.gridlines = state.gridlines;
+        self.set_sheet_zoom(state.zoom, window, cx);
+        self.sheets.grid.restore_offset(state.offset);
+        self.sheets.reveal_tab(tab);
+        Some(state)
+    }
+
+    fn restore_sheet_view(&mut self, tab: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(state) = self.show_sheet_grid(tab, window, cx) else {
+            return;
+        };
+        let has_cells = self.workbook_session().is_some_and(|book| book.has_cell_grid(tab));
+        if self.index != tab {
+            self.sheets.grid.clear_border_draw_mode();
+        }
+        self.index = tab;
+        self.origin = self.sheets.grid.origin();
+        if let Some(target) = state.selection.filter(|_| has_cells) {
+            self.select(target, window, cx);
+            self.sheets.grid.set_selection_end(state.selection_end);
+        } else {
+            self.clear_selection(window, cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn add_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.allow_navigation(cx) {
+            return;
+        }
+        let Some(mut book) = self.workbook_session().cloned() else {
+            return;
+        };
+        let new_index = match book.add_sheet() {
+            Ok(idx) => idx,
+            Err(error) => {
+                self.status = Some((true, error.to_string()));
+                cx.notify();
+                return;
             }
+        };
+        let names = book.sheet_names().to_vec();
+        if let Some(opened) = &mut self.opened {
+            let previous = std::mem::replace(&mut opened.edits, Edits::Workbook(book));
+            let weight = previous.snapshot_weight();
+            self.history.apply(previous, weight);
+            opened.contents = Contents::Workbook { names };
+        }
+        self.switch_sheet(new_index, window, cx);
+        self.sheets.grid.focus(window, cx);
+    }
+
+    fn set_projection(&mut self, projection: Projection) {
+        if let Some(opened) = &mut self.opened
+            && let (Contents::Slides { layout, .. }, Projection::Slide(replacement)) =
+                (&mut opened.contents, projection)
+        {
+            *layout = replacement;
         }
     }
 
     fn clear_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.slides.inline = None;
         self.selection = None;
+        self.sheets.grid.set_selection_end(None);
         self.baseline = GridCell::default();
         self.cell_kind = CellKind::default();
         self.input
@@ -538,16 +915,34 @@ impl OfficeView {
 
     fn go_to(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let input = self.go_to.read(cx).value();
-        let Some((row, column)) = document::address(&input) else {
-            self.status = Some((true, "Enter a cell between A1 and XFD1048576.".to_owned()));
+        let destination = self
+            .named_range_target(input.trim())
+            .or_else(|| self.address_target(&input));
+        let Some((first, last)) = destination else {
+            self.status = Some((
+                true,
+                "Enter a cell, range (A1:B2), or defined name.".to_owned(),
+            ));
             cx.notify();
             return;
         };
-        self.load_grid(self.index, (row, column), window, cx);
+        self.go_to_range(first, last, window, cx);
     }
 
     fn apply_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply_input_and_select(None, window, cx);
+    }
+
+    fn apply_input_and_select(
+        &mut self,
+        destination: Option<Target>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.finish_formula_references(window, cx);
         if !self.draft_changed(cx) {
+            self.sheets.grid.finish_edit();
+            cx.notify();
             return;
         }
         let Some(target) = self.selection else {
@@ -555,7 +950,12 @@ impl OfficeView {
         };
         let text = self.input.read(cx).value().to_string();
         let value = match target {
-            Target::Cell(..) => match DraftValue::parse(text, self.cell_kind) {
+            Target::Cell(..) if !self.can_edit_selected_cell() => return,
+            Target::Cell(..) if self.selected_cell_uses_text_format() => {
+                let text = text.strip_prefix('\'').unwrap_or(&text);
+                if text.is_empty() { DraftValue::Blank } else { DraftValue::Text(text.to_owned()) }
+            }
+            Target::Cell(..) => match DraftValue::parse_cell_editor(text, self.cell_kind) {
                 Ok(value) => value,
                 Err(error) => {
                     self.status = Some((true, error.to_string()));
@@ -573,13 +973,33 @@ impl OfficeView {
             },
             Target::Hidden(_) | Target::Shape(..) => return,
         };
-        self.stage(target, value, window, cx);
+        self.stage_and_select(target, value, destination, window, cx);
+    }
+
+    fn selected_cell_uses_text_format(&self) -> bool {
+        let Some(Target::Cell(sheet, row, column)) = self.selection else {
+            return false;
+        };
+        self.workbook_session()
+            .and_then(|book| book.resolved_cell_style(sheet, row, column))
+            .is_some_and(|style| style.number_format_code() == "@")
     }
 
     fn stage(
         &mut self,
         target: Target,
         value: DraftValue,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.stage_and_select(target, value, None, window, cx);
+    }
+
+    fn stage_and_select(
+        &mut self,
+        target: Target,
+        value: DraftValue,
+        destination: Option<Target>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -590,13 +1010,19 @@ impl OfficeView {
             return;
         };
         let mut edits = opened.edits.clone();
-        let (index, origin) = (self.index, self.origin);
+        let index = self.index;
+        let editing_on_canvas = self.slides.inline.is_some();
+        let editing_in_grid = self.sheets.grid.inline_active();
+        let added = match target {
+            Target::TextBox(slide, id) => edits.inserted_shape_id(slide, id).is_none(),
+            _ => false,
+        };
         self.run(
             window,
             cx,
             move || {
                 edits.stage(target, value)?;
-                let projection = edits.project(index, origin)?;
+                let projection = edits.project(index)?;
                 Ok((edits, projection))
             },
             move |view, (edits, projection), window, cx| {
@@ -609,6 +1035,26 @@ impl OfficeView {
                         view.selection = Some(target);
                     }
                     view.refresh_input(window, cx);
+                    if let Some(Target::Cell(sheet, row, column)) = destination {
+                        view.go_to_range((sheet, row, column), (sheet, row, column), window, cx);
+                    }
+                    if added
+                        && let Target::TextBox(slide, id) = target
+                        && let Some(shape) = view
+                            .opened
+                            .as_ref()
+                            .and_then(|opened| opened.edits.inserted_shape_id(slide, id))
+                    {
+                        view.open_slide_input(shape, target, window, cx);
+                    } else if editing_on_canvas {
+                        view.slides.inline = None;
+                        window.focus(&view.focus, cx);
+                    } else if editing_in_grid {
+                        view.sheets.grid.focus(window, cx);
+                    }
+                    view.refresh_sheet_results(window, cx);
+                    view.sync_slide_geometry(window, cx);
+                    view.refresh_slide_thumbnails(window, cx);
                     view.status = Some((false, "Change applied.".to_owned()));
                 }
             },
@@ -616,39 +1062,76 @@ impl OfficeView {
     }
 
     fn step_history(&mut self, redo: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.allow_navigation(cx) {
+        if self.sheets.grid.resizing() || !self.allow_navigation(cx) {
             return;
         }
-        let Some(edits) = self.history.peek(redo) else {
+        let Some(entry) = self.history.peek(redo) else {
             return;
         };
-        let (index, origin) = (self.index, self.origin);
+        let message = if redo {
+            "Change redone."
+        } else {
+            "Change undone."
+        };
+        let edits = match entry {
+            Entry::Document(edits) => edits,
+            Entry::View(resize) => {
+                let previous = self.sheets.grid.swap_resize(resize);
+                self.history.step_view(previous, redo);
+                self.status = Some((false, message.to_owned()));
+                cx.notify();
+                return;
+            }
+        };
+        let index = match &edits {
+            Edits::Slides(_) => edits.presentation().map_or(self.index, |deck| {
+                self.index.min(deck.slides().len().saturating_sub(1))
+            }),
+            Edits::Workbook(book) => self.index.min(book.sheet_names().len().saturating_sub(1)),
+        };
         self.run(
             window,
             cx,
             move || {
-                let projection = edits.project(index, origin)?;
+                let projection = edits.project(index)?;
                 Ok((edits, projection))
             },
             move |view, (edits, projection), window, cx| {
                 if let Some(opened) = &mut view.opened {
+                    if let Edits::Workbook(book) = &edits {
+                        opened.contents = Contents::Workbook {
+                            names: book.sheet_names().to_vec(),
+                        };
+                    }
                     let previous = std::mem::replace(&mut opened.edits, edits);
                     let weight = previous.snapshot_weight();
                     view.history.step(previous, weight, redo);
                     view.set_projection(projection);
+                    if view.workbook_session().is_some() {
+                        let count = view.tab_count();
+                        view.sheet_views.retain(|sheet, _| *sheet < count);
+                        if view.index != index {
+                            view.restore_sheet_view(index, window, cx);
+                        } else if let Some(Target::Cell(sheet, row, column)) = view.selection {
+                            let (anchor_row, anchor_column) = view.resolve_merge_anchor(row, column);
+                            if (anchor_row, anchor_column) != (row, column) {
+                                view.select(Target::Cell(sheet, anchor_row, anchor_column), window, cx);
+                            }
+                        }
+                    } else if view.index != index {
+                        view.index = index;
+                        view.selected_shape = None;
+                        view.clear_selection(window, cx);
+                    }
+                    view.clear_slide_notes(window, cx);
                     view.refresh_input(window, cx);
+                    view.refresh_sheet_results(window, cx);
+                    view.sync_slide_geometry(window, cx);
+                    view.refresh_slide_thumbnails(window, cx);
                     if !view.history.dirty() {
                         view.recovery.last = None;
                     }
-                    view.status = Some((
-                        false,
-                        if redo {
-                            "Change redone."
-                        } else {
-                            "Change undone."
-                        }
-                        .to_owned(),
-                    ));
+                    view.status = Some((false, message.to_owned()));
                 }
             },
         );
@@ -656,7 +1139,7 @@ impl OfficeView {
 
     fn refresh_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(target) = self.selection {
-            let current = self.value(target);
+            let current = self.edit_value(target);
             if current.is_none() && matches!(target, Target::TextBox(..)) {
                 self.clear_selection(window, cx);
             } else {
@@ -749,20 +1232,35 @@ impl OfficeView {
         info.formula.is_some().then_some(info)
     }
 
-    fn focused_input(&self, window: &Window, cx: &App) -> bool {
-        self.input.read(cx).focus_handle(cx).is_focused(window)
+    fn focused_input(&self, window: &mut Window, cx: &mut App) -> bool {
+        window.has_focused_input(cx)
+            || self.input.read(cx).focus_handle(cx).is_focused(window)
             || self.go_to.read(cx).focus_handle(cx).is_focused(window)
+            || self.sheets.focused_input(window, cx)
+            || self.slides.focused_input(window, cx)
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_tab(window, cx, |_, _, _| {});
+    }
+
+    pub fn save_tab(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(Option<PathBuf>, &mut Window, &mut App) + 'static,
+    ) {
         if !self.allow_navigation(cx) {
+            done(None, window, cx);
             return;
         }
         let Some(opened) = &self.opened else {
+            done(None, window, cx);
             return;
         };
         let source = self.source.clone();
         let changes = opened.edits.clone();
+        let embedded = self.embedded;
         let directory = self
             .output
             .as_deref()
@@ -778,27 +1276,61 @@ impl OfficeView {
             let _ = cx.update(|window, cx| {
                 weak.update(cx, |view, cx| {
                     view.busy = false;
-                    match selected {
-                        Ok(Some(path)) => view.run(
-                            window,
-                            cx,
-                            move || document::save_copy(path, &source, &changes),
-                            |view, output, _, _| {
+                    let path = match selected {
+                        Ok(Some(path)) => path,
+                        Ok(None) => {
+                            done(None, window, cx);
+                            cx.notify();
+                            return;
+                        }
+                        Err(error) => {
+                            view.status = Some((true, error.to_string()));
+                            done(None, window, cx);
+                            cx.notify();
+                            return;
+                        }
+                    };
+                    view.run_with_result(
+                        window,
+                        cx,
+                        move || {
+                            let path = document::save_copy(path, &source, &changes)?;
+                            Ok(if embedded {
+                                path.canonicalize().unwrap_or(path)
+                            } else {
+                                path
+                            })
+                        },
+                        |view, result, window, cx| match result {
+                            Ok(output) => {
                                 view.history.mark_saved();
                                 view.recovery.last = None;
                                 view.status = Some((false, format!("Saved {}", output.display())));
-                                view.output = Some(output);
-                            },
-                        ),
-                        Ok(None) => {}
-                        Err(error) => view.status = Some((true, error.to_string())),
-                    }
+                                view.output = Some(output.clone());
+                                done(Some(output), window, cx);
+                            }
+                            Err(error) => {
+                                view.status = Some((true, error.to_string()));
+                                done(None, window, cx);
+                            }
+                        },
+                    );
                     cx.notify();
                 })
             });
         })
         .detach();
     }
+}
+
+pub enum OfficeCommand {
+    History(bool),
+    Find,
+    Copy,
+    Paste,
+    Focus,
+    Zoom(f32),
+    ZoomTo(f32),
 }
 
 #[cfg(test)]
@@ -814,16 +1346,21 @@ mod tests {
     fn office_document_tab_stays_between_the_docks(cx: &mut TestAppContext) {
         cx.update(ui::init);
         let directory = tempfile::tempdir().unwrap();
-        for (name, bytes) in [
-            ("sheets.xlsx", skaf_sheets_engine::new_workbook().unwrap()),
+        for (name, width, bytes) in [
+            (
+                "sheets.xlsx",
+                760.,
+                skaf_sheets_engine::new_workbook().unwrap(),
+            ),
             (
                 "slides.pptx",
+                560.,
                 skaf_slides_engine::new_presentation().unwrap(),
             ),
         ] {
             let path = directory.path().join(name);
             std::fs::write(&path, bytes).unwrap();
-            let window = cx.open_window(size(px(560.), px(440.)), |window, cx| {
+            let window = cx.open_window(size(px(width), px(440.)), |window, cx| {
                 let view =
                     cx.new(|cx| OfficeView::new(Source::from_path(path).unwrap(), window, cx));
                 Root::new(view, window, cx)
@@ -831,6 +1368,20 @@ mod tests {
             let mut visual = VisualTestContext::from_window(window.into(), cx);
             visual.run_until_parked();
             visual.update(|window, cx| window.draw(cx).clear(cx));
+            let panels = [
+                ("office-toggle-navigation", "office-navigation-panel"),
+                ("office-toggle-inspector", "office-properties-panel"),
+            ];
+            for (toggle, panel) in panels {
+                if name.ends_with("xlsx") && panel == "office-properties-panel" {
+                    assert!(visual.debug_bounds(panel).is_some());
+                    continue;
+                }
+                assert!(visual.debug_bounds(panel).is_none(), "{name}: {panel}");
+                let button = visual.debug_bounds(toggle).unwrap();
+                visual.simulate_click(button.center(), gpui::Modifiers::default());
+                visual.update(|window, cx| window.draw(cx).clear(cx));
+            }
             let tabs = visual.debug_bounds("office-document-tab-strip").unwrap();
             let navigation = visual.debug_bounds("office-navigation-panel").unwrap();
             let inspector = visual.debug_bounds("office-properties-panel").unwrap();
@@ -838,10 +1389,20 @@ mod tests {
             assert_eq!(tabs.top(), inspector.top(), "{name}");
             assert_eq!(tabs.left(), navigation.right(), "{name}");
             assert_eq!(tabs.right(), inspector.left(), "{name}");
-            for (toggle, panel) in [
-                ("office-toggle-navigation", "office-navigation-panel"),
-                ("office-toggle-inspector", "office-properties-panel"),
-            ] {
+            if name.ends_with("xlsx") {
+                let toolbar = visual.debug_bounds("sheets-toolbar").unwrap();
+                let formula = visual.debug_bounds("sheets-formula-bar").unwrap();
+                let strip = visual.debug_bounds("sheets-tab-strip").unwrap();
+                let status = visual.debug_bounds("sheets-status-bar").unwrap();
+                assert_eq!(toolbar.bottom(), tabs.top());
+                assert_eq!(tabs.bottom(), formula.top());
+                assert_eq!(navigation.bottom(), strip.bottom());
+                assert_eq!(inspector.bottom(), strip.bottom());
+                assert_eq!(strip.left(), navigation.right());
+                assert_eq!(strip.right(), inspector.left());
+                assert_eq!(strip.bottom(), status.top());
+            }
+            for (toggle, panel) in panels {
                 let button = visual.debug_bounds(toggle).unwrap();
                 visual.simulate_click(button.center(), gpui::Modifiers::default());
                 visual.update(|window, cx| window.draw(cx).clear(cx));
@@ -850,7 +1411,394 @@ mod tests {
             let expanded = visual.debug_bounds("office-document-tab-strip").unwrap();
             assert_eq!(expanded.left(), navigation.left(), "{name}");
             assert_eq!(expanded.right(), inspector.right(), "{name}");
+            if name.ends_with("xlsx") {
+                let expanded_strip = visual.debug_bounds("sheets-tab-strip").unwrap();
+                assert_eq!(expanded_strip.left(), navigation.left());
+                assert_eq!(expanded_strip.right(), inspector.right());
+            }
         }
+    }
+
+    #[gpui::test]
+    fn sheets_compact_panels_and_status_controls(cx: &mut TestAppContext) {
+        cx.update(ui::init);
+        let window = cx.open_window(size(px(560.), px(440.)), |window, cx| {
+            let view = cx.new(|cx| {
+                OfficeView::new(
+                    Source {
+                        kind: Kind::Workbook,
+                        path: None,
+                        extension: "xlsx",
+                    },
+                    window,
+                    cx,
+                )
+            });
+            Root::new(view, window, cx)
+        });
+        let mut visual = VisualTestContext::from_window(window.into(), cx);
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        let click = |visual: &mut VisualTestContext, selector| {
+            let button = visual.debug_bounds(selector).unwrap();
+            visual.simulate_click(button.center(), gpui::Modifiers::default());
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        let toolbar = visual.debug_bounds("sheets-toolbar").unwrap();
+        let tabs = visual.debug_bounds("office-document-tab-strip").unwrap();
+        let formula = visual.debug_bounds("sheets-formula-bar").unwrap();
+        let strip = visual.debug_bounds("sheets-tab-strip").unwrap();
+        let status = visual.debug_bounds("sheets-status-bar").unwrap();
+        assert!(visual.debug_bounds("office-properties-panel").is_none());
+        assert_eq!(tabs.top(), toolbar.bottom());
+        assert_eq!(formula.top(), tabs.bottom());
+        assert_eq!(tabs.size.width, toolbar.size.width);
+        assert_eq!(strip.size.width, toolbar.size.width);
+        assert_eq!(strip.bottom(), status.top());
+
+        click(&mut visual, "sheet-cell-A1");
+        visual.simulate_keystrokes("f6");
+        visual.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(visual.debug_bounds("office-properties-panel").is_some());
+        click(&mut visual, "office-toggle-navigation");
+        let nav = visual.debug_bounds("office-navigation-panel").unwrap();
+        assert!(visual.debug_bounds("office-properties-panel").is_none());
+        assert!(nav.top() >= visual.debug_bounds("sheets-tab-strip").unwrap().bottom());
+        click(&mut visual, "sheets-find");
+        assert!(visual.debug_bounds("office-navigation-panel").is_none());
+        let tools = visual.debug_bounds("office-properties-panel").unwrap();
+        assert!(tools.top() >= visual.debug_bounds("sheets-tab-strip").unwrap().bottom());
+        click(&mut visual, "sheets-back-to-tools");
+        assert!(visual.debug_bounds("sheets-tools-format").is_some());
+        click(&mut visual, "sheets-zoom-percent");
+        assert!(visual.debug_bounds("sheets-zoom-input").is_some());
+        click(&mut visual, "sheets-reset-zoom");
+        assert!(visual.debug_bounds("sheets-zoom-input").is_none());
+
+        click(&mut visual, "sheets-focus");
+        assert!(visual.debug_bounds("sheets-toolbar").is_none());
+        assert!(visual.debug_bounds("office-navigation-panel").is_none());
+        assert!(visual.debug_bounds("sheets-status-bar").is_some());
+        click(&mut visual, "sheets-focus");
+        assert!(visual.debug_bounds("sheets-toolbar").is_some());
+        assert!(visual.debug_bounds("office-properties-panel").is_some());
+    }
+
+    #[gpui::test]
+    fn worksheet_undoes_and_redoes_row_and_column_resizes_in_edit_order(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, point};
+
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("resize.xlsx");
+        std::fs::write(&path, skaf_sheets_engine::new_workbook().unwrap()).unwrap();
+        let prepared = super::PreparedOffice::open(path).unwrap();
+        cx.update(ui::init);
+        let mut editor = None;
+        let window = cx.open_window(size(px(1440.), px(800.)), |w, cx| {
+            let book = cx.new(|cx| OfficeView::workbook_tab(Some(prepared), w, cx));
+            editor = Some(book.clone());
+            Root::new(book, w, cx)
+        });
+        let editor = editor.unwrap();
+        let mut view = VisualTestContext::from_window(window.into(), cx);
+        let draw = |view: &mut VisualTestContext| {
+            view.run_until_parked();
+            view.update(|w, cx| w.draw(cx).clear(cx));
+        };
+        let cell = |view: &mut VisualTestContext| view.debug_bounds("sheet-cell-A1").unwrap();
+        let column_handle = |view: &mut VisualTestContext| {
+            let header = view.debug_bounds("sheet-column-headers").unwrap();
+            point(cell(view).right(), header.center().y)
+        };
+        let click = |view: &mut VisualTestContext, selector| {
+            let position = view.debug_bounds(selector).unwrap().center();
+            view.simulate_click(position, Modifiers::default());
+            draw(view);
+        };
+        let drag_to = |view: &mut VisualTestContext, position| {
+            view.simulate_event(MouseMoveEvent {
+                position,
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::default(),
+            });
+            draw(view);
+        };
+        draw(&mut view);
+        let original = cell(&mut view).size;
+
+        let column = column_handle(&mut view);
+        view.simulate_mouse_down(column, MouseButton::Left, Modifiers::default());
+        drag_to(&mut view, column + point(px(24.), px(0.)));
+        assert_eq!(cell(&mut view).size.width, original.width + px(24.));
+        view.update(|_, cx| assert!(!editor.read(cx).history.can_step(false)));
+        let column_end = column + point(px(48.), px(0.));
+        drag_to(&mut view, column_end);
+        view.simulate_mouse_up(column_end, MouseButton::Left, Modifiers::default());
+        draw(&mut view);
+        view.update(|_, cx| assert!(!editor.read(cx).tab_dirty(cx)));
+
+        click(&mut view, "sheet-cell-A1");
+        view.simulate_keystrokes("f2");
+        draw(&mut view);
+        view.simulate_input("Resize history sample");
+        view.simulate_keystrokes("enter");
+        draw(&mut view);
+        let header = view.debug_bounds("sheet-row-headers").unwrap();
+        let row = point(header.center().x, cell(&mut view).bottom());
+        let row_end = row + point(px(0.), px(24.));
+        view.simulate_mouse_down(row, MouseButton::Left, Modifiers::default());
+        drag_to(&mut view, row_end);
+        view.simulate_mouse_up(row_end, MouseButton::Left, Modifiers::default());
+        draw(&mut view);
+        let resized = size(original.width + px(48.), original.height + px(24.));
+        assert_eq!(cell(&mut view).size, resized);
+
+        click(&mut view, "office-undo");
+        assert_eq!(cell(&mut view).size, size(resized.width, original.height));
+        view.update(|_, cx| assert!(editor.read(cx).value(Target::Cell(0, 0, 0)).is_some()));
+        click(&mut view, "office-undo");
+        view.update(|_, cx| assert!(editor.read(cx).value(Target::Cell(0, 0, 0)).is_none()));
+        assert_eq!(cell(&mut view).size.width, resized.width);
+        click(&mut view, "office-undo");
+        assert_eq!(cell(&mut view).size, original);
+        view.update(|_, cx| assert!(!editor.read(cx).history.can_step(false)));
+
+        let handle = column_handle(&mut view);
+        view.simulate_click(handle, Modifiers::default());
+        draw(&mut view);
+        click(&mut view, "office-redo");
+        assert_eq!(cell(&mut view).size.width, resized.width);
+        click(&mut view, "office-redo");
+        click(&mut view, "office-redo");
+        assert_eq!(cell(&mut view).size, resized);
+        view.update(|_, cx| assert!(editor.read(cx).value(Target::Cell(0, 0, 0)).is_some()));
+
+        let position = column_handle(&mut view);
+        view.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            click_count: 2,
+            ..Default::default()
+        });
+        view.simulate_event(MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            click_count: 2,
+            ..Default::default()
+        });
+        draw(&mut view);
+        let fitted = cell(&mut view).size;
+        assert!(fitted.width > resized.width);
+        click(&mut view, "office-undo");
+        assert_eq!(cell(&mut view).size, resized);
+        click(&mut view, "office-redo");
+        assert_eq!(cell(&mut view).size, fitted);
+    }
+
+    #[gpui::test]
+    fn worksheet_double_clicks_row_border_to_fit_wrapped_cells(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point};
+        use skaf_sheets_engine::WorkbookSession;
+
+        let mut workbook =
+            WorkbookSession::open(skaf_sheets_engine::new_workbook().unwrap().into()).unwrap();
+        for column in [0, 100] {
+            let text = if column == 0 {
+                "This text needs more than one line."
+            } else {
+                "A cell outside the viewport can need more height than any visible cell."
+            };
+            workbook
+                .edit_cell(0, 0, column, CellValue::Text(text))
+                .unwrap();
+            workbook
+                .format_cells(0, (0, column), (0, column), |style| {
+                    style.alignment.wrap_text = true;
+                })
+                .unwrap();
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("row-autofit.xlsx");
+        std::fs::write(&path, workbook.save_bytes().unwrap()).unwrap();
+        let prepared = super::PreparedOffice::open(path).unwrap();
+
+        cx.update(ui::init);
+        let mut editor = None;
+        let window = cx.open_window(size(px(1080.), px(680.)), |w, cx| {
+            let view = cx.new(|cx| OfficeView::workbook_tab(Some(prepared), w, cx));
+            editor = Some(view.clone());
+            Root::new(view, w, cx)
+        });
+        let editor = editor.unwrap();
+        let mut view = VisualTestContext::from_window(window.into(), cx);
+        let draw = |view: &mut VisualTestContext| {
+            view.run_until_parked();
+            view.update(|w, cx| w.draw(cx).clear(cx));
+        };
+        let row_size = |view: &mut VisualTestContext, selector| {
+            view.debug_bounds(selector).unwrap().size.height
+        };
+        draw(&mut view);
+        let selected_cells = |view: &mut VisualTestContext| {
+            view.update(|_, cx| editor.read(cx).selected_range().map(|range| (range.first, range.last)))
+        };
+        let selection = selected_cells(&mut view);
+        let original = row_size(&mut view, "sheet-cell-A1");
+        let neighbor = row_size(&mut view, "sheet-cell-A2");
+        let header = view.debug_bounds("sheet-row-headers").unwrap();
+        let position = point(
+            header.center().x,
+            view.debug_bounds("sheet-cell-A1").unwrap().bottom(),
+        );
+        view.simulate_click(position, Modifiers::default());
+        draw(&mut view);
+        assert_eq!(row_size(&mut view, "sheet-cell-A1"), original);
+
+        view.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            click_count: 2,
+            ..Default::default()
+        });
+        view.simulate_event(MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            click_count: 2,
+            ..Default::default()
+        });
+        draw(&mut view);
+        let fitted = row_size(&mut view, "sheet-cell-A1");
+        assert!(
+            fitted > original * 4.,
+            "the offscreen cell should set the row height"
+        );
+        assert_eq!(row_size(&mut view, "sheet-cell-A2"), neighbor);
+        assert_eq!(selected_cells(&mut view), selection);
+
+        view.dispatch_action(UndoOffice);
+        draw(&mut view);
+        assert_eq!(row_size(&mut view, "sheet-cell-A1"), original);
+        view.dispatch_action(RedoOffice);
+        draw(&mut view);
+        assert_eq!(row_size(&mut view, "sheet-cell-A1"), fitted);
+    }
+
+    #[gpui::test]
+    fn worksheet_scrolls_both_axes_without_discarding_an_inline_draft(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, ScrollDelta, ScrollEvent, point};
+
+        cx.update(ui::init);
+        let mut editor = None;
+        let window = cx.open_window(size(px(1080.), px(680.)), |window, cx| {
+            let view = cx.new(|cx| OfficeView::workbook_tab(None, window, cx));
+            editor = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let editor = editor.unwrap();
+        let mut view = VisualTestContext::from_window(window.into(), cx);
+        let draw = |view: &mut VisualTestContext| {
+            view.run_until_parked();
+            view.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        draw(&mut view);
+        let grid = view.debug_bounds("office-grid-scroll").unwrap();
+        let columns = view.debug_bounds("sheet-column-headers").unwrap();
+        let rows = view.debug_bounds("sheet-row-headers").unwrap();
+        let a1 = view.debug_bounds("sheet-cell-A1").unwrap();
+        view.simulate_click(a1.center(), Modifiers::default());
+        view.simulate_keystrokes("f2");
+        draw(&mut view);
+        assert_eq!(view.debug_bounds("sheet-inline-edit"), Some(a1));
+        assert!(view.debug_bounds("sheet-fill-handle").is_none());
+        view.simulate_input("This draft is wider than the cell");
+        draw(&mut view);
+        let expanded = view.debug_bounds("sheet-inline-edit").unwrap();
+        let b1 = view.debug_bounds("sheet-cell-B1").unwrap();
+        assert_eq!(expanded.origin, a1.origin);
+        assert_eq!(expanded.size.height, a1.size.height);
+        assert!(expanded.right() > b1.center().x);
+        let corner = view.debug_bounds("sheet-inline-selection-corner").unwrap();
+        assert_eq!(
+            corner.center(),
+            point(a1.right() - px(0.5), a1.bottom() - px(0.5)),
+        );
+        assert!(view.debug_bounds("sheet-fill-handle").is_none());
+        view.simulate_click(b1.center(), Modifiers::default());
+        draw(&mut view);
+        view.update(|_, cx| {
+            let book = editor.read(cx);
+            assert_eq!(book.selection, Some(Target::Cell(0, 0, 0)));
+            assert_eq!(book.input.read(cx).display_map().wrap_row_count(), 1);
+        });
+        view.simulate_keystrokes("escape f2");
+        draw(&mut view);
+        assert_eq!(view.debug_bounds("sheet-inline-edit"), Some(a1));
+        view.simulate_input("June");
+        view.simulate_keystrokes("shift-enter");
+        view.simulate_input("2026");
+        draw(&mut view);
+        let multiline = view.debug_bounds("sheet-inline-edit").unwrap();
+        assert_eq!(multiline.origin, a1.origin);
+        assert_eq!(multiline.size.width, a1.size.width);
+        assert!(multiline.size.height > a1.size.height);
+        view.update(|_, cx| {
+            let input = editor.read(cx).input.read(cx);
+            assert!(input.input_bounds().size.height >= input.line_height().unwrap() * 2);
+        });
+        view.simulate_event(ScrollEvent {
+            position: grid.center(),
+            delta: ScrollDelta::Pixels(point(px(-1010.5), px(-601.5))),
+            ..Default::default()
+        });
+        draw(&mut view);
+        assert_eq!(view.debug_bounds("sheet-column-headers"), Some(columns));
+        assert_eq!(view.debug_bounds("sheet-row-headers"), Some(rows));
+        assert!(view.debug_bounds("sheet-cell-A1").is_none());
+        assert!(view.debug_bounds("sheet-inline-edit").is_none());
+        let next = view.debug_bounds("sheet-cell-Q32").unwrap();
+        assert!((next.left() - a1.left() - px(13.5)).abs() <= px(1.));
+        assert!((next.top() - a1.top() - px(18.5)).abs() <= px(1.));
+        view.update(|window, cx| {
+            editor.update(cx, |book, cx| {
+                assert_eq!(book.selection, Some(Target::Cell(0, 0, 0)));
+                assert_eq!(book.input.read(cx).value().as_str(), "June\n2026");
+                assert!(book.draft_changed(cx));
+                book.revert_draft(window, cx);
+                book.go_to
+                    .update(cx, |input, cx| input.set_value("XFD1048576", window, cx));
+                book.go_to(window, cx);
+            })
+        });
+        draw(&mut view);
+        let end = view.debug_bounds("sheet-cell-XFD1048576").unwrap();
+        assert!((end.right() - columns.right()).abs() <= px(1.));
+        assert!((end.bottom() - rows.bottom()).abs() <= px(1.));
+        view.update(|_, cx| {
+            assert_eq!(
+                editor.read(cx).selection,
+                Some(Target::Cell(0, 1_048_575, 16_383))
+            )
+        });
+        view.simulate_click(end.center(), Modifiers::default());
+        view.simulate_keystrokes("f2");
+        draw(&mut view);
+        let last_value = "Long value at the right edge of the worksheet";
+        view.simulate_input(last_value);
+        draw(&mut view);
+        assert_eq!(view.debug_bounds("sheet-inline-edit"), Some(end));
+        view.update(|_, cx| {
+            assert!(editor.read(cx).input.read(cx).scroll_offset().x < px(0.));
+        });
+        view.simulate_keystrokes("enter");
+        draw(&mut view);
+        view.update(|_, cx| {
+            let view = editor.read(cx);
+            assert_eq!(
+                view.value(Target::Cell(0, 1_048_575, 16_383)).unwrap().text,
+                last_value
+            );
+            assert!(!view.draft_changed(cx));
+        });
     }
 
     #[gpui::test]
@@ -956,6 +1904,10 @@ mod tests {
             })
         });
         view.run_until_parked();
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        let bold = view.debug_bounds("sheets-bold").unwrap();
+        view.simulate_click(bold.center(), gpui::Modifiers::default());
+        view.run_until_parked();
         view.update(|w, cx| {
             editor.update(cx, |view, cx| {
                 view.select(Target::Cell(0, 0, 1), w, cx);
@@ -984,7 +1936,10 @@ mod tests {
         .load()
         .unwrap();
         let restored_value = match &restored.opened.edits {
-            Edits::Workbook(session) => session.cell(0, 0, 0).unwrap().value,
+            Edits::Workbook(session) => {
+                assert!(session.cell_style(0, 0, 0).unwrap().font.bold);
+                session.cell(0, 0, 0).unwrap().value
+            }
             Edits::Slides(_) => None,
         };
         assert_eq!(restored_value.unwrap().text, "17");
@@ -1103,14 +2058,271 @@ mod tests {
                 ui::chrome::set_toolbar_alignment(alignment, cx);
                 w.draw(cx).clear(cx);
             });
-            let tool = visual.debug_bounds("office-add-text-box").unwrap();
-            let save = visual.debug_bounds("save-office-copy").unwrap();
-            assert!(tool.right() <= save.left());
+            let tool = visual.debug_bounds("slides-format-tools").unwrap();
+            let inspector = visual.debug_bounds("office-toggle-inspector").unwrap();
+            assert!(tool.right() <= inspector.left());
             if alignment == ToolbarAlignment::Center {
                 assert!((tool.center().x - px(520.)).abs() <= px(2.));
             }
             centers.push(tool.center().x);
         }
         assert!(centers[0] < centers[1] && centers[1] < centers[2]);
+    }
+
+    #[gpui::test]
+    fn excel_formula_bar_sheet_tabs_and_styled_grid_parity(cx: &mut TestAppContext) {
+        use gpui::Modifiers;
+
+        cx.update(ui::init);
+        let mut editor = None;
+        let window = cx.open_window(size(px(1080.), px(680.)), |w, cx| {
+            let view = cx.new(|cx| OfficeView::workbook_tab(None, w, cx));
+            editor = Some(view.clone());
+            Root::new(view, w, cx)
+        });
+        let editor = editor.unwrap();
+        let mut view = VisualTestContext::from_window(window.into(), cx);
+        let draw = |view: &mut VisualTestContext| {
+            view.run_until_parked();
+            view.update(|w, cx| w.draw(cx).clear(cx));
+        };
+        draw(&mut view);
+
+        // Formula bar starts compact (28px) and expands when clicking the expand chevron.
+        let bar_before = view.debug_bounds("sheets-formula-bar").unwrap();
+        assert_eq!(bar_before.size.height, px(28.));
+        assert!(view.debug_bounds("sheets-name-box-menu").is_some());
+        assert!(view.debug_bounds("sheets-insert-function").is_some());
+        assert!(view.debug_bounds("sheet-fill-handle").is_some());
+
+        let expand = view.debug_bounds("sheets-formula-expand").unwrap();
+        view.simulate_click(expand.center(), Modifiers::default());
+        draw(&mut view);
+        let bar_after = view.debug_bounds("sheets-formula-bar").unwrap();
+        assert!(bar_after.size.height > bar_before.size.height);
+
+        // Sheet tab strip '+' adds a new sheet and switches to it; undo removes it.
+        let add = view.debug_bounds("sheets-add-tab").unwrap();
+        view.simulate_click(add.center(), Modifiers::default());
+        draw(&mut view);
+        view.update(|_, cx| {
+            let book = editor.read(cx);
+            assert_eq!(book.index, 1);
+            assert_eq!(book.tab_count(), 2);
+        });
+        view.update(|w, cx| editor.update(cx, |book, cx| book.step_history(false, w, cx)));
+        draw(&mut view);
+        view.update(|_, cx| {
+            let book = editor.read(cx);
+            assert_eq!(book.index, 0);
+            assert_eq!(book.tab_count(), 1);
+        });
+
+        // Full-row and full-column header clicks select all 16,384 columns / 1,048,576 rows.
+        let initial_gutter = view.debug_bounds("sheet-row-headers").unwrap().size.width;
+        assert_eq!(initial_gutter, px(40.));
+        let col_g = view.debug_bounds("sheet-column-headers").unwrap();
+        view.simulate_click(
+            gpui::point(col_g.left() + px(64. * 2. + 10.), col_g.center().y),
+            Modifiers::default(),
+        );
+        draw(&mut view);
+        view.update(|_, cx| {
+            let range = editor.read(cx).selected_range().unwrap();
+            assert_eq!(range.first, (0, 2));
+            assert_eq!(range.last, (super::document::GRID_ROWS - 1, 2));
+        });
+
+        // Jumping to row 1,048,576 dynamically widens the row-number gutter to 64 px
+        // and clicking a row header selects all the way past Z to XFD.
+        view.update(|w, cx| {
+            editor.update(cx, |book, cx| {
+                book.go_to
+                    .update(cx, |input, cx| input.set_value("H1048576", w, cx));
+                book.go_to(w, cx);
+            })
+        });
+        draw(&mut view);
+        let wide_gutter = view.debug_bounds("sheet-row-headers").unwrap();
+        assert_eq!(wide_gutter.size.width, px(64.));
+        view.simulate_click(
+            gpui::point(wide_gutter.center().x, wide_gutter.bottom() - px(10.)),
+            Modifiers::default(),
+        );
+        draw(&mut view);
+        view.update(|_, cx| {
+            let range = editor.read(cx).selected_range().unwrap();
+            assert_eq!(range.first.1, 0);
+            assert_eq!(range.last.1, super::document::GRID_COLUMNS - 1);
+        });
+
+        // Pinch and Ctrl+scroll gestures zoom up to 400% and down to 10%.
+        let grid = view.debug_bounds("office-grid-scroll").unwrap();
+        view.simulate_event(gpui::PinchEvent {
+            position: grid.center(),
+            delta: 0.5,
+            modifiers: Modifiers::default(),
+            phase: gpui::TouchPhase::Moved,
+        });
+        draw(&mut view);
+        view.update(|_, cx| {
+            assert!((editor.read(cx).sheets.zoom - 150.).abs() < 1.);
+        });
+        view.update(|w, cx| {
+            editor.update(cx, |book, cx| book.set_sheet_zoom(500., w, cx));
+        });
+        view.update(|_, cx| {
+            assert_eq!(editor.read(cx).sheets.zoom, 400.);
+        });
+        view.simulate_event(gpui::ScrollEvent {
+            position: grid.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-50.))),
+            modifiers: Modifiers {
+                control: true,
+                ..Modifiers::default()
+            },
+            ..Default::default()
+        });
+        draw(&mut view);
+        view.update(|_, cx| {
+            assert!(editor.read(cx).sheets.zoom < 400.);
+        });
+    }
+
+    #[test]
+    fn capture_sheets_excel_parity() -> anyhow::Result<()> {
+        let (Some(out), Some(input)) = (
+            std::env::var_os("SKAF_SHEETS_SCREENSHOT"),
+            std::env::var_os("SKAF_SHEETS_INPUT"),
+        ) else {
+            return Ok(());
+        };
+        let prepared = super::PreparedOffice::open(std::path::PathBuf::from(input))?;
+        let mut cx = gpui::HeadlessAppContext::with_platform(
+            gpui_platform::current_text_system(),
+            std::sync::Arc::new(ui::SolarIcons),
+            gpui_platform::current_headless_renderer,
+        );
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            ui::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let mut editor = None;
+        let format_toolbar = std::env::var_os("SKAF_SHEETS_FORMAT_SCREENSHOT").is_some();
+        let merge_menu = std::env::var_os("SKAF_SHEETS_MERGE_MENU").is_some();
+        let width = std::env::var("SKAF_SHEETS_SCREENSHOT_WIDTH")
+            .ok()
+            .and_then(|value| value.parse::<f32>().ok())
+            .unwrap_or(1440.);
+        let window = cx.open_window(size(px(width), px(820.)), |w, cx| {
+            let dark = std::env::var_os("SKAF_SHEETS_DARK").is_some();
+            ui::theme::set_theme(
+                ui::Colors::new(dark),
+                ui::theme::DEFAULT_FONT_FAMILY.into(),
+                w,
+                cx,
+            );
+            let view = cx.new(|cx| {
+                let mut view = OfficeView::workbook_tab(Some(prepared), w, cx);
+                view.show_navigation = false;
+                view.show_inspector = format_toolbar;
+                view
+            });
+            editor = Some(view.clone());
+            cx.new(|cx| Root::new(view, w, cx))
+        })?;
+        cx.run_until_parked();
+        cx.advance_clock(std::time::Duration::from_millis(250));
+        cx.run_until_parked();
+        if let Some(editor) = editor {
+            let inline_edit = std::env::var_os("SKAF_SHEETS_INLINE_EDIT").is_some();
+            cx.update_window(window.into(), |_, w, cx| {
+                editor.update(cx, |view, cx| {
+                    if inline_edit {
+                        view.select(Target::Cell(0, 1, 1), w, cx);
+                        view.sheets.grid.focus(w, cx);
+                    } else if merge_menu {
+                        view.select(Target::Cell(0, 1, 1), w, cx);
+                        view.sheets.grid.set_selection_end(Some((3, 2)));
+                        view.sheets.grid.focus(w, cx);
+                    } else if format_toolbar {
+                        view.select(Target::Cell(0, 0, 0), w, cx);
+                        view.sheets.grid.focus(w, cx);
+                    } else if std::env::var_os("SKAF_SHEETS_DARK").is_some() {
+                        // Select full column G so the proof screenshot verifies column border + light paper in dark mode.
+                        view.select(Target::Cell(0, 0, 6), w, cx);
+                        view.sheets
+                            .grid
+                            .set_selection_end(Some((super::document::GRID_ROWS - 1, 6)));
+                    } else if std::env::var_os("SKAF_SHEETS_OVERFLOW_TABS").is_some() {
+                        for _ in 0..16 {
+                            view.add_sheet(w, cx);
+                        }
+                        view.select_tab(7, w, cx);
+                    } else if std::env::var_os("SKAF_SHEETS_SELECT_A1").is_some() {
+                        view.select(Target::Cell(0, 0, 0), w, cx);
+                    } else {
+                        view.select(Target::Cell(0, 13, 6), w, cx);
+                    }
+                });
+                w.draw(cx).clear(cx);
+                if inline_edit {
+                    w.dispatch_keystroke(gpui::Keystroke::parse("f2").unwrap(), cx);
+                }
+            })?;
+        }
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))?;
+        let out = std::path::PathBuf::from(out);
+        if merge_menu {
+            // This fixed-size toolbar fixture has the merge triangle beside Wrap Text.
+            let click = |cx: &mut gpui::HeadlessAppContext, x, y| {
+                cx.update_window(window.into(), |_, w, cx| {
+                    let position = gpui::point(px(x), px(y));
+                    w.dispatch_event(gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                        position, button: gpui::MouseButton::Left, click_count: 1, ..Default::default()
+                    }), cx);
+                    w.dispatch_event(gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                        position, button: gpui::MouseButton::Left, click_count: 1, ..Default::default()
+                    }), cx);
+                })?;
+                cx.run_until_parked();
+                cx.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))?;
+                Ok::<_, anyhow::Error>(())
+            };
+            cx.capture_screenshot(window.into())?.save(out.with_extension("before.png"))?;
+            click(&mut cx, 1002., 34.)?;
+            cx.capture_screenshot(window.into())?.save(&out)?;
+            if let Ok(y) = std::env::var("SKAF_SHEETS_MERGE_PICK_Y") {
+                click(&mut cx, 1060., y.parse()?)?;
+                cx.capture_screenshot(window.into())?.save(out.with_extension("applied.png"))?;
+            }
+            return Ok(());
+        }
+        if let Ok(text) = std::env::var("SKAF_SHEETS_RECORD_EDIT_TEXT") {
+            cx.capture_screenshot(window.into())?
+                .save(out.with_extension("000.png"))?;
+            for (index, character) in text.chars().enumerate() {
+                cx.update_window(window.into(), |_, w, cx| {
+                    let key = gpui::Keystroke {
+                        key: if character == ' ' {
+                            "space".into()
+                        } else {
+                            character.to_string()
+                        },
+                        key_char: Some(character.to_string()),
+                        ..Default::default()
+                    };
+                    w.dispatch_keystroke(key, cx);
+                })?;
+                cx.run_until_parked();
+                cx.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))?;
+                cx.capture_screenshot(window.into())?
+                    .save(out.with_extension(format!("{:03}.png", index + 1)))?;
+            }
+        }
+        cx.capture_screenshot(window.into())?.save(out)?;
+        Ok(())
     }
 }

@@ -1,7 +1,8 @@
 //! Word's font, highlight and paragraph colors share a toolbar gesture and one active palette.
 use super::*;
+use desktop_shell::controls::custom_color::{self, CustomColor};
 use ::ui::{surface::SurfaceExt as _, theme::contrast_ratio};
-use gpui_component::{Sizable as _, popover::Popover};
+use gpui_component::popover::Popover;
 use serde_json::json;
 use skaf_docs::doc::{
     THEME_COLORS,
@@ -15,18 +16,7 @@ const CHIP: Pixels = px(21.);
 const RADIUS: Pixels = px(5.);
 const COLOR_ICON_SIZE: f32 = 15.;
 
-pub(super) const STANDARD: [(&str, u32); 10] = [
-    ("Dark red", 0xc00000),
-    ("Red", 0xff0000),
-    ("Orange", 0xffc000),
-    ("Yellow", 0xffff00),
-    ("Light green", 0x92d050),
-    ("Green", 0x00b050),
-    ("Light blue", 0x00b0f0),
-    ("Blue", 0x0070c0),
-    ("Dark blue", 0x002060),
-    ("Purple", 0x7030a0),
-];
+pub(super) use ::ui::color::{STANDARD_COLORS as STANDARD, palette_heading, theme_name};
 
 pub(super) fn unpack(value: u32) -> Rgb {
     let [_, r, g, b] = value.to_be_bytes();
@@ -37,25 +27,6 @@ pub(super) fn ink(Rgb(r, g, b): Rgb) -> Rgba {
     rgb(u32::from_be_bytes([0, r, g, b]))
 }
 
-pub(super) fn palette_heading(label: &'static str, c: Colors) -> Div {
-    div()
-        .px(px(4.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_size(px(13.))
-        .text_color(c.muted)
-        .child(label)
-}
-
-pub(super) fn theme_name(index: usize) -> String {
-    match index {
-        0 => "Background 1".into(),
-        1 => "Text 1".into(),
-        2 => "Background 2".into(),
-        3 => "Text 2".into(),
-        _ => format!("Accent {}", index - 3),
-    }
-}
-
 // The theme stores dark before light. Word presents the background first.
 pub(super) fn theme_row(theme: &[Rgb], row: usize) -> [Rgb; 10] {
     [1, 0, 3, 2, 4, 5, 6, 7, 8, 9].map(|index| {
@@ -63,21 +34,7 @@ pub(super) fn theme_row(theme: &[Rgb], row: usize) -> [Rgb; 10] {
         if row == 0 {
             return base;
         }
-        base.with_lum(|l| {
-            let steps = if l >= 0.98 {
-                [-5., -15., -25., -35., -50.]
-            } else if l <= 0.02 {
-                [50., 35., 25., 15., 5.]
-            } else if l > 0.8 {
-                [-10., -25., -50., -75., -90.]
-            } else if l < 0.2 {
-                [90., 75., 50., 25., 10.]
-            } else {
-                [80., 60., 40., -25., -50.]
-            };
-            let amount = steps[row - 1] / 100.;
-            l + amount * if amount > 0. { 1. - l } else { l }
-        })
+        base.with_lum(|l| ::ui::color::theme_lightness(l, row))
     })
 }
 
@@ -847,15 +804,10 @@ impl<'a, 'b, Editor: crate::Host> Palette<'a, 'b, Editor> {
                     cx.notify();
                 }
             }),
-        )
-        .h(px(28.))
-        .w_full()
-        .justify_start()
-        .gap(px(6.))
-        .child(icon("chevron-left", 14.));
+        );
         match picker {
-            Page::Custom(input) => self.custom(body.child(back.child("More colors")), input),
-            Page::Gradients => self.gradients(body.child(back.child("Gradient"))),
+            Page::Custom(input) => self.custom(body, back, input),
+            Page::Gradients => self.gradients(body.child(custom_color::back(back, "Gradient"))),
             Page::Palette | Page::Highlights => body,
         }
     }
@@ -1186,69 +1138,42 @@ impl<'a, 'b, Editor: crate::Host> Palette<'a, 'b, Editor> {
         .when(!shading, |body| body.child(gradients))
     }
 
-    fn custom(&self, body: Div, input: &Entity<InputState>) -> Div {
-        let color = custom_value(input, self.cx);
+    fn custom(&self, body: Div, back: ::ui::Button, input: &Entity<InputState>) -> Div {
         let shading = self.tab.font_color.shading_open();
-        let allowed =
-            color.is_some_and(|rgb| shading || self.tab.font_color.allows(rgb, self.background));
         let id = self.id;
-        let input = input.clone();
-        let field = ::ui::field(&input, !allowed, |i| {
-            ::ui::input_height(
-                i.small()
-                    .prefix(::ui::inspector::hex_prefix(color.map(ink), self.c))
-                    .aria_label(if shading {
-                        "Paragraph shading in hexadecimal"
-                    } else {
-                        "Font color in hexadecimal"
-                    }),
-                px(34.),
-            )
-        });
-        body.child(
-            row().gap(px(4.)).child(field.flex_1()).child(
-                ::ui::action_button(
-                    "word-color-apply",
-                    if shading {
-                        "Apply paragraph shading"
-                    } else {
-                        "Apply font color"
-                    },
-                    self.cx.listener(move |editor, _, w, cx| {
-                        if let Some(value) = custom_value(&input, cx) {
-                            editor.choose_color(id, Choice::Solid(value), w, cx);
-                        }
-                    }),
-                )
-                .enabled(allowed)
-                .outline()
-                .h(px(34.))
-                .px(px(16.))
-                .child("Apply"),
-            ),
-        )
-        .when(!allowed, |s| {
-            s.child(
-                div()
-                    .text_color(self.c.danger)
-                    .text_size(px(12.))
-                    .child(if color.is_none() {
-                        "Enter a hex color like #175AC7."
-                    } else {
-                        "Choose a color with at least 4.5:1 contrast."
-                    }),
-            )
-        })
-        .child(self.shade_grid(
-            std::array::from_fn(|r| {
-                std::array::from_fn(|i| {
-                    Rgb::from_hsl(i as f64 / 10., 0.82, 0.85 - r as f64 * 0.175)
-                })
+        let field = input.clone();
+        let apply = ::ui::action_button(
+            "word-color-apply",
+            if shading {
+                "Apply paragraph shading"
+            } else {
+                "Apply font color"
+            },
+            self.cx.listener(move |editor, _, w, cx| {
+                if let Some(value) = custom_value(&field, cx) {
+                    editor.choose_color(id, Choice::Solid(value), w, cx);
+                }
             }),
-            70,
-            |_| "Custom color".into(),
-            &mut self.selected_color(),
-        ))
+        );
+        let mut selected = self.selected_color();
+        CustomColor {
+            input,
+            label: if shading {
+                "Paragraph shading in hexadecimal"
+            } else {
+                "Font color in hexadecimal"
+            },
+            back,
+            apply,
+        }
+        .render(
+            body,
+            |color| shading || self.tab.font_color.allows(unpack(color), self.background),
+            |index, color| {
+                self.swatch(70 + index, "Custom color".into(), unpack(color), &mut selected)
+            },
+            self.cx,
+        )
     }
 
     fn gradients(&self, body: Div) -> Div {

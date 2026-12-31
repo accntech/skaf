@@ -210,7 +210,11 @@ impl Tools {
                 self.create(edit.output, "pptx", || {
                     let bytes = self.read.read(edit.path)?;
                     let mut editor = skaf_slides_engine::PresentationEditor::open(&bytes)?;
-                    editor.set_paragraph(index(edit.page)?, index(edit.paragraph)?, edit.text)?;
+                    editor.execute(skaf_slides_engine::SlideCommand::SetParagraph {
+                        slide: index(edit.page)?,
+                        paragraph: index(edit.paragraph)?,
+                        text: edit.text.to_owned(),
+                    })?;
                     Ok(editor.save_bytes()?)
                 })
             }

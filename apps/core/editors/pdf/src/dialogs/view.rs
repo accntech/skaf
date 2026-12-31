@@ -512,12 +512,7 @@ impl Editor {
                 .as_ref()
                 .map(|i| i.read(cx).value())
                 .unwrap_or_default();
-            let items = menu_items(
-                &d.form,
-                self.pdf_active().is_some(),
-                self.word().is_some(),
-                &query,
-            );
+            let items = self.editor_menu_items(&d.form, &query, cx);
             let commands =
                 col()
                     .id("commands-list")
@@ -541,6 +536,8 @@ impl Editor {
                             .into_iter()
                             .enumerate()
                             .map(|(i, (symbol, title, cmd))| {
+                                let unavailable_reason = self.menu_item_unavailable_reason(&cmd, cx);
+                                let available = unavailable_reason.is_none();
                                 let new_format = match cmd {
                                     Command::New(format) => Some(format),
                                     _ => None,
@@ -556,17 +553,29 @@ impl Editor {
                                     .w_full()
                                     .gap(px(10.))
                                     .px(px(9.))
-                                    .when(i == d.selected, |s| {
+                                    .aria_disabled(!available)
+                                    .when_some(unavailable_reason.clone(), |s, reason| {
+                                        s.aria_description(reason)
+                                    })
+                                    .when(!available, |s| s.text_color(c.muted).cursor_default())
+                                    .when(available && i == d.selected, |s| {
                                         s.surface(c.hover, None).aria_selected(true)
                                     })
                                     .child(icon(symbol, 16.).when_some(new_format, |icon, f| {
                                         icon.text_color(f.color(c))
                                     }))
-                                    .child(div().min_w_0().flex_1().child(title))
+                                    .child(
+                                        col().min_w_0().flex_1().py(px(4.)).child(title)
+                                            .when_some(unavailable_reason, |s, reason| {
+                                                s.child(div().text_xs().child(reason))
+                                            }),
+                                    )
                                     .when(checked, |s| s.child(icon("check", 16.)))
-                                    .on_click(cx.listener(move |s, _, w, cx| {
-                                        s.run_command(cmd.clone(), w, cx)
-                                    }))
+                                    .when(available, |s| {
+                                        s.on_click(cx.listener(move |s, _, w, cx| {
+                                            s.run_command(cmd.clone(), w, cx)
+                                        }))
+                                    })
                             }),
                     );
             body = body.child(::ui::smooth_scroll_with(commands, &d.scroll));

@@ -5,7 +5,7 @@ use std::{rc::Rc, time::Duration};
 use ui::{Button, action_button};
 
 pub type Action = Box<dyn Fn(&mut Window, &mut App)>;
-type BuildMenu = Box<dyn Fn(PopupMenu, &Entity<Flyout>) -> PopupMenu>;
+type BuildMenu = Box<dyn Fn(PopupMenu, &Entity<Flyout>, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
 
 pub enum Trigger {
     Tool {
@@ -83,7 +83,7 @@ impl RenderOnce for Picker {
         let open = state.read(cx).open;
         let trigger = match self.trigger {
             Trigger::Dropdown(button) => {
-                return button.choice_menu(move |menu, _, _| (self.menu)(menu, &state)).into_any_element();
+                return button.choice_menu(move |menu, w, cx| (self.menu)(menu, &state, w, cx)).into_any_element();
             }
             Trigger::Tool { title, tip, action, style } => {
                 let button = style(action_button(
@@ -142,7 +142,7 @@ impl RenderOnce for Picker {
                 if let Some(menu) = state.read(cx).menu.clone() {
                     return menu;
                 }
-                let menu = PopupMenu::build(w, cx, |menu, _, _| (self.menu)(menu, &state));
+                let menu = PopupMenu::build(w, cx, |menu, w, cx| (self.menu)(menu, &state, w, cx));
                 state.update(cx, |flyout, cx| {
                     flyout.menu = Some(menu.clone());
                     cx.subscribe(&menu, |flyout, _, _: &DismissEvent, cx| {

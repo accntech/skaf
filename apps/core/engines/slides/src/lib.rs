@@ -7,8 +7,17 @@ use xml_tree::{Canonical, Doctype, El, Node, Options};
 mod new;
 pub use new::new_presentation;
 
+mod deck;
+pub use deck::{
+    SlideLayoutChoice, add_slide, apply_slide_layout, delete_slide, duplicate_slide, move_slide,
+    set_speaker_notes, slide_layout_choices, speaker_notes,
+};
+
+mod deckcraft;
+pub use deckcraft::{DeckCraftPreview, DeckCraftPreviewError};
+
 mod editing;
-pub use editing::PresentationEditor;
+pub use editing::{PresentationEditor, SlideCommand, SlideCommandResult, TextStyle};
 
 mod layout;
 pub use layout::{
@@ -22,6 +31,10 @@ const MAX_TEXT: u64 = 32 << 20;
 const PACKAGE_LIMITS: Limits = Limits::new(20_000, 16 << 20, 128 << 20);
 
 const OOXML: Canonical<'static> = Canonical::new(&[
+    (
+        "p14",
+        "http://schemas.microsoft.com/office/powerpoint/2010/main",
+    ),
     (
         "p",
         "http://schemas.openxmlformats.org/presentationml/2006/main",

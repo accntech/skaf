@@ -17,6 +17,7 @@ use std::path::Path;
 enum FileOpenError {
     Read(std::io::Error),
     Word(anyhow::Error),
+    Office(anyhow::Error),
     Conversion(skaf_pdf_engine::EditError),
     Pdf(OpenError),
 }
@@ -41,8 +42,10 @@ pub(crate) type ClosePlan = desktop_shell::workspace::ClosePlan<OpenDocument>;
 #[derive(Clone)]
 pub enum Command {
     CloseTabs(Vec<OpenDocument>),
+    SwitchOffice(usize),
     SaveTabAs(OpenDocument),
     Word(word::Action),
+    Sheet(skaf_office_ui::SheetTool),
     Home,
     Recent(PathBuf),
     RemoveRecent(PathBuf),
@@ -237,6 +240,23 @@ impl Editor {
         self.focus_for_command(&cmd, window, cx);
         #[cfg(test)]
         self.observe_command_effect(&cmd);
+        if self.active_office().is_some() && self.dialog.is_none() {
+            use skaf_office_ui::OfficeCommand;
+            let action = match cmd {
+                Undo => Some(OfficeCommand::History(false)),
+                Redo => Some(OfficeCommand::History(true)),
+                Search => Some(OfficeCommand::Find),
+                ToggleFocusMode => Some(OfficeCommand::Focus),
+                Zoom(factor) => Some(OfficeCommand::Zoom(factor)),
+                ZoomTo(scale) => Some(OfficeCommand::ZoomTo(scale)),
+                Actual => Some(OfficeCommand::ZoomTo(1.)),
+                _ => None,
+            };
+            if let Some(action) = action {
+                self.office_command(action, window, cx);
+                return Ok(());
+            }
+        }
         if let Some(action) = cmd.docs_command()
             && self.word_command(&action, window, cx)?
         {
@@ -254,6 +274,15 @@ impl Editor {
         }
         match cmd {
             Word(_) => (),
+            Sheet(tool) => {
+                if let Some(tab) = self
+                    .active_office()
+                    .and_then(|id| self.office_tabs.get(&id))
+                    .filter(|tab| tab.format == FileFormat::Sheets)
+                {
+                    tab.view.update(cx, |book, cx| tool.invoke(book, window, cx));
+                }
+            }
             New(FileFormat::Docs) => {
                 let mut doc = skaf_docs::doc::Document::new();
                 let (width, height) = self.prefs.editing.paper.points();
@@ -277,9 +306,11 @@ impl Editor {
                 window,
                 cx,
             ),
-            New(FileFormat::Sheets) => skaf_office_ui::new_workbook(cx)?,
-            New(FileFormat::Slides) => skaf_office_ui::new_presentation(cx)?,
+            New(format @ (FileFormat::Sheets | FileFormat::Slides)) => {
+                self.add_office(format, None, None, window, cx);
+            }
             Switch(id) => self.switch(Some(id), cx),
+            SwitchOffice(id) => self.switch_office(id, cx),
             Close(id) => self.close_tabs(vec![OpenDocument::Pdf(id)], window, cx),
             CloseTabs(tabs) => self.close_tabs(tabs, window, cx),
             SaveTabAs(tab) => {
@@ -292,6 +323,11 @@ impl Editor {
             Quit => self.ask_quit(window, cx),
             Pick(which) => self.pick(which, window, cx),
             OpenPaths(paths) => self.enqueue(paths, window, cx),
+            Save(_) if self.active_office().is_some() => {
+                if let Some(id) = self.active_office() {
+                    self.save_office(id, None, window, cx);
+                }
+            }
             Save(as_new) => self.save_dialog(as_new, None, window, cx)?,
             Undo | Redo => {
                 if !self.step_command_history(matches!(cmd, Undo), page, window, cx)? {
@@ -402,6 +438,8 @@ impl Editor {
                 let quit = matches!(plan, ClosePlan::Quit);
                 if let Some(id) = self.active_word() {
                     self.close_word(id, quit, cx);
+                } else if let Some(id) = self.active_office() {
+                    self.close_office(id, quit, None, cx);
                 } else {
                     self.close_after_confirmation(self.id()?, quit, cx);
                 }

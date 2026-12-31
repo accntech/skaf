@@ -280,6 +280,21 @@ impl Editor {
                 editor.dispatch(Command::Close(id), window, cx)
             }))
         })
+        .when_some(self.active_office().filter(|_| ready && !combine), |root, id| {
+            let root = root.on_action(cx.listener(move |editor, _: &CloseTab, window, cx| {
+                editor.dispatch(Command::CloseTabs(vec![OpenDocument::Office(id)]), window, cx);
+            }))
+            .on_action(cx.listener(|editor, _: &Copy, window, cx| {
+                editor.office_command(skaf_office_ui::OfficeCommand::Copy, window, cx);
+            }))
+            .on_action(cx.listener(|editor, _: &Paste, window, cx| {
+                editor.office_command(skaf_office_ui::OfficeCommand::Paste, window, cx);
+            }));
+            bind!(root, SaveFile => Command::Save(false), SaveAs => Command::Save(true),
+                Find => Command::Search, ToggleFocusMode => Command::ToggleFocusMode,
+                ZoomIn => Command::Zoom(1.2), ZoomOut => Command::Zoom(1. / 1.2),
+                ActualSize => Command::Actual, Undo => Command::Undo, Redo => Command::Redo)
+        })
         .when(ready && combine, |root| {
             root.on_action(cx.listener(|editor, _: &CloseTab, window, cx| {
                 editor.close_combine(cx);
@@ -289,7 +304,7 @@ impl Editor {
         .when_some(self.active_word().filter(|_| ready && !combine), |root, id| {
             self.word_menu_actions(root, id, window, cx)
         })
-        .when(ready && self.workspace.primary.session.docs().len() + self.workspace.secondary.len() > usize::from(self.pdf_active().is_some() || self.active_word().is_some()), |root| {
+        .when(ready && self.open_document_ids().count() > usize::from(self.active_document().is_some()), |root| {
             root.on_action(cx.listener(|editor, _: &PreviousTab, window, cx| {
                 editor.step_tab(true, window, cx)
             }))

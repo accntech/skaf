@@ -27,6 +27,8 @@ hayro-postscript = { path = "vendor/compat/postscript" }
 lopdf = { path = "vendor/forks/lopdf" }
 vello_common = { path = "vendor/forks/vello_common" }
 vello_cpu = { path = "vendor/forks/vello_cpu" }
+# Keep DeckCraft and its PDF writer on the same Krilla cleanup fixes.
+krilla = { git = "https://github.com/storytold/craft-libs", rev = "c7f3ca30aba60683533097983e3a3a18eace6348", version = "=0.8.2" }
 
 # Keep GPUI and its platform crates together. See vendor/MAINTENANCE.md.
 gpui = { git = "https://github.com/zed-industries/gpui", rev = "5c1b0816df924172b8130752ab0aec4a1bfc09a2" }
@@ -45,7 +47,6 @@ craft-stream-codecs = { path = "vendor/compat/stream-codecs" }
 craft-dds = { path = "vendor/compat/dds" }
 craft-jpeg = { path = "vendor/compat/jpeg" }
 craft-tiff = { path = "vendor/compat/tiff" }
-craft-host = { path = "vendor/compat/print-jobs" }
 craft-plist = { path = "vendor/compat/cups-plist" }
 craft-color = { path = "vendor/compat/color" }
 craft-color-transform = { path = "vendor/compat/color-transform" }
@@ -141,6 +142,8 @@ craft-image-codecs = { git = "https://github.com/storytold/craft-libs", version 
 craft-tiff = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
 craft-jpeg = { path = "vendor/compat/jpeg" }
 craft-prc = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
+deckcraft-engine = { git = "https://github.com/storytold/deckcraft", rev = "fc21937dcc043c6bff4f3e393521539db1ef3edc" }
+deckcraft-pptx = { git = "https://github.com/storytold/deckcraft", rev = "fc21937dcc043c6bff4f3e393521539db1ef3edc" }
 hayro = "0.7.1"
 hayro-syntax = "0.7.2"
 lopdf = { version = "0.48", default-features = false, features = ["rayon", "time"] }

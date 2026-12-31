@@ -1,22 +1,69 @@
 //! Shared dialog surfaces and optional title-bar dragging.
 use super::*;
 use gpui_base::ElementExt as _;
+use gpui_component::{
+    WindowExt as _,
+    dialog::{Dialog, DialogEntrance},
+};
 use std::{cell::Cell, rc::Rc};
 
 pub const WIDTH: Pixels = px(576.);
 pub const PADDING: Pixels = px(16.);
 
 pub fn card(id: &'static str, label: impl Into<SharedString>, c: Colors) -> Stateful<Div> {
-    col()
-        .id(id)
-        .debug_selector(move || id.to_owned())
+    frame(id, c)
         .role(Role::Dialog)
         .aria_label(label)
         .tab_stop(false)
+}
+
+fn frame(id: &'static str, c: Colors) -> Stateful<Div> {
+    col()
+        .id(id)
+        .debug_selector(move || id.to_owned())
         .occlude()
         .relative()
         .squircle_frame(surface::DIALOG, c.bg, c.line)
         .shadow_lg()
+}
+
+/// A centered form with the same frame, title and footer as workspace dialogs.
+pub fn form(
+    dialog: Dialog,
+    id: &'static str,
+    label: &'static str,
+    body: impl IntoElement,
+    primary: Button,
+    c: Colors,
+) -> Dialog {
+    let viewport = col()
+        .id("body")
+        .min_h_0()
+        .px(PADDING)
+        .pt(px(8.))
+        .pb(PADDING)
+        .overflow_y_scroll()
+        .child(body);
+    let actions = footer(c, PADDING, false)
+        .relative()
+        .justify_end()
+        .child(
+            action_button(format!("{id}-cancel"), "Cancel", |_, w, cx| {
+                w.close_dialog(cx)
+            })
+            .outline()
+            .labeled("", "Cancel"),
+        )
+        .child(primary);
+    let card = frame(id, c)
+        .child(title(label).flex_none().px(PADDING).pt(PADDING))
+        .child(smooth_scroll(viewport))
+        .child(actions);
+    dialog
+        .centered()
+        .entrance(DialogEntrance::FadeSlide)
+        .overlay_closable(false)
+        .custom_surface(label, card)
 }
 
 pub fn title(text: impl Into<SharedString>) -> Div {

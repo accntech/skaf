@@ -761,3 +761,77 @@ index 59d3932..60321c2 100644
  }
  
  /// Both period labels stacked in one grid cell, the inactive one transparent,
+diff --git a/src/dialog/dialog.rs b/src/dialog/dialog.rs
+index 3444552..a804f21 100644
+--- a/src/dialog/dialog.rs
++++ b/src/dialog/dialog.rs
+@@ -4,8 +4,8 @@ use gpui_base::TestSupportExt as _;
+ use std::{rc::Rc, sync::LazyLock, time::Duration};
+ 
+ use gpui::{
+-    Action, Anchor, AnyElement, App, BoxShadow, ClickEvent, Edges, FocusHandle, Hsla,
+-    InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce, SharedString,
++    Action, Anchor, AnyElement, App, BoxShadow, ClickEvent, Div, Edges, FocusHandle, Hsla,
++    InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce, SharedString, Stateful,
+     StyleRefinement, Styled, Window, WindowControlArea, anchored, div, hsla, point,
+     prelude::FluentBuilder, px,
+ };
+@@ -346,6 +346,7 @@ pub struct Dialog {
+     pub(crate) header: Option<AnyElement>,
+     pub(crate) footer: Option<AnyElement>,
+     pub(crate) content_builder: Option<ContentBuilderFn>,
++    custom_surface: Option<Stateful<Div>>,
+     pub(crate) props: DialogProps,
+ 
+     pub(super) button_props: DialogButtonProps,
+@@ -413,6 +414,7 @@ impl Dialog {
+             header: None,
+             footer: None,
+             content_builder: None,
++            custom_surface: None,
+             props: DialogProps::default(),
+             children: Vec::new(),
+             layer_ix: 0,
+@@ -441,6 +443,19 @@ impl Dialog {
+         self
+     }
+ 
++    /// Supplies the entire card when building a dialog in `WindowExt::open_dialog`.
++    /// The caller owns the visible header, body and footer. The host still owns
++    /// the modal's accessible name, placement, focus, dismissal and animation.
++    pub fn custom_surface(
++        mut self,
++        label: impl Into<SharedString>,
++        card: Stateful<Div>,
++    ) -> Self {
++        self.accessible_title = Some(label.into());
++        self.custom_surface = Some(card);
++        self
++    }
++
+     /// Sets the title of the dialog.
+     ///
+     /// A plain-text title (`&str`, `String` or `SharedString`) also names the
+@@ -847,10 +862,6 @@ impl RenderOnce for Dialog {
+                                         .shadow(dialog_shadow(visibility))
+                                         .refine_style(&self.style)
+                                         .px_0()
+-                                        .occlude()
+-                                        .w(width)
+-                                        .when_some(self.props.max_width, |this, w| this.max_w(w))
+-                                        .max_h(max_height)
+                                         .child(
+                                             // Both this and the body clip their content. The
+                                             // matching padding and negative margin leave room
+@@ -932,6 +943,11 @@ impl RenderOnce for Dialog {
+                                                         .accessibility_label("Close")
+                                                 })
+                                         }))
++                                        .map(|surface| self.custom_surface.unwrap_or(surface))
++                                        .occlude()
++                                        .w(width)
++                                        .when_some(self.props.max_width, |this, w| this.max_w(w))
++                                        .max_h(max_height)
+                                         .when(closing, |surface| {
+                                             // The shield is painted after the content, so
+                                             // descendant hitboxes cannot receive input.

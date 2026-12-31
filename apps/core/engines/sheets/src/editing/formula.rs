@@ -6,6 +6,7 @@ use std::cmp::Ordering;
 mod lookup;
 mod math;
 mod parser;
+pub(super) use parser::direct_reference;
 pub(super) mod shared;
 mod stats;
 mod text;
@@ -452,9 +453,10 @@ mod tests {
     use super::*;
     #[test]
     fn parser_respects_precedence_and_quoted_names() {
-        let names = ["Other".into(), "O'Brien".into()];
+        let names = ["Other".into(), "O'Brien".into(), "TRUE".into()];
         for (text, expected) in [
             ("'O''Brien'!$A$1*2+3", 11.),
+            ("TRUE!A1+1", 2.),
             ("SUM('O''Brien'!A1:A2,TRUE,A1)", 9.),
             ("IF(3+4*2>=11,(2^3+2)*50%,1/0)", 5.),
             ("COUNT(A1,TRUE,1,2)", 3.),

@@ -78,6 +78,27 @@ pub fn toolbar(compact: bool, c: Colors) -> Div {
         .border_color(c.line)
 }
 
+pub fn toolbar_dropdown(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    value: impl Into<SharedString>,
+    width: Pixels,
+    enabled: bool,
+) -> Button {
+    let value = value.into();
+    Button::new(id, format!("{label}, {value}"))
+        .tip(label)
+        .outline()
+        .enabled(enabled)
+        .w(width)
+        .h(px(32.))
+        .px(px(8.))
+        .gap(px(4.))
+        .justify_between()
+        .child(div().truncate().min_w_0().child(value))
+        .child(icon("chevron-down", 13.).flex_none())
+}
+
 pub fn align_toolbar(
     bar: Div,
     alignment: ToolbarAlignment,

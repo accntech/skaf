@@ -4,9 +4,21 @@ use super::*;
 pub(super) enum OpenDocument {
     Pdf(DocId),
     Word(word::WordId),
+    Office(usize),
 }
 
 impl OpenDocument {
+    pub(super) fn format(self, editor: &Editor) -> FileFormat {
+        match self {
+            Self::Pdf(_) => FileFormat::Pdf,
+            Self::Word(_) => FileFormat::Docs,
+            Self::Office(id) => editor
+                .office_tabs
+                .get(&id)
+                .map_or(FileFormat::Sheets, |tab| tab.format),
+        }
+    }
+
     pub(super) fn active(self, editor: &Editor) -> bool {
         editor.active_document() == Some(self)
     }
@@ -15,6 +27,7 @@ impl OpenDocument {
         match self {
             Self::Pdf(id) => Command::Switch(id),
             Self::Word(id) => Command::Word(word::Action::Switch(id)),
+            Self::Office(id) => Command::SwitchOffice(id),
         }
     }
 
@@ -29,6 +42,7 @@ impl OpenDocument {
                 .as_deref()
                 .map(std::path::Path::new),
             Self::Word(id) => editor.workspace.secondary.get(id)?.path(),
+            Self::Office(id) => editor.office_tabs.get(&id)?.path.as_deref(),
         }
     }
 }
@@ -64,6 +78,7 @@ impl Editor {
             .iter()
             .map(|doc| OpenDocument::Pdf(doc.id))
             .chain(self.workspace.secondary.ids().map(OpenDocument::Word))
+            .chain(self.office_tabs.keys().copied().map(OpenDocument::Office))
     }
 
     pub(super) fn tab_dirty(&self, tab: OpenDocument) -> Option<bool> {
@@ -74,6 +89,7 @@ impl Editor {
                 .secondary
                 .get(id)
                 .map(word::WordTab::needs_save),
+            OpenDocument::Office(id) => self.office_tabs.get(&id).map(|tab| tab.dirty),
         }
     }
 
@@ -81,6 +97,7 @@ impl Editor {
         match tab {
             OpenDocument::Pdf(id) => self.switch(Some(id), cx),
             OpenDocument::Word(id) => self.switch_word(id, cx),
+            OpenDocument::Office(id) => self.switch_office(id, cx),
         }
     }
 
@@ -103,7 +120,13 @@ impl Editor {
             dirty: tab.needs_save(),
             pinned: false,
         });
-        self.workspace.order_tabs(pdfs.chain(words))
+        let sheets = self.office_tabs.iter().map(|(&id, tab)| TabInfo {
+            id: OpenDocument::Office(id),
+            name: tab.name.clone(),
+            dirty: tab.dirty,
+            pinned: false,
+        });
+        self.workspace.order_tabs(pdfs.chain(words).chain(sheets))
     }
 
     pub(super) fn go_home(&mut self, cx: &mut Context<Self>) {
@@ -129,6 +152,13 @@ impl Editor {
                                 .next_back()
                                 .map(OpenDocument::Word)
                         })
+                        .or_else(|| {
+                            self.office_tabs
+                                .keys()
+                                .next_back()
+                                .copied()
+                                .map(OpenDocument::Office)
+                        })
                 },
             )
             .map(OpenDocument::switch_command)
@@ -139,6 +169,7 @@ impl Editor {
             return;
         }
         self.leave_focus_mode();
+        self.leave_office_tab(cx);
         self.deactivate_word(cx);
         self.switch_preview(id, cx);
         self.page_stack = Default::default();

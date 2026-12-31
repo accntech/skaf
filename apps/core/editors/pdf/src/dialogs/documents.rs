@@ -39,6 +39,17 @@ impl Editor {
                 });
             }
         }
+        for (&id, tab) in &self.office_tabs {
+            let path = tab.path.as_deref();
+            seen.extend(path);
+            if Some(id) != self.active_office() {
+                entries.push(Entry {
+                    name: tab.name.clone().into(),
+                    path: tab.path.clone(),
+                    command: Command::SwitchOffice(id),
+                });
+            }
+        }
         for path in &self.prefs.recent {
             if seen.insert(path.as_path()) {
                 entries.push(Entry {
@@ -136,6 +147,10 @@ impl Editor {
                     }
                     Command::Word(_) => {
                         icon(FileFormat::Docs.symbol(), 17.).text_color(FileFormat::Docs.color(c))
+                    }
+                    Command::SwitchOffice(id) => {
+                        let format = OpenDocument::Office(id).format(self);
+                        icon(format.symbol(), 17.).text_color(format.color(c))
                     }
                     _ => crate::ui::recent_icon(&entry.name, missing, c),
                 };

@@ -2,7 +2,7 @@ use super::{Page, Tools, index, truncate};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use skaf_slides_engine::{PresentationEditor, ShapeBounds};
+use skaf_slides_engine::{PresentationEditor, ShapeBounds, SlideCommand};
 
 pub(super) fn properties(existing: bool) -> Value {
     let mut fields = json!({"path":{"type":"string"},"output":{"type":"string"},"page":{"type":"integer","minimum":1},
@@ -61,24 +61,32 @@ impl Tools {
         self.create(edit.output, "pptx", || {
             let bytes = self.read.read(edit.path)?;
             let mut editor = PresentationEditor::open(&bytes)?;
-            if name == "slides_set_shape" {
+            let command = if name == "slides_set_shape" {
                 ensure!(args.get("text").is_none(), "Choose a shape ID.");
                 let id = edit
                     .shape
                     .filter(|id| *id > 0)
                     .context("Specify a shape ID.")?;
-                editor.set_shape_bounds(page, id, bounds)?;
+                SlideCommand::SetBounds {
+                    slide: page,
+                    shape: id,
+                    bounds,
+                }
             } else {
                 ensure!(
                     args.get("shape").is_none(),
                     "New text boxes receive a new ID."
                 );
-                editor.insert_text_box(
-                    page,
+                SlideCommand::InsertTextBox {
+                    slide: page,
                     bounds,
-                    edit.text.context("Enter text for the text box.")?,
-                )?;
-            }
+                    text: edit
+                        .text
+                        .context("Enter text for the text box.")?
+                        .to_owned(),
+                }
+            };
+            editor.execute(command)?;
             Ok(editor.save_bytes()?)
         })
     }

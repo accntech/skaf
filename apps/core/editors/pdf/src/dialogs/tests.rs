@@ -164,6 +164,110 @@ fn common_tool_names_find_the_intended_command() {
         super::matching_tools(false, true, "checkbox").remove(0).2,
         Command::Word(crate::word::Action::InsertCheckBox)
     ));
+    assert!(matches!(
+        super::matching_tools(false, true, "table").remove(0).2,
+        Command::Word(crate::word::Action::Panel(crate::word::DocsPanel::Table))
+    ));
+}
+
+#[gpui::test]
+fn command_palette_runs_tools_for_the_active_editor(cx: &mut TestAppContext) {
+    use crate::{FileFormat, commands::Command::Ask};
+    use gpui::Modifiers;
+    use skaf_office_ui::{OfficeCommand, SheetTool};
+
+    cx.update(|cx| {
+        ::ui::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let mut editor = None;
+    let window = cx.open_window(size(px(1200.), px(780.)), |w, cx| {
+        let prefs = Preferences {
+            startup: crate::preferences::Startup::Home,
+            ..Default::default()
+        };
+        let view = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
+        editor = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    let draw = |view: &mut VisualTestContext| {
+        view.run_until_parked();
+        view.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    let send = |view: &mut VisualTestContext, command| {
+        view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(command, w, cx)));
+        draw(view);
+    };
+    let click = |view: &mut VisualTestContext, id| {
+        let bounds = view.debug_bounds(id).unwrap();
+        view.simulate_click(bounds.center(), Modifiers::default());
+        draw(view);
+    };
+    let lookup = |view: &mut VisualTestContext, query: &str| {
+        send(view, Ask(Form::Commands));
+        view.update(|w, cx| {
+            let dialog = editor.read(cx).dialog.as_ref().unwrap();
+            let input = dialog.input.clone().unwrap();
+            input.update(cx, |input, cx| input.set_value(query, w, cx));
+        });
+        draw(view);
+    };
+
+    send(&mut view, Command::New(FileFormat::Sheets));
+    lookup(&mut view, "autosum");
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        assert!(editor.menu_item_unavailable_reason(&Command::Sheet(SheetTool::AutoSum), cx).is_some());
+    });
+    send(&mut view, Command::Dismiss);
+    click(&mut view, "sheet-cell-A1");
+    view.simulate_keystrokes("4 2 enter");
+    draw(&mut view);
+    click(&mut view, "sheet-cell-A2");
+    lookup(&mut view, "auto sum");
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        assert!(matches!(
+            editor.editor_menu_items(&Form::Commands, "auto sum", cx).as_slice(),
+            [(_, "AutoSum", Command::Sheet(SheetTool::AutoSum))]
+        ));
+        assert!(editor.menu_item_enabled(&Command::Sheet(SheetTool::AutoSum), cx));
+    });
+    view.simulate_keystrokes("enter");
+    draw(&mut view);
+    view.update(|w, cx| {
+        editor.update(cx, |editor, cx| editor.office_command(OfficeCommand::Copy, w, cx));
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some("42")
+        );
+    });
+
+    click(&mut view, "sheet-cell-A1");
+    view.simulate_keystrokes("shift-right");
+    draw(&mut view);
+    lookup(&mut view, "merge and center");
+    click(&mut view, "run-0");
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        assert!(matches!(
+            editor.editor_menu_items(&Form::Commands, "unmerge", cx).as_slice(),
+            [(_, "Unmerge Cells", Command::Sheet(SheetTool::UnmergeCells))]
+        ));
+    });
+
+    send(&mut view, Command::New(FileFormat::Docs));
+    view.update(|_, cx| {
+        assert!(
+            editor.read(cx).editor_menu_items(&Form::Commands, "autosum", cx).is_empty()
+        );
+    });
+    lookup(&mut view, "table");
+    view.simulate_keystrokes("enter");
+    draw(&mut view);
+    assert!(view.debug_bounds("word-table-size-1-1").is_some());
 }
 
 fn backdrop_opacity(w: &gpui::Window) -> f32 {

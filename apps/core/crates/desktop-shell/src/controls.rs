@@ -4,6 +4,9 @@ use std::ops::Range;
 use ui::{Button, Colors, Control, InputState, action_button, col, control, icon, palette, row, spacer};
 
 pub mod flyout;
+pub mod font_family;
+pub mod font_size;
+pub mod custom_color;
 
 /// Bind a shared button to a command owned by the editor in this window.
 pub trait WindowCommand<Editor: 'static>: Clone + 'static {

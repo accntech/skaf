@@ -7,8 +7,7 @@ use crate::ui::{btn, button, digits_only, labeled, spacer};
 use ::ui::surface::SurfaceExt as _;
 use gpui_component::label::Label;
 #[cfg(test)]
-use menu::matching_tools;
-use menu::menu_items;
+use menu::{matching_tools, menu_items};
 use skaf_docs::doc::Document as WordDocument;
 use skaf_pdf_engine::Protection;
 use skaf_pdf_engine::input;
@@ -274,8 +273,7 @@ impl Editor {
             cx.stop_propagation();
             return;
         }
-        let active = self.active_document();
-        let Some(d) = self.dialog.as_mut() else {
+        let Some(d) = self.dialog.as_ref() else {
             return;
         };
         if d.form.is_picker() && key == "enter" && d.submit.is_focused(w) {
@@ -290,20 +288,20 @@ impl Editor {
                 .as_ref()
                 .map(|i| i.read(cx).value())
                 .unwrap_or_default();
-            let len = if matches!(d.form, Form::Documents) {
-                d.documents.len()
+            let forward = key == "down";
+            let next = if matches!(d.form, Form::Documents) {
+                let len = d.documents.len();
+                (len != 0).then(|| (d.selected + if forward { 1 } else { len - 1 }) % len)
             } else {
-                menu_items(
-                    &d.form,
-                    matches!(active, Some(OpenDocument::Pdf(_))),
-                    matches!(active, Some(OpenDocument::Word(_))),
-                    &query,
-                )
-                .len()
+                let items = self.editor_menu_items(&d.form, &query, cx);
+                let len = items.len();
+                (1..=len)
+                    .map(|step| (d.selected + if forward { step } else { len - step }) % len)
+                    .find(|&index| self.menu_item_enabled(&items[index].2, cx))
             };
-            if len > 0 {
-                d.selected = (d.selected + if key == "up" { len - 1 } else { 1 }) % len;
-                d.scroll.scroll_to_item(d.selected);
+            if let (Some(next), Some(d)) = (next, self.dialog.as_mut()) {
+                d.selected = next;
+                d.scroll.scroll_to_item(next);
                 cx.notify();
             }
         } else {
@@ -599,6 +597,13 @@ impl Editor {
             ),
             Form::Commands => ("Find a tool", "".into(), "Run", Some(String::new())),
         };
+        let command_search_prompt = if self.active_sheet(cx).is_some() {
+            "Search workbook and app commands"
+        } else if self.word().is_some() {
+            "Search document and app commands"
+        } else {
+            "Search tools and commands"
+        };
         let input = initial.map(|val| {
             let masked = matches!(
                 form,
@@ -608,7 +613,7 @@ impl Editor {
             let input = cx.new(|cx| {
                 let state = InputState::new(w, cx)
                     .placeholder(if matches!(form, Form::Commands) {
-                        "Search tools and commands"
+                        command_search_prompt
                     } else if matches!(form, Form::Documents) {
                         "Search open and recent documents"
                     } else if matches!(form, Form::QrCode) {
@@ -650,6 +655,11 @@ impl Editor {
                         .as_ref()
                         .filter(|d| matches!(d.form, Form::Documents))
                         .map(|_| this.document_entries(&input.read(cx).value()));
+                    let selected = this
+                        .dialog
+                        .as_ref()
+                        .filter(|d| matches!(d.form, Form::Commands))
+                        .map_or(0, |_| this.first_command_result(&input.read(cx).value(), cx));
                     if let Some(d) = this.dialog.as_mut() {
                         // Let people finish typing before the first submission.
                         if d.error.is_some() && d.form.requires_number() {
@@ -670,7 +680,7 @@ impl Editor {
                         if let Some(entries) = documents {
                             d.documents = entries;
                         }
-                        d.selected = 0;
+                        d.selected = selected;
                         d.scroll.set_offset(Point::default());
                     }
                     this.refresh_stamp(cx);
@@ -740,6 +750,18 @@ impl Editor {
                     self.word()
                         .map(|t| (t.display_name().into(), "Word document".into()))
                 })
+                .or_else(|| {
+                    self.active_office()
+                        .and_then(|id| self.office_tabs.get(&id))
+                        .map(|tab| {
+                            let kind = if tab.format == FileFormat::Slides {
+                                "Presentation"
+                            } else {
+                                "Workbook"
+                            };
+                            (tab.name.clone().into(), kind.into())
+                        })
+                })
             } else {
                 None
             },
@@ -749,7 +771,11 @@ impl Editor {
             } else {
                 Vec::new()
             },
-            selected: 0,
+            selected: if matches!(form, Form::Commands) {
+                self.first_command_result("", cx)
+            } else {
+                0
+            },
             scroll: ScrollHandle::new(),
             form,
             input,

@@ -3,22 +3,28 @@ use std::collections::VecDeque;
 const HISTORY_LIMIT: usize = 100;
 const BYTE_LIMIT: usize = 32 << 20;
 
-struct Revision<T> {
-    id: u64,
-    weight: usize,
-    value: T,
+#[derive(Clone)]
+pub(crate) enum Entry<T, V> {
+    Document(T),
+    View(V),
 }
 
-pub(crate) struct History<T> {
+struct Revision<T, V> {
+    id: u64,
+    weight: usize,
+    value: Entry<T, V>,
+}
+
+pub(crate) struct History<T, V> {
     current: u64,
     next: u64,
     saved: Option<u64>,
     bytes: usize,
-    undo: VecDeque<Revision<T>>,
-    redo: Vec<Revision<T>>,
+    undo: VecDeque<Revision<T, V>>,
+    redo: Vec<Revision<T, V>>,
 }
 
-impl<T> Default for History<T> {
+impl<T, V> Default for History<T, V> {
     fn default() -> Self {
         Self {
             current: 0,
@@ -31,7 +37,7 @@ impl<T> Default for History<T> {
     }
 }
 
-impl<T: Clone> History<T> {
+impl<T: Clone, V: Clone> History<T, V> {
     pub(crate) fn dirty(&self) -> bool {
         self.saved != Some(self.current)
     }
@@ -49,6 +55,17 @@ impl<T: Clone> History<T> {
     }
 
     pub(crate) fn apply(&mut self, old: T, weight: usize) {
+        self.record(Entry::Document(old), weight);
+        self.current = self.next;
+        self.next += 1;
+    }
+
+    /// View changes share the undo order but do not change the saved document revision.
+    pub(crate) fn apply_view(&mut self, old: V) {
+        self.record(Entry::View(old), size_of::<V>());
+    }
+
+    fn record(&mut self, value: Entry<T, V>, weight: usize) {
         for revision in self.redo.drain(..) {
             self.bytes = self.bytes.saturating_sub(revision.weight);
         }
@@ -56,14 +73,12 @@ impl<T: Clone> History<T> {
         self.undo.push_back(Revision {
             id: self.current,
             weight,
-            value: old,
+            value,
         });
-        self.current = self.next;
-        self.next += 1;
         self.trim();
     }
 
-    pub(crate) fn peek(&self, redo: bool) -> Option<T> {
+    pub(crate) fn peek(&self, redo: bool) -> Option<Entry<T, V>> {
         if redo {
             self.redo.last()
         } else {
@@ -73,6 +88,14 @@ impl<T: Clone> History<T> {
     }
 
     pub(crate) fn step(&mut self, old: T, weight: usize, redo: bool) {
+        self.move_entry(Entry::Document(old), weight, redo);
+    }
+
+    pub(crate) fn step_view(&mut self, old: V, redo: bool) {
+        self.move_entry(Entry::View(old), size_of::<V>(), redo);
+    }
+
+    fn move_entry(&mut self, value: Entry<T, V>, weight: usize, redo: bool) {
         let Some(revision) = (if redo {
             self.redo.pop()
         } else {
@@ -87,7 +110,7 @@ impl<T: Clone> History<T> {
         let moved = Revision {
             id: std::mem::replace(&mut self.current, revision.id),
             weight,
-            value: old,
+            value,
         };
         if redo {
             self.undo.push_back(moved);
@@ -122,19 +145,19 @@ impl<T: Clone> History<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::History;
+    use super::{Entry, History};
 
     #[test]
     fn undo_redo_and_branches_check_the_saved_revision() {
-        let mut h = History::default();
+        let mut h = History::<_, ()>::default();
         h.apply("original", 128);
         h.mark_saved();
         h.apply("first edit", 128);
         assert!(h.dirty());
-        assert_eq!(h.peek(false), Some("first edit"));
+        assert!(matches!(h.peek(false), Some(Entry::Document("first edit"))));
         h.step("second edit", 128, false);
         assert!(!h.dirty());
-        assert_eq!(h.peek(true), Some("second edit"));
+        assert!(matches!(h.peek(true), Some(Entry::Document("second edit"))));
         h.step("first edit", 128, true);
         assert!(h.dirty());
         h.step("second edit", 128, false);

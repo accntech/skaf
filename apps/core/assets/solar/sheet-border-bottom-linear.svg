@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 6.75v.01M12 9.375v.01M12 12v.01M12 14.625v.01M12 17.25v.01M6.75 12h.01M9.375 12h.01M14.625 12h.01M17.25 12h.01" opacity=".5"/>
+    <path d="M3.25 15V7.25Q3.25 3.25 7.25 3.25H16.75Q20.75 3.25 20.75 7.25V15" stroke-dasharray=".5 3.25" opacity=".56"/>
+    <path d="M3.25 16.75Q3.25 20.75 7.25 20.75H16.75Q20.75 20.75 20.75 16.75"/>
+  </g>
+</svg>

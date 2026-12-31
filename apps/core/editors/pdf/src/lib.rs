@@ -53,6 +53,7 @@ use gpui_component::{
     slider::SliderState,
 };
 use navigation::OpenDocument;
+mod office_tabs;
 use panels::Panel;
 use preferences::{Preferences, theme::ThemeMode};
 use preview::Preview;
@@ -61,7 +62,7 @@ use skaf_pdf_engine::render::PageText;
 use skaf_pdf_engine::{DocId, Document, Edit, Session};
 use std::{
     cell::Cell,
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     ops::Range,
     path::PathBuf,
     rc::Rc,
@@ -130,6 +131,9 @@ struct PdfDocuments {
 struct Editor {
     combine: Option<combine::Workspace>,
     workspace: desktop_shell::workspace::Workspace<OpenDocument, PdfDocuments, word::Words>,
+    office_tabs: BTreeMap<usize, office_tabs::OfficeTab>,
+    next_office: usize,
+    exit_slideshow_fullscreen: bool,
     prefs: Preferences,
     docs_dictionary_path: Option<PathBuf>,
     reading_history_save: Option<Task<()>>,
@@ -247,6 +251,9 @@ impl Editor {
         .detach();
         let mut editor = Self {
             combine: None,
+            office_tabs: BTreeMap::new(),
+            next_office: 0,
+            exit_slideshow_fullscreen: false,
             workspace: desktop_shell::workspace::Workspace::new(
                 PdfDocuments {
                     session: document::session(),
@@ -382,6 +389,7 @@ impl Editor {
             .iter()
             .any(|doc| doc.dirty)
             || self.workspace.secondary.first_unsaved().is_some()
+            || self.office_tabs.values().any(|tab| tab.dirty)
     }
     fn colors(&self) -> Colors {
         self.colors
@@ -580,7 +588,8 @@ pub fn open_controlled_window(
         let weak = view.downgrade();
         window.on_window_should_close(cx, move |window, cx| {
             weak.update(cx, |editor, cx| {
-                if editor.dirty()
+                if editor.office_tabs.values().any(|tab| tab.busy)
+                    || editor.dirty()
                     || editor.content.is_editing()
                     || editor.comment.is_some()
                     || editor.inline_field.is_some()

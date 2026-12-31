@@ -68,7 +68,9 @@ impl Editor {
                 let command = match presented {
                     Some(OpenDocument::Pdf(_)) => Command::Jump(page),
                     Some(OpenDocument::Word(_)) => Command::Word(word::Action::Page(page)),
-                    None => return Err("Present a document first.".into()),
+                    None | Some(OpenDocument::Office(_)) => {
+                        return Err("Present a document first.".into());
+                    }
                 };
                 self.dispatch(command, window, cx);
                 let after = self.presented_status(*presented)?;

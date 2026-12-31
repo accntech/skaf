@@ -1,7 +1,8 @@
 //! Native PowerPoint preview using the positions and paint order stored in the deck.
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 use gpui::{prelude::*, *};
+use gpui_component::input::{Textarea, TextareaState};
 use skaf_slides_engine::{
     Align, EMU_PER_POINT, Geometry, PictureFormat, ShapeBounds, SlideLayout, SlideParagraph,
     SlidePicture, SlideShape, Vertical,
@@ -36,43 +37,30 @@ pub(crate) fn default_text_box(layout: &SlideLayout) -> ShapeBounds {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CanvasAction {
+    Select(u32),
+    Edit(u32),
+    Bounds(u32, ShapeBounds),
+}
+
+type Action = Rc<dyn Fn(CanvasAction, &mut Window, &mut App)>;
+type InlineEditor = Option<(u32, Entity<TextareaState>)>;
+
 pub(crate) fn canvas(
     layout: &SlideLayout,
     selection: Option<u32>,
     width: f32,
     height: f32,
     colors: Colors,
-    on_select: impl Fn(u32, &mut Window, &mut App) + 'static,
+    editor: InlineEditor,
+    on_action: impl Fn(CanvasAction, &mut Window, &mut App) + 'static,
 ) -> Div {
-    let width = width.max(1.);
-    let height = (height - if layout.approximate { 24. } else { 0. }).max(1.);
-    let scale = (width / layout.size.width_emu as f32).min(height / layout.size.height_emu as f32);
-    let select = Arc::new(on_select);
-    let slide = div()
-        .relative()
-        .flex_none()
-        .w(px(layout.size.width_emu as f32 * scale))
-        .h(px(layout.size.height_emu as f32 * scale))
-        .border_1()
-        .border_color(colors.line)
-        .overflow_hidden()
-        .bg(rgb(layout.background))
-        .children(layout.shapes.iter().map(|shape| {
-            let select = select.clone();
-            let id = shape.id;
-            shape_element(shape, scale, selection == Some(id), colors).child(
-                action_button(
-                    ("office-slide-shape", u64::from(id)),
-                    shape.name.clone(),
-                    move |_, w, cx| select(id, w, cx),
-                )
-                .plain()
-                .square()
-                .absolute()
-                .inset_0()
-                .size_full(),
-            )
-        }));
+    let scale = fit_scale(
+        layout,
+        width,
+        height - if layout.approximate { 24. } else { 0. },
+    );
     col()
         .debug_selector(|| "office-slide-canvas".into())
         .w_full()
@@ -80,7 +68,15 @@ pub(crate) fn canvas(
         .justify_center()
         .flex_none()
         .gap_1()
-        .child(slide)
+        .child(EditableCanvas {
+            layout_key: layout.shapes.as_ptr() as usize,
+            layout: layout.clone(),
+            selection,
+            scale,
+            colors,
+            editor,
+            action: Rc::new(on_action),
+        })
         .when(layout.approximate, |preview| {
             preview.child(
                 row()
@@ -91,20 +87,355 @@ pub(crate) fn canvas(
         })
 }
 
-fn shape_element(shape: &SlideShape, scale: f32, selected: bool, colors: Colors) -> Div {
+pub(crate) fn thumbnail(layout: &SlideLayout, width: f32, height: f32, colors: Colors) -> Div {
+    let scale = fit_scale(layout, width, height);
+    slide_surface(layout, scale, colors).children(
+        layout
+            .shapes
+            .iter()
+            .map(|shape| shape_element(shape, shape.bounds, scale, true)),
+    )
+}
+
+fn fit_scale(layout: &SlideLayout, width: f32, height: f32) -> f32 {
+    (width.max(1.) / layout.size.width_emu.max(1) as f32)
+        .min(height.max(1.) / layout.size.height_emu.max(1) as f32)
+}
+
+fn slide_surface(layout: &SlideLayout, scale: f32, colors: Colors) -> Div {
+    div()
+        .relative()
+        .flex_none()
+        .w(px(layout.size.width_emu as f32 * scale))
+        .h(px(layout.size.height_emu as f32 * scale))
+        .border_1()
+        .border_color(colors.line)
+        .overflow_hidden()
+        .bg(rgb(layout.background))
+}
+
+#[derive(Clone, Copy)]
+struct Drag {
+    id: u32,
+    origin: Point<Pixels>,
+    original: ShapeBounds,
+    preview: ShapeBounds,
+    grip: Option<[i8; 2]>,
+    moved: bool,
+}
+
+impl Drag {
+    fn update(&mut self, position: Point<Pixels>, scale: f32) -> bool {
+        let delta = position - self.origin;
+        let crossed_threshold = delta.x.abs().max(delta.y.abs()) >= px(3.);
+        if !self.moved && !crossed_threshold {
+            return false;
+        }
+        let delta_x = (f32::from(delta.x) / scale).round() as i64;
+        let delta_y = (f32::from(delta.y) / scale).round() as i64;
+        let new_bounds = match self.grip {
+            None => ShapeBounds {
+                x: self.original.x.saturating_add(delta_x),
+                y: self.original.y.saturating_add(delta_y),
+                ..self.original
+            },
+            Some([horizontal, vertical]) => {
+                let (x, width) = resize(self.original.x, self.original.width, delta_x, horizontal);
+                let (y, height) = resize(self.original.y, self.original.height, delta_y, vertical);
+                ShapeBounds {
+                    x,
+                    y,
+                    width,
+                    height,
+                }
+            }
+        };
+        let changed = !self.moved || self.preview != new_bounds;
+        self.moved = true;
+        self.preview = new_bounds;
+        changed
+    }
+}
+
+fn resize(origin: i64, length: u64, delta: i64, grip: i8) -> (i64, u64) {
+    match grip {
+        -1 => {
+            let offset = delta.min((length - 1) as i64);
+            (
+                origin.saturating_add(offset),
+                length.saturating_add_signed(offset.saturating_neg()),
+            )
+        }
+        1 => (origin, length.saturating_add_signed(delta).max(1)),
+        _ => (origin, length),
+    }
+}
+
+struct DragTarget {
+    state: Entity<Option<Drag>>,
+    id: u32,
+    bounds: ShapeBounds,
+    grip: Option<[i8; 2]>,
+}
+
+impl DragTarget {
+    fn listen(self, element: Div) -> Div {
+        element.on_mouse_down(MouseButton::Left, move |event, window, cx| {
+            if event.click_count != 1 {
+                return;
+            }
+            let drag = Drag {
+                id: self.id,
+                origin: event.position,
+                original: self.bounds,
+                preview: self.bounds,
+                grip: self.grip,
+                moved: false,
+            };
+            self.state.update(cx, |state, _| *state = Some(drag));
+            if self.grip.is_some() {
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+        })
+    }
+}
+
+#[derive(IntoElement)]
+struct EditableCanvas {
+    // The projection stays in place while pointers are moving. Loading a
+    // different slide creates a different gesture scope.
+    layout_key: usize,
+    layout: SlideLayout,
+    selection: Option<u32>,
+    scale: f32,
+    colors: Colors,
+    editor: InlineEditor,
+    action: Action,
+}
+
+impl RenderOnce for EditableCanvas {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state =
+            window.use_keyed_state(("office-slide-drag", self.layout_key as u64), cx, |_, _| {
+                None::<Drag>
+            });
+        let active = state.read(cx).filter(|drag| drag.moved);
+        let selection = active.map(|drag| drag.id).or(self.selection);
+        let scale = self.scale;
+        let action = self.action.clone();
+        let update = state.clone();
+        let finish = move |event: &MouseUpEvent, window: &mut Window, cx: &mut App| {
+            if event.button != MouseButton::Left {
+                return;
+            }
+            let drag = update.update(cx, |state, cx| {
+                let drag = state.take();
+                if drag.is_some_and(|drag| drag.moved) {
+                    cx.notify();
+                }
+                drag
+            });
+            let Some(mut drag) = drag else {
+                return;
+            };
+            drag.update(event.position, scale);
+            if drag.moved {
+                cx.stop_propagation();
+                if drag.preview != drag.original {
+                    action(CanvasAction::Bounds(drag.id, drag.preview), window, cx);
+                }
+            }
+        };
+        let finish_outside = finish.clone();
+        let movement = state.clone();
+        let shapes = self.layout.shapes.iter().map(|shape| {
+            let id = shape.id;
+            let bounds = active
+                .filter(|drag| drag.id == id)
+                .map_or(shape.bounds, |drag| drag.preview);
+            let editing = self.editor.as_ref().filter(|(target, _)| *target == id);
+            let element = shape_element(shape, bounds, scale, editing.is_none());
+            if let Some((_, input)) = editing {
+                let run = shape
+                    .paragraphs
+                    .iter()
+                    .flat_map(|paragraph| &paragraph.runs)
+                    .next();
+                let text_size = run.map_or(14., |run| {
+                    run.size as f32 * EMU_PER_POINT as f32 * scale / 100.
+                });
+                let [left, top, right, bottom] = shape.insets;
+                return element.child(
+                    div().absolute().inset_0().child(
+                        Textarea::new(input)
+                            .aria_label(format!("Edit {}", shape.name))
+                            .appearance(false)
+                            .bordered(false)
+                            .h(px(bounds.height as f32 * scale))
+                            .pl(px(left as f32 * scale))
+                            .pt(px(top as f32 * scale))
+                            .pr(px(right as f32 * scale))
+                            .pb(px(bottom as f32 * scale))
+                            .text_size(px(text_size.max(10.)))
+                            .when_some(run, |input, run| {
+                                input
+                                    .text_color(rgb(run.color))
+                                    .when(run.bold, |input| input.font_weight(FontWeight::BOLD))
+                                    .when(run.italic, |input| input.italic())
+                                    .when_some(run.font.as_ref(), |input, font| {
+                                        input.font_family(font.clone())
+                                    })
+                            }),
+                    ),
+                );
+            }
+            let edit_text = !shape.paragraphs.is_empty();
+            let action = self.action.clone();
+            let element = element.child(
+                action_button(
+                    ("office-slide-shape", u64::from(id)),
+                    shape.name.clone(),
+                    move |event, w, cx| {
+                        let edit = edit_text
+                            && match event {
+                                ClickEvent::Mouse(click) => click.down.click_count == 2,
+                                ClickEvent::Keyboard(_) => selection == Some(id),
+                                ClickEvent::Touch(_) => false,
+                            };
+                        action(
+                            if edit {
+                                CanvasAction::Edit(id)
+                            } else {
+                                CanvasAction::Select(id)
+                            },
+                            w,
+                            cx,
+                        );
+                    },
+                )
+                .plain()
+                .square()
+                .absolute()
+                .inset_0()
+                .size_full(),
+            );
+            if shape.editable && self.editor.is_none() {
+                DragTarget {
+                    state: state.clone(),
+                    id,
+                    bounds: shape.bounds,
+                    grip: None,
+                }
+                .listen(element)
+            } else {
+                element
+            }
+        });
+        slide_surface(&self.layout, scale, self.colors)
+            .capture_any_mouse_up(finish)
+            .on_mouse_up_out(MouseButton::Left, finish_outside)
+            .on_mouse_move(move |event, _, cx| {
+                if event.pressed_button == Some(MouseButton::Left) {
+                    movement.update(cx, |state, cx| {
+                        if let Some(drag) = state
+                            && drag.update(event.position, scale)
+                        {
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .children(shapes)
+            .when_some(selection, |surface, id| {
+                let Some(shape) = self.layout.shapes.iter().find(|shape| shape.id == id) else {
+                    return surface;
+                };
+                let bounds = active
+                    .filter(|drag| drag.id == id)
+                    .map_or(shape.bounds, |drag| drag.preview);
+                surface
+                    .child(selection_frame(bounds, scale, self.colors))
+                    .when(shape.editable && self.editor.is_none(), |surface| {
+                        surface.children(HANDLES.into_iter().map(|(grip, cursor)| {
+                            let handle = resize_handle(bounds, scale, grip, cursor, self.colors);
+                            DragTarget {
+                                state: state.clone(),
+                                id,
+                                bounds: shape.bounds,
+                                grip: Some(grip),
+                            }
+                            .listen(handle)
+                        }))
+                    })
+            })
+    }
+}
+
+const HANDLES: [([i8; 2], CursorStyle); 8] = [
+    ([-1, -1], CursorStyle::ResizeUpLeftDownRight),
+    ([0, -1], CursorStyle::ResizeUpDown),
+    ([1, -1], CursorStyle::ResizeUpRightDownLeft),
+    ([1, 0], CursorStyle::ResizeLeftRight),
+    ([1, 1], CursorStyle::ResizeUpLeftDownRight),
+    ([0, 1], CursorStyle::ResizeUpDown),
+    ([-1, 1], CursorStyle::ResizeUpRightDownLeft),
+    ([-1, 0], CursorStyle::ResizeLeftRight),
+];
+
+fn selection_frame(bounds: ShapeBounds, scale: f32, colors: Colors) -> Div {
+    div()
+        .absolute()
+        .left(px(bounds.x as f32 * scale))
+        .top(px(bounds.y as f32 * scale))
+        .w(px(bounds.width as f32 * scale))
+        .h(px(bounds.height as f32 * scale))
+        .border_1()
+        .border_color(colors.accent)
+}
+
+fn resize_handle(
+    bounds: ShapeBounds,
+    scale: f32,
+    grip: [i8; 2],
+    cursor: CursorStyle,
+    colors: Colors,
+) -> Div {
+    let [horizontal, vertical] = grip.map(|axis| (f32::from(axis) + 1.) * 0.5);
+    let x = (bounds.x as f32 + bounds.width as f32 * horizontal) * scale;
+    let y = (bounds.y as f32 + bounds.height as f32 * vertical) * scale;
+    div()
+        .absolute()
+        .left(px(x - 6.))
+        .top(px(y - 6.))
+        .size(px(12.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor(cursor)
+        .child(
+            div()
+                .size(px(6.))
+                .bg(colors.bg)
+                .border_1()
+                .border_color(colors.accent),
+        )
+}
+
+fn shape_element(shape: &SlideShape, bounds: ShapeBounds, scale: f32, show_text: bool) -> Div {
     let plot = |value: u32| px(value as f32 * scale);
     let [left, top, right, bottom] = shape.insets;
     let id = shape.id;
-    let width = shape.bounds.width as f32 * scale;
-    let height = shape.bounds.height as f32 * scale;
+    let width = bounds.width as f32 * scale;
+    let height = bounds.height as f32 * scale;
     let left = plot(left).min(px(width * 0.3));
     let right = plot(right).min(px(width * 0.3));
     let top = plot(top).min(px(height * 0.3));
     let bottom = plot(bottom).min(px(height * 0.3));
     col()
         .absolute()
-        .left(px(shape.bounds.x as f32 * scale))
-        .top(px(shape.bounds.y as f32 * scale))
+        .left(px(bounds.x as f32 * scale))
+        .top(px(bounds.y as f32 * scale))
         .w(px(width))
         .h(px(height))
         .min_h_0()
@@ -119,9 +450,6 @@ fn shape_element(shape: &SlideShape, scale: f32, selected: bool, colors: Colors)
         .when_some(shape.fill, |shape, fill| shape.bg(rgb(fill)))
         .when_some(shape.outline, |shape, outline| {
             shape.border_1().border_color(rgb(outline))
-        })
-        .when(selected, |shape| {
-            shape.border_1().border_color(colors.accent)
         })
         .when(shape.geometry == Geometry::Ellipse, |shape| {
             shape.rounded_full()
@@ -154,25 +482,32 @@ fn shape_element(shape: &SlideShape, scale: f32, selected: bool, colors: Colors)
                         .child(shape.name.clone()),
                 )
         })
-        .child(
-            col()
-                .min_w_0()
-                .pl(left)
-                .pt(top)
-                .pr(right)
-                .pb(bottom)
-                .children(
-                    shape
-                        .paragraphs
-                        .iter()
-                        .map(|paragraph| paragraph_element(paragraph, scale)),
-                ),
-        )
+        .when(show_text, |element| {
+            element.child(
+                col()
+                    .min_w_0()
+                    .pl(left)
+                    .pt(top)
+                    .pr(right)
+                    .pb(bottom)
+                    .children(
+                        shape
+                            .paragraphs
+                            .iter()
+                            .map(|paragraph| paragraph_element(paragraph, scale)),
+                    ),
+            )
+        })
 }
 
 fn paragraph_element(paragraph: &SlideParagraph, scale: f32) -> Div {
-    let mut text = String::new();
+    let mut text = if paragraph.bullets {
+        String::from("•  ")
+    } else {
+        String::new()
+    };
     let mut highlights = Vec::new();
+    let mut fonts = Vec::new();
     let mut font_size = 100;
     for run in &paragraph.runs {
         font_size = font_size.max(run.size);
@@ -181,12 +516,21 @@ fn paragraph_element(paragraph: &SlideParagraph, scale: f32) -> Div {
         }
         let start = text.len();
         text.push_str(&run.text);
+        let range = start..text.len();
+        if let Some(font) = run.font.as_ref() {
+            fonts.push((range.clone(), font.clone().into()));
+        }
         highlights.push((
-            start..text.len(),
+            range,
             HighlightStyle {
                 color: Some(rgb(run.color).into()),
                 font_weight: run.bold.then_some(FontWeight::BOLD),
                 font_style: run.italic.then_some(FontStyle::Italic),
+                underline: run.underline.then_some(UnderlineStyle {
+                    thickness: px(0.75),
+                    color: Some(rgb(run.color).into()),
+                    wavy: false,
+                }),
                 ..HighlightStyle::default()
             },
         ));
@@ -204,7 +548,11 @@ fn paragraph_element(paragraph: &SlideParagraph, scale: f32) -> Div {
             Align::Center => TextAlign::Center,
             Align::Right => TextAlign::Right,
         })
-        .child(StyledText::new(text).with_highlights(highlights))
+        .child(
+            StyledText::new(text)
+                .with_highlights(highlights)
+                .with_font_family_overrides(fonts),
+        )
 }
 
 #[derive(IntoElement)]
@@ -251,9 +599,12 @@ impl RenderOnce for CanvasPicture {
     reason = "GPUI's test macro compiles the test body as an ordinary function"
 )]
 mod tests {
-    use super::{canvas, default_text_box};
-    use gpui::{Context, Modifiers, Render, TestAppContext, VisualTestContext, Window, px, size};
-    use skaf_slides_engine::SlideLayout;
+    use super::{CanvasAction, canvas, default_text_box};
+    use gpui::{
+        Context, Modifiers, MouseButton, Render, TestAppContext, VisualTestContext, Window, point,
+        px, size,
+    };
+    use skaf_slides_engine::{ShapeBounds, SlideLayout};
 
     #[test]
     fn new_text_box_prefers_space_away_from_existing_shapes() {
@@ -270,6 +621,7 @@ mod tests {
     struct Preview {
         layout: SlideLayout,
         selected: Option<u32>,
+        drag_changes: Vec<(u32, ShapeBounds)>,
     }
 
     impl Render for Preview {
@@ -281,9 +633,16 @@ mod tests {
                 600.,
                 350.,
                 ui::palette(cx),
-                move |id, _, cx| {
+                None,
+                move |action, _, cx| {
                     let _ = weak.update(cx, |preview, cx| {
-                        preview.selected = Some(id);
+                        match action {
+                            CanvasAction::Select(id) => preview.selected = Some(id),
+                            CanvasAction::Bounds(id, bounds) => {
+                                preview.drag_changes.push((id, bounds))
+                            }
+                            CanvasAction::Edit(_) => {}
+                        }
                         cx.notify();
                     });
                 },
@@ -301,6 +660,7 @@ mod tests {
         let window = cx.open_window(size(px(660.), px(400.)), |_, _| Preview {
             layout,
             selected: None,
+            drag_changes: Vec::new(),
         });
         let mut visual = VisualTestContext::from_window(window.into(), cx);
         visual.run_until_parked();
@@ -311,5 +671,49 @@ mod tests {
             .center();
         visual.simulate_click(position, Modifiers::default());
         cx.read(|cx| assert_eq!(window.read(cx).unwrap().selected, Some(observed)));
+    }
+
+    #[gpui::test]
+    fn moving_a_shape_commits_once_on_release(cx: &mut TestAppContext) {
+        cx.update(ui::init);
+        let bytes = skaf_slides_engine::new_presentation().unwrap();
+        let editor = skaf_slides_engine::PresentationEditor::open(&bytes).unwrap();
+        let layout = editor.slide_layout(0).unwrap();
+        let shape = &layout.shapes[1];
+        let original = shape.bounds;
+        let id = shape.id;
+        assert!(shape.editable);
+        let window = cx.open_window(size(px(660.), px(400.)), |_, _| Preview {
+            layout,
+            selected: None,
+            drag_changes: Vec::new(),
+        });
+        let mut visual = VisualTestContext::from_window(window.into(), cx);
+        visual.run_until_parked();
+        let start = visual
+            .debug_bounds("office-slide-shape-3")
+            .unwrap()
+            .center();
+        let end = start + point(px(24.), px(-14.));
+        let modifiers = Modifiers::default();
+        visual.simulate_mouse_down(start, MouseButton::Left, modifiers);
+        visual.simulate_mouse_move(
+            start + point(px(10.), px(-8.)),
+            MouseButton::Left,
+            modifiers,
+        );
+        visual.simulate_mouse_move(end, MouseButton::Left, modifiers);
+        cx.read(|cx| assert!(window.read(cx).unwrap().drag_changes.is_empty()));
+        visual.simulate_mouse_up(end, MouseButton::Left, modifiers);
+        cx.read(|cx| {
+            let preview = window.read(cx).unwrap();
+            assert_eq!(preview.drag_changes.len(), 1);
+            let (observed, bounds) = preview.drag_changes[0];
+            assert_eq!(observed, id);
+            assert!(bounds.x > original.x && bounds.y < original.y);
+            assert_eq!(bounds.width, original.width);
+            assert_eq!(bounds.height, original.height);
+            assert_eq!(preview.selected, None);
+        });
     }
 }

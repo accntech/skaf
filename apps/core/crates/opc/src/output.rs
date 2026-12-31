@@ -53,8 +53,19 @@ pub fn zip_entries(parts: &[(String, Vec<u8>)]) -> Result<Vec<u8>, Error> {
 /// Replace existing OPC parts while preserving untouched entries as compressed
 /// data. Keys are normalized OPC names. Signed packages cannot be modified
 /// without invalidating their signatures.
-pub fn rewrite_parts(bytes: &[u8], limits: &Limits, mut replacements: BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, Error> {
-    if replacements.is_empty() {
+pub fn rewrite_parts(bytes: &[u8], limits: &Limits, replacements: BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, Error> {
+    rewrite_parts_with_additions(bytes, limits, replacements, BTreeMap::new())
+}
+
+/// Replace existing OPC parts and append new parts with their supplied package
+/// names. Unchanged archive entries retain their compressed bytes.
+pub fn rewrite_parts_with_additions(
+    bytes: &[u8],
+    limits: &Limits,
+    mut replacements: BTreeMap<String, Vec<u8>>,
+    additions: BTreeMap<String, Vec<u8>>,
+) -> Result<Vec<u8>, Error> {
+    if replacements.is_empty() && additions.is_empty() {
         return Ok(bytes.to_vec());
     }
     let mut package = LazyPackage::open(bytes, limits)?;
@@ -108,7 +119,35 @@ pub fn rewrite_parts(bytes: &[u8], limits: &Limits, mut replacements: BTreeMap<S
     if !replacements.is_empty() {
         return Err(Error::Write("replacement target is missing from the document package".into()));
     }
-    Ok(output.finish()?)
+    let has_additions = !additions.is_empty();
+    for (name, data) in additions {
+        let unescaped = percent_decode(&name);
+        let decoded = normalize(&unescaped);
+        if unescaped.contains('\\')
+            || unescaped.ends_with('/')
+            || archive::has_traversal_component(&unescaped)
+            || unescaped.split('/').any(|part| matches!(part, "" | "."))
+            || decoded.starts_with("_xmlsignatures/")
+            || !seen.insert(decoded)
+        {
+            return Err(Error::Zip("ambiguous or unsafe new document part name".into()));
+        }
+        let size = data.len() as u64;
+        if size > limits.max_part {
+            return Err(Error::PartTooLarge { part: name, limit: limits.max_part });
+        }
+        remaining = remaining.checked_sub(size).ok_or(Error::PackageTooLarge { limit: limits.max_total })?;
+        let compression = match compression_for(&name) {
+            Compression::Store => Encoding::Stored,
+            Compression::Deflate => Encoding::Deflated,
+        };
+        output.add(&name, &data, compression)?;
+    }
+    let bytes = output.finish()?;
+    if has_additions {
+        LazyPackage::open(&bytes, limits)?;
+    }
+    Ok(bytes)
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RelOut<S = String> {
@@ -298,6 +337,22 @@ impl PackageOut {
 #[cfg(test)]
 mod relationship_index_tests {
     use super::*;
+
+    #[test]
+    fn additive_rewrites_reject_aliases_and_enforce_entry_limits() -> Result<(), Error> {
+        let original = zip_entries(&[("ppt/original.xml".into(), b"original".to_vec())])?;
+        let limits = Limits::new(2, 1024, 1024);
+        let additions = || BTreeMap::from([("ppt/new.xml".into(), b"added".to_vec())]);
+        let edited = rewrite_parts_with_additions(&original, &limits, BTreeMap::new(), additions())?;
+        let mut package = LazyPackage::open(&edited, &limits)?;
+        assert_eq!(package.read("ppt/original.xml")?.as_deref(), Some(b"original".as_slice()));
+        assert_eq!(package.read("ppt/new.xml")?.as_deref(), Some(b"added".as_slice()));
+        assert!(rewrite_parts_with_additions(&original, &Limits::new(1, 1024, 1024), BTreeMap::new(), additions(),).is_err());
+        for alias in ["PPT/%6Friginal.xml", "ppt/%2e%2e/escape.xml"] {
+            assert!(rewrite_parts_with_additions(&original, &limits, BTreeMap::new(), BTreeMap::from([(alias.into(), Vec::new())]),).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn reuse_validates_index_and_preserves_first_duplicate() {

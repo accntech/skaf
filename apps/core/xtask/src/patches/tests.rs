@@ -272,7 +272,7 @@ fn patch_inventory_matches_cargo_and_lockfile() -> Result<()> {
             );
         }
     }
-    // The Docs engine and the document formats it supports use Chrono.
+    // Keep Chrono limited to document formats and the pinned office engines.
     for package in locked {
         if package
             .get("dependencies")
@@ -280,6 +280,17 @@ fn patch_inventory_matches_cargo_and_lockfile() -> Result<()> {
             .is_some_and(|deps| deps.iter().any(|d| d.as_str() == Some("chrono")))
         {
             let name = package["name"].as_str().unwrap();
+            let source = package
+                .get("source")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default();
+            let deckcraft = source.starts_with("git+https://github.com/storytold/deckcraft?rev=")
+                && matches!(name, "deckcraft-engine" | "deckcraft-text");
+            let gridcraft = source.starts_with("git+https://github.com/storytold/gridcraft?rev=")
+                && name == "gridcraft-core";
+            let craft_support = source
+                .starts_with("git+https://github.com/storytold/craft-libs?rev=")
+                && matches!(name, "craft-i18n" | "craft-mime");
             assert!(
                 matches!(
                     name,
@@ -290,15 +301,37 @@ fn patch_inventory_matches_cargo_and_lockfile() -> Result<()> {
                         | "craft-odf"
                         | "craft-docx"
                         | "craft-drawingml"
-                ),
+                ) || deckcraft
+                    || gridcraft
+                    || craft_support,
                 "{name}"
             );
+        }
+    }
+    // DeckCraft's Rustybuzz shaper uses this parser. The native Skaf font
+    // stack continues to use its existing parser dependencies.
+    for package in locked {
+        if package["name"].as_str() == Some("ttf-parser") {
+            assert_eq!(package["version"].as_str(), Some("0.25.1"));
+        }
+        if package
+            .get("dependencies")
+            .and_then(|value| value.as_array())
+            .is_some_and(|deps| {
+                deps.iter().any(|dep| {
+                    dep.as_str()
+                        .and_then(|value| value.split_ascii_whitespace().next())
+                        == Some("ttf-parser")
+                })
+            })
+        {
+            assert_eq!(package["name"].as_str(), Some("rustybuzz"));
+            assert_eq!(package["version"].as_str(), Some("0.20.1"));
         }
     }
     for name in [
         "paste",
         "proc-macro-error",
-        "ttf-parser",
         "zbus_names",
         "zvariant",
         "zvariant_derive",
