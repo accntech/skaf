@@ -55,11 +55,17 @@ fn word_focus_expands_canvas_and_restores_single_page_chrome(cx: &mut TestAppCon
     let focus_canvas = view.debug_bounds("word-canvas").unwrap();
     assert_eq!(focus_canvas.origin, Point::default());
     assert_eq!(focus_canvas.size, full);
-    assert!(view.debug_bounds("focus-fade-bottom").is_some());
+    assert_eq!(
+        view.debug_bounds("focus-fade-bottom").unwrap().size.height,
+        px(16.)
+    );
     assert!(view.debug_bounds("exit-focus").is_some());
 
     click(&mut view, "word-next");
-    assert!(view.debug_bounds("focus-fade-top").is_some());
+    assert_eq!(
+        view.debug_bounds("focus-fade-top").unwrap().size.height,
+        px(16.)
+    );
     view.simulate_mouse_move(focus_canvas.center(), None, Modifiers::default());
     view.executor().advance_clock(Duration::from_secs(3));
     draw(&mut view);

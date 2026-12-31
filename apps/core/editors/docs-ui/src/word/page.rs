@@ -1401,7 +1401,7 @@ pub trait WordPageExt: crate::Host {
         let above = -tab.viewport.scroll.offset().y;
         let below = tab.viewport.stack.size.height - canvas_height - above;
         let body = body.when(chrome < 1., |body| {
-            self.focus_masks(body, 1. - chrome, canvas_size, [above, below], w, cx)
+            self.focus_masks(body, 1. - chrome, [above, below], w, cx)
         });
         let body = col()
             .flex_1()

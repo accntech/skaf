@@ -78,14 +78,7 @@ impl Editor {
                 self.canvas_scroll.max_offset().y
             };
             let top = -self.canvas_scroll.offset().y;
-            paper = self.focus_masks(
-                paper,
-                1. - chrome,
-                viewport.size,
-                [top, max_scroll - top],
-                window,
-                cx,
-            );
+            paper = self.focus_masks(paper, 1. - chrome, [top, max_scroll - top], window, cx);
         }
         paper
     }
@@ -94,12 +87,11 @@ impl Editor {
         &self,
         paper: Div,
         opacity: f32,
-        viewport: Size<Pixels>,
         [above, below]: [Pixels; 2],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let fade_height = (viewport.height * 0.065).clamp(px(1.), px(60.));
+        let fade_height = px(16.);
         let mut strength = |id: &'static str, distance: Pixels| {
             let t = (distance / fade_height).clamp(0., 1.);
             spring(id, smoothstep(t), EDGE_FADE, window, cx) * opacity

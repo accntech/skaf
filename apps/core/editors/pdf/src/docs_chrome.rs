@@ -2,7 +2,7 @@
 use crate::Editor;
 use ::ui::Colors;
 use desktop_shell::sidebar::Sidebar;
-use gpui::{AnyElement, Context, Div, FocusHandle, Pixels, Size, Window};
+use gpui::{AnyElement, Context, Div, FocusHandle, Pixels, Window};
 use skaf_docs_ui::chrome::{Chrome, PageControls};
 
 impl Chrome for Editor {
@@ -38,12 +38,11 @@ impl Chrome for Editor {
         &self,
         paper: Div,
         opacity: f32,
-        viewport: Size<Pixels>,
         distances: [Pixels; 2],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        Editor::focus_masks(self, paper, opacity, viewport, distances, window, cx)
+        Editor::focus_masks(self, paper, opacity, distances, window, cx)
     }
 
     fn resize_panel(&mut self, panel: Sidebar, width: Option<f32>, cx: &mut Context<Self>) {

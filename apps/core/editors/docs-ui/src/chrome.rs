@@ -1,6 +1,6 @@
 //! Shared window controls used when rendering a Word tab.
 use desktop_shell::sidebar::Sidebar;
-use gpui::{AnyElement, Context, Div, FocusHandle, Pixels, Size, Stateful, Window};
+use gpui::{AnyElement, Context, Div, FocusHandle, Pixels, Stateful, Window};
 use ui::Colors;
 
 /// Document state and the editor-specific page input for the shared bottom bar.
@@ -31,7 +31,6 @@ pub trait Chrome: Sized + 'static {
         &self,
         paper: Div,
         opacity: f32,
-        viewport: Size<Pixels>,
         distances: [Pixels; 2],
         window: &mut Window,
         cx: &mut Context<Self>,
