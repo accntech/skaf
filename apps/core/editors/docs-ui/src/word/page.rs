@@ -1,7 +1,11 @@
 use super::raster::PaintMode;
 use super::*;
 use crate::sidebar::Sidebar;
-use skaf_docs::{Selection, doc::StoryRef, proofing::SpellingDisplayGeneration};
+use skaf_docs::{
+    Selection,
+    doc::{StoryRef, props::Rgb},
+    proofing::SpellingDisplayGeneration,
+};
 
 const MIN_CANVAS_WIDTH: f32 = 260.;
 const MIN_NAV_WIDTH: f32 = 160.;
@@ -17,7 +21,7 @@ impl WordTab {
 }
 
 pub(super) struct CachedPage {
-    pub(super) key: (u64, SpellingDisplayGeneration, bool, bool),
+    pub(super) key: (u64, SpellingDisplayGeneration, bool, bool, Rgb),
     pub(super) image: Arc<RenderImage>,
 }
 
@@ -1066,6 +1070,7 @@ pub trait WordPageExt: crate::Host {
         } else {
             Rc::default()
         };
+        let comment_accent = raster::comment_accent(cx);
         for i in visible {
             let bounds = tab.viewport.stack.sheet(i);
             let bands = tab.rasters.bands(i);
@@ -1080,6 +1085,7 @@ pub trait WordPageExt: crate::Host {
                                     skaf_docs::proofing::spelling_display_generation(&tab.session),
                                     tab.session.view.marks,
                                     tab.session.view.show_markup,
+                                    comment_accent,
                                 )
                         })
                         .map(|preview| &preview.image)
@@ -1197,6 +1203,11 @@ pub trait WordPageExt: crate::Host {
                 MouseButton::Left,
                 cx.listener(move |s, event: &MouseDownEvent, w, cx| {
                     w.prevent_default();
+                    if let Some(tab) = s.word_mut()
+                        && tab.comment_preview.dismiss()
+                    {
+                        cx.notify();
+                    }
                     s.word_pointer(i, event.position, event.modifiers, event.click_count, w, cx);
                 }),
             )

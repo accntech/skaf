@@ -668,11 +668,15 @@ pub trait WordEditorExt: crate::Host {
     }
 
     fn word_escape(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
-        if let Some(tab) = self.word_mut()
-            && tab.comment_preview.dismiss()
-        {
-            cx.notify();
-            return true;
+        if let Some(tab) = self.word_mut() {
+            let focused = tab.comment_preview.has_focus(w, cx);
+            if tab.comment_preview.dismiss() {
+                if focused {
+                    w.focus(self.focus(), cx);
+                }
+                cx.notify();
+                return true;
+            }
         }
         if let Some(tab) = self.word()
             && tab.inspector
@@ -1425,7 +1429,10 @@ trait WordEditorOps: crate::Host {
             matches!(id, "layout.orientation" | "layout.size" | "layout.margins")
                 && params["apply"] == "page";
         let layout = t.session.layout();
+        let inline_comment = !focus_document
+            && matches!(id, "review.reply" | "review.editComment" | "review.resolveComment");
         if !matches!(id, "insert.drawingAt" | "file.properties")
+            && !inline_comment
             && !(sidebar_action && matches!(id, "review.ignoreAll" | "review.addToDictionary"))
             && !formats_viewed_page
             && !toggle_at

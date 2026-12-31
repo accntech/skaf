@@ -14,14 +14,19 @@ const LINK_BLUE: Rgb = Rgb(0x05, 0x63, 0xc1);
 const MAX_RASTER_SIDE: f32 = 3600.;
 const BAND_PIXELS: f32 = 1024.;
 
-pub(super) fn screen_options(markup: bool, marks: bool) -> render::RenderOptions {
+fn screen_options(markup: bool, marks: bool, comment_accent: Rgb) -> render::RenderOptions {
     let mut options = render::RenderOptions::default();
     options.display.markup = markup;
-    options.display.comment_selectors = true;
+    options.display.comment_selector_color = Some(comment_accent);
     options.display.marks = marks;
     // Use the same eligibility as the browser action, including for imported links.
     options.display.link_color = Some(|url| links::web_address(url).ok().map(|_| LINK_BLUE));
     options
+}
+
+pub(super) fn comment_accent(cx: &App) -> Rgb {
+    let [r, g, b, _] = u32::from(::ui::palette(cx).primary).to_be_bytes();
+    Rgb(r, g, b)
 }
 
 pub(super) enum PaintMode<'a> {
@@ -56,6 +61,7 @@ struct Key {
     active_autofill_field: Option<u64>,
     markup: bool,
     marks: bool,
+    comment_accent: Rgb,
     area: BandArea,
 }
 
@@ -69,6 +75,7 @@ impl Key {
             && self.active_autofill_field == other.active_autofill_field
             && self.markup == other.markup
             && self.marks == other.marks
+            && self.comment_accent == other.comment_accent
     }
 
     fn current(self, session: &WordSession) -> bool {
@@ -82,7 +89,7 @@ impl Key {
         sheet: &skaf_docs::layout::Page,
         spelling_exceptions: Arc<[SpellingException]>,
     ) -> Option<RasterBand> {
-        let mut options = screen_options(self.markup, self.marks);
+        let mut options = screen_options(self.markup, self.marks, self.comment_accent);
         options.display.spelling_exceptions = spelling_exceptions;
         options.display.autofill_fields = self.autofill_fields;
         options.display.active_autofill_field = self.active_autofill_field;
@@ -246,6 +253,7 @@ struct ThumbRequest {
     spelling_generation: SpellingDisplayGeneration,
     markup: bool,
     marks: bool,
+    comment_accent: Rgb,
     rows: Range<usize>,
 }
 
@@ -315,6 +323,7 @@ impl WordTab {
             spelling_generation: spelling_display_generation(&self.session),
             markup: self.session.view.show_markup,
             marks: self.session.view.marks,
+            comment_accent: comment_accent(cx),
             rows,
         };
         if self
@@ -337,6 +346,7 @@ impl WordTab {
                             request.spelling_generation,
                             request.marks,
                             request.markup,
+                            request.comment_accent,
                         )
                 })
             })
@@ -399,11 +409,12 @@ impl WordTab {
                 spelling_generation,
                 marks,
                 markup,
+                comment_accent,
                 ..
             } = job;
             let images: Vec<_> = cx
                 .background_spawn(async move {
-                    let mut options = screen_options(markup, marks);
+                    let mut options = screen_options(markup, marks, comment_accent);
                     options.display.spelling_exceptions = spelling_exceptions;
                     pending
                         .into_iter()
@@ -421,7 +432,13 @@ impl WordTab {
                             Some((
                                 i,
                                 page::CachedPage {
-                                    key: (revision, spelling_generation, marks, markup),
+                                    key: (
+                                        revision,
+                                        spelling_generation,
+                                        marks,
+                                        markup,
+                                        comment_accent,
+                                    ),
                                     image,
                                 },
                             ))
@@ -490,6 +507,7 @@ impl WordTab {
             _ => &self.session.doc,
         };
         let spelling_exceptions = std::cell::OnceCell::new();
+        let comment_accent = comment_accent(cx);
         for i in keep {
             let sheet = &layout.pages[i];
             let density =
@@ -504,6 +522,7 @@ impl WordTab {
                 active_autofill_field,
                 markup: self.session.view.show_markup,
                 marks: self.session.view.marks,
+                comment_accent,
                 area: BandArea::Full,
             };
             // Rescale the cached bitmap during zoom and sidebar motion, then sharpen it at rest.
@@ -737,7 +756,7 @@ pub mod tests {
             .unwrap();
         }
         let mut session = skaf_docs::editor_session(doc);
-        let options = screen_options(false, false);
+        let options = screen_options(false, false, Rgb(70, 150, 128));
         let draw = |session: &mut WordSession| {
             let layout = session.layout();
             page_display(&session.doc, &layout.pages[0], &options.display)

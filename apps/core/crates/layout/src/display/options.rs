@@ -95,8 +95,8 @@ pub struct DisplayOptions {
     pub dim_header: bool,
     pub dim_body: bool,
     pub markup: bool,
-    /// On-screen comment highlights with a padded rounded edge and accent.
-    pub comment_selectors: bool,
+    /// Accent for on-screen comment highlights with a padded rounded edge.
+    pub comment_selector_color: Option<Rgb>,
     /// Highlight merge fields in the editor while Autofill is open.
     pub autofill_fields: bool,
     /// Identifies the mapped field selected in the Autofill inspector.
@@ -116,7 +116,7 @@ impl Default for DisplayOptions {
         Self {
             dim_header: true,
             markup: true,
-            comment_selectors: false,
+            comment_selector_color: None,
             autofill_fields: false,
             active_autofill_field: None,
             marks: false,

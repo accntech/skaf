@@ -255,6 +255,8 @@ fn word_comment_previews_open_the_matching_threads(cx: &mut TestAppContext) {
     let note = view.debug_bounds("word-comment-preview-1").unwrap();
     assert!(note.bottom() < second.y || note.top() > second.y);
     assert!(view.debug_bounds("word-comment-anchor-1").is_none());
+    assert!(view.debug_bounds("word-comment-preview-input-1").is_none());
+    assert!(view.debug_bounds("word-comment-preview-resolve-1").is_none());
 
     view.simulate_mouse_move(note.center(), None, Modifiers::default());
     view.executor().advance_clock(Duration::from_millis(350));
@@ -272,6 +274,19 @@ fn word_comment_previews_open_the_matching_threads(cx: &mut TestAppContext) {
         w.draw(cx).clear(cx);
         assert_eq!(e.read(cx).word().unwrap().session().sel, selection);
     });
+    assert!(view.debug_bounds("word-comment-anchor-1").is_none());
+    view.simulate_mouse_move(point(px(2.), px(2.)), None, Modifiers::default());
+    view.executor().advance_clock(Duration::from_millis(220));
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(view.debug_bounds("word-comment-preview-1").is_some());
+
+    let options = view
+        .debug_bounds("word-comment-preview-options-1")
+        .unwrap()
+        .center();
+    view.simulate_click(options, Modifiers::default());
+    view.simulate_keystrokes("down down enter");
+    view.update(|w, cx| w.draw(cx).clear(cx));
     assert!(view.debug_bounds("word-comment-anchor-1").is_some());
 
     view.update(|_, cx| cx.set_reduce_motion(false));
@@ -279,14 +294,14 @@ fn word_comment_previews_open_the_matching_threads(cx: &mut TestAppContext) {
     view.simulate_mouse_move(first, None, Modifiers::default());
     view.update(|w, cx| w.draw(cx).clear(cx));
     let start = view.debug_bounds("word-comment-preview-0").unwrap();
-    view.executor().advance_clock(Duration::from_millis(120));
+    view.executor().advance_clock(Duration::from_millis(35));
     view.update(|w, cx| w.draw(cx).clear(cx));
     let mid_animation = view.debug_bounds("word-comment-preview-0").unwrap();
-    view.executor().advance_clock(Duration::from_millis(160));
+    view.executor().advance_clock(Duration::from_millis(80));
     view.update(|w, cx| w.draw(cx).clear(cx));
     let note = view.debug_bounds("word-comment-preview-0").unwrap();
-    assert!((start.center().y - first.y).abs() < (note.center().y - first.y).abs());
-    assert_ne!(start.origin.y, mid_animation.origin.y);
+    assert_eq!(start, mid_animation);
+    assert_eq!(start, note);
     // Switching threads starts a new entrance and fades the old note in place.
     let second = view.debug_bounds("word-page-comment-1").unwrap().center();
     view.simulate_mouse_move(second, None, Modifiers::default());
@@ -299,8 +314,10 @@ fn word_comment_previews_open_the_matching_threads(cx: &mut TestAppContext) {
     view.executor().advance_clock(Duration::from_millis(110));
     view.update(|w, cx| w.draw(cx).clear(cx));
     assert!(view.debug_bounds("word-comment-preview-0").is_none());
-    let lifted = view.debug_bounds("word-comment-preview-1").unwrap();
-    assert_ne!(incoming.origin.y, lifted.origin.y);
+    assert_eq!(
+        view.debug_bounds("word-comment-preview-1").unwrap(),
+        incoming
+    );
 
     // Leave away from the note, then reenter during the faster exit.
     view.simulate_mouse_move(point(px(2.), px(2.)), None, Modifiers::default());
@@ -312,7 +329,7 @@ fn word_comment_previews_open_the_matching_threads(cx: &mut TestAppContext) {
     view.simulate_mouse_move(second, None, Modifiers::default());
     view.update(|w, cx| w.draw(cx).clear(cx));
     let reopening = view.debug_bounds("word-comment-preview-1").unwrap();
-    assert!((closing.origin.y - reopening.origin.y).abs() <= px(1.));
+    assert_eq!(closing, reopening);
 
     view.simulate_mouse_move(first, None, Modifiers::default());
     view.update(|w, cx| w.draw(cx).clear(cx));
@@ -324,8 +341,12 @@ fn word_comment_previews_open_the_matching_threads(cx: &mut TestAppContext) {
         .center();
     view.simulate_click(edit, Modifiers::default());
     view.update(|w, cx| w.draw(cx).clear(cx));
-    assert!(view.debug_bounds("word-comment-anchor-0").is_some());
-    let save = view.debug_bounds("word-save-edit-0").unwrap().center();
+    assert!(view.debug_bounds("word-comment-anchor-0").is_none());
+    assert!(view.debug_bounds("word-comment-preview-resolve-0").is_none());
+    let save = view
+        .debug_bounds("word-comment-preview-submit-0")
+        .unwrap()
+        .center();
     view.simulate_keystrokes(if cfg!(target_os = "macos") {
         "cmd-a"
     } else {
@@ -347,6 +368,48 @@ fn word_comment_previews_open_the_matching_threads(cx: &mut TestAppContext) {
             "Check the figures",
         );
     });
+    let reply = view
+        .debug_bounds("word-comment-preview-input-0")
+        .unwrap()
+        .center();
+    view.simulate_click(reply, Modifiers::default());
+    view.simulate_input("Confirmed the updated name.");
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(view.debug_bounds("word-comment-preview-resolve-0").is_none());
+    view.simulate_keystrokes("enter");
+    view.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        let doc = &e.read(cx).word().unwrap().session().doc;
+        let reply = doc
+            .comments
+            .values()
+            .find(|comment| comment.parent == Some(0))
+            .unwrap();
+        assert_eq!(
+            doc.plain_text(StoryRef::part(reply.part)).trim_end(),
+            "Confirmed the updated name."
+        );
+    });
+    let resolve = view
+        .debug_bounds("word-comment-preview-resolve-0")
+        .unwrap()
+        .center();
+    view.simulate_click(resolve, Modifiers::default());
+    view.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        let doc = &e.read(cx).word().unwrap().session().doc;
+        assert!(doc.comments[&0].resolved);
+        assert!(doc.comments.values().filter(|c| c.parent == Some(0)).all(|c| c.resolved));
+    });
+    assert!(view.debug_bounds("word-comment-preview-0").is_some());
+    assert!(view.debug_bounds("word-comment-preview-input-0").is_none());
+    assert!(view.debug_bounds("word-comment-preview-resolve-0").is_none());
+
+    view.update(|_, cx| cx.set_reduce_motion(true));
+    view.simulate_keystrokes("escape");
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(view.debug_bounds("word-comment-preview-0").is_none());
+
     // The popup uses window coordinates even when the document is zoomed
     // enough to scroll horizontally.
     view.update(|w, cx| {
@@ -379,6 +442,145 @@ fn word_comment_previews_open_the_matching_threads(cx: &mut TestAppContext) {
         (note.center().x - anchor.x).abs() < px(2.),
         "{note:?}, {anchor:?}"
     );
+}
+
+#[test]
+fn word_comment_card_capture() -> anyhow::Result<()> {
+    use serde_json::json;
+    let Some(output) = std::env::var_os("SKAF_DOCS_COMMENT_CAPTURE").map(std::path::PathBuf::from)
+    else {
+        return Ok(());
+    };
+    std::fs::create_dir_all(&output)?;
+    let mut cx = gpui::HeadlessAppContext::with_platform(
+        gpui_platform::current_text_system(),
+        std::sync::Arc::new(::ui::SolarIcons),
+        gpui_platform::current_headless_renderer,
+    );
+    cx.update(|cx| {
+        ::ui::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let mut editor = None;
+    let window: gpui::AnyWindowHandle = cx.open_window(size(px(1100.), px(730.)), |w, cx| {
+        let mut prefs = Preferences {
+            dark: true, follow_system: false, ..Default::default()
+        };
+        prefs.themes.dark = ::ui::theme::ThemeValues {
+            accent: 0xe4aa65, background: 0x1e1e2e, foreground: 0xe9e9f0, contrast: 50,
+        };
+        let view = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
+        view.update(cx, |editor, cx| {
+            let text = "Sales review
+
+Desk sales rose in the west region this quarter. The team will review the order figures before publication.";
+            let mut document = skaf_docs::Session::new(skaf_docs::doc::Document::from_text(text));
+            document.author = "Alex Rivera".into();
+            document.run("select.text", &json!({"text": "Sales review"})).unwrap();
+            document.run("para.style", &json!({"style": "Heading 1"})).unwrap();
+            document.run("select.text", &json!({"text": "rose in the west region"})).unwrap();
+            document.run("review.newComment", &json!({"text": "Can we confirm which orders drove the increase?"})).unwrap();
+            editor.add_word(Default::default(), document.doc, w, cx);
+        });
+        editor = Some(view.clone());
+        cx.new(|cx| Root::new(view, w, cx))
+    })?.into();
+    let editor = editor.unwrap();
+    let mut selector_app = TestAppContext::single();
+    selector_app.app = cx.app.clone();
+    let mut view = VisualTestContext::from_window(window, &selector_app);
+    let frame = |cx: &mut gpui::HeadlessAppContext, name: &str| -> anyhow::Result<()> {
+        cx.advance_clock(Duration::from_millis(32));
+        cx.run_until_parked();
+        cx.update_window(window, |_, w, cx| w.draw(cx).clear(cx))?;
+        cx.capture_screenshot(window)?
+            .save(output.join(format!("{name}.png")))?;
+        Ok(())
+    };
+    frame(&mut cx, "01-document")?;
+    let anchor = view.debug_bounds("word-page-comment-0").unwrap().center();
+    let capture_fade = |cx: &mut gpui::HeadlessAppContext, name: &str| -> anyhow::Result<()> {
+        for index in 0..8 {
+            cx.run_until_parked();
+            cx.update_window(window, |_, w, cx| w.draw(cx).clear(cx))?;
+            cx.capture_screenshot(window)?
+                .save(output.join(format!("{name}-{index:02}.png")))?;
+            cx.advance_clock(Duration::from_millis(16));
+        }
+        Ok(())
+    };
+    cx.update(|cx| cx.set_reduce_motion(false));
+    view.simulate_mouse_move(anchor, None, Modifiers::default());
+    capture_fade(&mut cx, "fade-in")?;
+    cx.update(|cx| cx.set_reduce_motion(true));
+    frame(&mut cx, "02-comment")?;
+    let (revision, amber_page) = cx.update(|cx| {
+        let tab = editor.read(cx).word().unwrap();
+        (tab.session().rev(), tab.rendered_word_page(0))
+    });
+    let apply_accent = |cx: &mut gpui::HeadlessAppContext, accent| {
+        cx.update_window(window, |_, w, cx| {
+            editor.update(cx, |editor, cx| {
+                editor.prefs.themes.dark.accent = accent;
+                editor.colors = crate::ui::appearance::apply(&mut editor.prefs, w, cx);
+                cx.notify();
+            });
+        })
+    };
+    apply_accent(&mut cx, 0x62cdc9)?;
+    frame(&mut cx, "02-comment-teal")?;
+    cx.update(|cx| {
+        let tab = editor.read(cx).word().unwrap();
+        assert_eq!(tab.session().rev(), revision);
+        assert!(amber_page.as_bytes(0) != tab.rendered_word_page(0).as_bytes(0));
+    });
+    apply_accent(&mut cx, 0xe4aa65)?;
+    frame(&mut cx, "02-comment")?;
+    let actions = view
+        .debug_bounds("word-comment-preview-options-0")
+        .unwrap()
+        .center();
+    view.simulate_click(actions, Modifiers::default());
+    frame(&mut cx, "03-actions")?;
+    view.simulate_keystrokes("down enter");
+    frame(&mut cx, "04-menu-closed")?;
+    let reply = view
+        .debug_bounds("word-comment-preview-input-0")
+        .unwrap()
+        .center();
+    view.simulate_click(reply, Modifiers::default());
+    view.simulate_input("Two bulk orders came in during the final week.");
+    frame(&mut cx, "05-draft")?;
+    view.simulate_keystrokes("enter");
+    frame(&mut cx, "06-reply")?;
+    cx.update(|cx| {
+        let doc = &editor.read(cx).word().unwrap().session().doc;
+        let reply = doc
+            .comments
+            .values()
+            .find(|comment| comment.parent == Some(0))
+            .unwrap();
+        assert_eq!(
+            doc.plain_text(StoryRef::part(reply.part)).trim_end(),
+            "Two bulk orders came in during the final week."
+        );
+    });
+    let resolve = view
+        .debug_bounds("word-comment-preview-resolve-0")
+        .unwrap()
+        .center();
+    view.simulate_mouse_move(resolve, None, Modifiers::default());
+    frame(&mut cx, "07-resolve-button")?;
+    view.simulate_click(resolve, Modifiers::default());
+    frame(&mut cx, "08-resolved")?;
+    cx.update(|cx| {
+        let doc = &editor.read(cx).word().unwrap().session().doc;
+        assert!(doc.comments.values().all(|comment| comment.resolved));
+        cx.set_reduce_motion(false);
+    });
+    view.simulate_keystrokes("escape");
+    capture_fade(&mut cx, "fade-out")?;
+    Ok(())
 }
 
 #[gpui::test]

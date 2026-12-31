@@ -88,14 +88,20 @@ fn editor_comment_highlights_pad_the_range_and_follow_the_rounded_accent() {
 
     let view = lay(&doc);
     let [original] = comment_highlights(&doc, &view)[..] else { panic!("expected one comment range") };
-    let mut options = display::DisplayOptions { comment_selectors: true, ..Default::default() };
+    let color = Rgb(70, 150, 128);
+    let mut options = display::DisplayOptions { comment_selector_color: Some(color), ..Default::default() };
     let draws = display::page_display(&doc, &view.pages[0], &options);
-    let body =
-        draws.iter().position(|draw| matches!(draw, display::Draw::Path { fill: Some(display::Paint::Solid(Rgb(149, 108, 200), _)), .. })).unwrap();
+    let body = draws
+        .iter()
+        .position(|draw| matches!(draw, display::Draw::Path { fill: Some(display::Paint::Solid(ink, 0.2)), .. } if *ink == color))
+        .unwrap();
     let [display::Draw::Path { segs: body, .. }, display::Draw::Clip { items, rect }] = &draws[body..body + 2] else {
         panic!("the accent should follow the filled selector")
     };
-    let [display::Draw::Path { segs: accent, .. }] = items.as_slice() else { panic!("expected the clipped accent path") };
+    let [display::Draw::Path { segs: accent, fill: Some(display::Paint::Solid(ink, 1.0)), .. }] = items.as_slice() else {
+        panic!("expected the clipped accent path");
+    };
+    assert_eq!(*ink, color);
     assert_eq!(body, accent);
     assert!(body.iter().any(|seg| matches!(seg, document::graphic::PathSeg::Cubic(..))));
     let bounds = display::seg_path(body).bounding_box();
@@ -108,7 +114,7 @@ fn editor_comment_highlights_pad_the_range_and_follow_the_rounded_accent() {
     assert!(
         !display::page_display(&doc, &view.pages[0], &options)
             .iter()
-            .any(|draw| matches!(draw, display::Draw::Path { fill: Some(display::Paint::Solid(Rgb(149, 108, 200), _)), .. }))
+            .any(|draw| matches!(draw, display::Draw::Path { fill: Some(display::Paint::Solid(ink, _)), .. } if *ink == color))
     );
 }
 

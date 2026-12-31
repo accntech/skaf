@@ -15,8 +15,8 @@ pub(super) fn comments(row: &Row<'_, '_, '_, '_>, out: &mut Vec<Draw>) {
         for (left, right) in row.layout().x_spans(row.number, start, end) {
             if right > left {
                 let rect = row.rect((row.x() + left, row.x() + right));
-                if row.pass.opts.comment_selectors {
-                    comment_selector(rect, row.pass.alpha, out);
+                if let Some(color) = row.pass.opts.comment_selector_color {
+                    comment_selector(rect, color, row.pass.alpha, out);
                 } else {
                     out.push(Draw::Fill { rect, color: Rgb(239, 227, 247), alpha: row.pass.alpha, text_bg: false });
                 }
@@ -25,7 +25,7 @@ pub(super) fn comments(row: &Row<'_, '_, '_, '_>, out: &mut Vec<Draw>) {
     }
 }
 
-fn comment_selector(rect: Rect, alpha: f32, out: &mut Vec<Draw>) {
+fn comment_selector(rect: Rect, color: Rgb, alpha: f32, out: &mut Vec<Draw>) {
     const SIDE_PADDING: f32 = 2.0;
     const ACCENT_HEIGHT: f32 = 1.4;
     let bounds = Rect::new(rect.x - SIDE_PADDING, rect.y, rect.w + 2.0 * SIDE_PADDING, rect.h);
@@ -54,9 +54,9 @@ fn comment_selector(rect: Rect, alpha: f32, out: &mut Vec<Draw>) {
         cap: Default::default(),
         dash: Vec::new(),
     };
-    out.push(path(outline.clone(), Rgb(149, 108, 200), 0.2));
+    out.push(path(outline.clone(), color, 0.2));
     let height = ACCENT_HEIGHT.min(bounds.h);
-    out.push(Draw::Clip { rect: Rect::new(x0, y1 - height, bounds.w, height), items: vec![path(outline, Rgb(149, 108, 200), 1.0)] });
+    out.push(Draw::Clip { rect: Rect::new(x0, y1 - height, bounds.w, height), items: vec![path(outline, color, 1.0)] });
 }
 
 /// Return the display key for a merge field's unchanged column name.
