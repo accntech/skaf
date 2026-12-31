@@ -246,10 +246,104 @@ index b261a48..b333aab 100644
          frame.child.prepaint(window, cx);
      }
 diff --git a/src/menu/menu_item.rs b/src/menu/menu_item.rs
-index 6e6c468..b189f65 100644
+index 6e6c468..a85253f 100644
 --- a/src/menu/menu_item.rs
 +++ b/src/menu/menu_item.rs
-@@ -171,9 +171,24 @@ impl RenderOnce for MenuItemElement {
+@@ -13,14 +13,17 @@ pub(crate) struct MenuItemElement {
+     /// `None` leaves the row out of the accessibility tree.
+     role: Option<Role>,
+     aria_label: Option<SharedString>,
++    aria_description: Option<SharedString>,
+     /// The item's 1-based position among its menu's items, and their count.
+     position: Option<(usize, usize)>,
+     style: StyleRefinement,
+     disabled: bool,
+     danger: bool,
+     selected: bool,
++    highlight_on_hover: bool,
+     checked: Option<bool>,
+     on_click: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
++    on_disabled_mouse_down: Option<Box<dyn Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static>>,
+     on_hover: Option<Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>>,
+     children: SmallVec<[AnyElement; 2]>,
+ }
+@@ -33,13 +36,16 @@ impl MenuItemElement {
+             id,
+             role: Some(Role::MenuItem),
+             aria_label: None,
++            aria_description: None,
+             position: None,
+             style: StyleRefinement::default(),
+             disabled: false,
+             danger: false,
+             selected: false,
++            highlight_on_hover: true,
+             checked: None,
+             on_click: None,
++            on_disabled_mouse_down: None,
+             on_hover: None,
+             children: SmallVec::new(),
+         }
+@@ -51,6 +57,11 @@ impl MenuItemElement {
+         self
+     }
+ 
++    pub(crate) fn highlight_on_hover(mut self, highlight: bool) -> Self {
++        self.highlight_on_hover = highlight;
++        self
++    }
++
+     /// Style the item as a destructive action using danger colors on hover and selection.
+     pub(crate) fn danger(mut self, danger: bool) -> Self {
+         self.danger = danger;
+@@ -71,6 +82,19 @@ impl MenuItemElement {
+         self
+     }
+ 
++    pub(crate) fn aria_description(mut self, description: impl Into<SharedString>) -> Self {
++        self.aria_description = Some(description.into());
++        self
++    }
++
++    pub(crate) fn on_disabled_mouse_down(
++        mut self,
++        handler: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
++    ) -> Self {
++        self.on_disabled_mouse_down = Some(Box::new(handler));
++        self
++    }
++
+     /// Leave the row out of the accessibility tree, as for a separator, which
+     /// only draws a line.
+     pub(crate) fn presentational(mut self) -> Self {
+@@ -128,13 +152,25 @@ impl ParentElement for MenuItemElement {
+ }
+ 
+ impl RenderOnce for MenuItemElement {
+-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
++    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
++        let highlighted =
++            self.selected && (self.highlight_on_hover || window.last_input_was_keyboard());
+         h_flex()
+             .flex_row_dir(cx)
+             .id(self.id)
+             .test_support()
+             .when_some(self.role, |this, role| this.role(role))
+             .when_some(self.aria_label, |this, label| this.aria_label(label))
++            .when_some(self.aria_description, |this, description| {
++                this.aria_description(description)
++            })
++            .when_some(self.on_disabled_mouse_down, |this, on_mouse_down| {
++                this.on_mouse_down(MouseButton::Left, move |event, window, cx| {
++                    cx.stop_propagation();
++                    window.prevent_default();
++                    on_mouse_down(event, window, cx);
++                })
++            })
+             .when_some(self.position, |this, (position, size)| {
+                 this.aria_position_in_set(position).aria_size_of_set(size)
+             })
+@@ -171,9 +207,26 @@ impl RenderOnce for MenuItemElement {
                  // element before registering its group, and that fallback keeps
                  // the pointer's item lit after a key moves the highlight away.
                  this.when(self.danger, |this| this.text_color(cx.theme().danger))
@@ -259,7 +353,7 @@ index 6e6c468..b189f65 100644
 +                    .map(|this| {
 +                        if let Some(surfaces) = cx.try_global::<super::MenuSurfaces>() {
 +                            // PopupMenu already moves selection on pointer hover or arrow keys.
-+                            this.when(self.selected, |this| {
++                            this.when(highlighted, |this| {
 +                                let color = if self.danger {
 +                                    cx.theme().danger.opacity(0.12)
 +                                } else {
@@ -269,10 +363,12 @@ index 6e6c468..b189f65 100644
 +                                    .text_color(highlight_fg)
 +                            })
 +                        } else {
-+                            this.hover(|this| this.bg(highlight_bg).text_color(highlight_fg))
-+                                .when(self.selected, |this| {
-+                                    this.bg(highlight_bg).text_color(highlight_fg)
-+                                })
++                            this.when(self.highlight_on_hover, |this| {
++                                this.hover(|this| this.bg(highlight_bg).text_color(highlight_fg))
++                            })
++                            .when(highlighted, |this| {
++                                this.bg(highlight_bg).text_color(highlight_fg)
++                            })
 +                        }
                      })
                      .when_some(self.on_click, |this, on_click| {
@@ -315,7 +411,7 @@ index a693ede..c048d22 100644
  mod app_menu_bar;
  mod context_menu;
 diff --git a/src/menu/popup_menu.rs b/src/menu/popup_menu.rs
-index 235aa01..8e4d771 100644
+index 235aa01..95db631 100644
 --- a/src/menu/popup_menu.rs
 +++ b/src/menu/popup_menu.rs
 @@ -1,4 +1,3 @@
@@ -332,23 +428,98 @@ index 235aa01..8e4d771 100644
  use gpui_base::{LayoutDirection, LogicalStyledExt as _, TestSupportExt as _};
  
  use std::collections::HashSet;
-@@ -358,6 +357,7 @@ pub struct PopupMenu {
+@@ -67,6 +66,8 @@ pub enum PopupMenuItem {
+         /// The name assistive technology reads, set with
+         /// [`PopupMenuItem::accessibility_label`].
+         accessibility_label: Option<SharedString>,
++        unavailable_warning: Option<(SharedString, Icon)>,
++        highlight_on_hover: bool,
+         disabled: bool,
+         checked: bool,
+         action: Option<Box<dyn Action>>,
+@@ -109,6 +110,8 @@ impl PopupMenuItem {
+         PopupMenuItem::ElementItem {
+             icon: None,
+             accessibility_label: None,
++            unavailable_warning: None,
++            highlight_on_hover: true,
+             disabled: false,
+             checked: false,
+             action: None,
+@@ -176,6 +179,32 @@ impl PopupMenuItem {
+         self
+     }
+ 
++    /// Keep pointer hover on an embedded control from highlighting its menu row.
++    /// Keyboard navigation can still highlight the row.
++    pub fn without_hover_highlight(mut self) -> Self {
++        if let PopupMenuItem::ElementItem {
++            highlight_on_hover, ..
++        } = &mut self
++        {
++            *highlight_on_hover = false;
++        }
++        self
++    }
++
++    /// Keep a disabled custom row navigable and show its reason when hovering the warning icon.
++    pub fn unavailable_warning(mut self, reason: impl Into<SharedString>, icon: Icon) -> Self {
++        if let PopupMenuItem::ElementItem {
++            disabled,
++            unavailable_warning,
++            ..
++        } = &mut self
++        {
++            *disabled = true;
++            *unavailable_warning = Some((reason.into(), icon));
++        }
++        self
++    }
++
+     /// Set the action for the menu item.
+     ///
+     /// Only works for [`PopupMenuItem::Item`] and [`PopupMenuItem::ElementItem`].
+@@ -293,6 +322,21 @@ impl PopupMenuItem {
+             )
+     }
+ 
++    fn disabled_warning(&self) -> Option<&(SharedString, Icon)> {
++        match self {
++            Self::ElementItem {
++                disabled: true,
++                unavailable_warning,
++                ..
++            } => unavailable_warning.as_ref(),
++            _ => None,
++        }
++    }
++
++    fn is_navigable(&self) -> bool {
++        self.is_clickable() || self.disabled_warning().is_some()
++    }
++
+     #[inline]
+     fn is_separator(&self) -> bool {
+         matches!(self, PopupMenuItem::Separator)
+@@ -358,6 +402,8 @@ pub struct PopupMenu {
      /// The menu's name for assistive technology.
      accessibility_label: Option<SharedString>,
      selected_index: Option<usize>,
++    hovered_warning: Option<usize>,
 +    choice: bool,
      min_width: Option<Pixels>,
      max_width: Option<Pixels>,
      max_height: Option<Pixels>,
-@@ -416,6 +416,7 @@ impl PopupMenu {
+@@ -416,6 +462,8 @@ impl PopupMenu {
              parent_menu: None,
              menu_items: Vec::new(),
              selected_index: None,
++            hovered_warning: None,
 +            choice: false,
              min_width: None,
              max_width: None,
              max_height: None,
-@@ -514,6 +515,13 @@ impl PopupMenu {
+@@ -514,6 +562,13 @@ impl PopupMenu {
          self
      }
  
@@ -362,7 +533,15 @@ index 235aa01..8e4d771 100644
      /// Set min width of the popup menu, default is 8rem
      pub fn min_w(mut self, width: impl Into<Pixels>) -> Self {
          self.min_width = Some(width.into());
-@@ -888,11 +896,11 @@ impl PopupMenu {
+@@ -855,6 +910,7 @@ impl PopupMenu {
+         let mut menu = std::mem::replace(self, Self::new(cx));
+         menu.menu_items.clear();
+         menu.selected_index = None;
++        menu.hovered_warning = None;
+         menu.checkable.clear();
+         // The measurements went with the items: let a checked item in the new
+         // content be scrolled to, even if the old content spent the frames.
+@@ -888,11 +944,11 @@ impl PopupMenu {
          cx: &mut Context<Self>,
      ) -> Self
      where
@@ -376,7 +555,7 @@ index 235aa01..8e4d771 100644
                      name,
                      action,
                      checked,
-@@ -908,15 +916,15 @@ impl PopupMenu {
+@@ -908,15 +964,15 @@ impl PopupMenu {
                              .checked(checked),
                      )
                  }
@@ -395,7 +574,111 @@ index 235aa01..8e4d771 100644
              }
          }
  
-@@ -1365,7 +1373,11 @@ impl PopupMenu {
+@@ -946,11 +1002,11 @@ impl PopupMenu {
+         self.menu_items.iter().any(PopupMenuItem::is_clickable)
+     }
+ 
+-    fn clickable_menu_items(&self) -> impl Iterator<Item = (usize, &PopupMenuItem)> {
++    fn navigable_menu_items(&self) -> impl Iterator<Item = (usize, &PopupMenuItem)> {
+         self.menu_items
+             .iter()
+             .enumerate()
+-            .filter(|(_, item)| item.is_clickable())
++            .filter(|(_, item)| item.is_navigable())
+     }
+ 
+     fn on_click(
+@@ -1089,14 +1145,14 @@ impl PopupMenu {
+             .iter()
+             .enumerate()
+             .rev()
+-            .find(|(i, item)| *i < ix && item.is_clickable())
++            .find(|(i, item)| *i < ix && item.is_navigable())
+         {
+             self.set_selected_index(prev_ix, cx);
+             return;
+         }
+ 
+-        let last_clickable_ix = self.clickable_menu_items().last().map(|(ix, _)| ix);
+-        if let Some(ix) = last_clickable_ix {
++        let last_navigable_ix = self.navigable_menu_items().last().map(|(ix, _)| ix);
++        if let Some(ix) = last_navigable_ix {
+             self.set_selected_index(ix, cx);
+         }
+     }
+@@ -1104,8 +1160,8 @@ impl PopupMenu {
+     fn select_down(&mut self, _: &SelectDown, _: &mut Window, cx: &mut Context<Self>) {
+         cx.stop_propagation();
+         let Some(ix) = self.selected_index else {
+-            let first_clickable_ix = self.clickable_menu_items().next().map(|(ix, _)| ix);
+-            if let Some(ix) = first_clickable_ix {
++            let first_navigable_ix = self.navigable_menu_items().next().map(|(ix, _)| ix);
++            if let Some(ix) = first_navigable_ix {
+                 self.set_selected_index(ix, cx);
+             }
+             return;
+@@ -1115,14 +1171,14 @@ impl PopupMenu {
+             .menu_items
+             .iter()
+             .enumerate()
+-            .find(|(i, item)| *i > ix && item.is_clickable())
++            .find(|(i, item)| *i > ix && item.is_navigable())
+         {
+             self.set_selected_index(next_ix, cx);
+             return;
+         }
+ 
+-        let first_clickable_ix = self.clickable_menu_items().next().map(|(ix, _)| ix);
+-        if let Some(ix) = first_clickable_ix {
++        let first_navigable_ix = self.navigable_menu_items().next().map(|(ix, _)| ix);
++        if let Some(ix) = first_navigable_ix {
+             self.set_selected_index(ix, cx);
+         }
+     }
+@@ -1173,8 +1229,8 @@ impl PopupMenu {
+         if let Some(active_submenu) = self.active_submenu() {
+             // Focus the submenu, so that can be handle the action.
+             active_submenu.update(cx, |view, cx| {
+-                let first_clickable_ix = view.clickable_menu_items().next().map(|(ix, _)| ix);
+-                if let Some(ix) = first_clickable_ix {
++                let first_navigable_ix = view.navigable_menu_items().next().map(|(ix, _)| ix);
++                if let Some(ix) = first_navigable_ix {
+                     view.set_selected_index(ix, cx);
+                 } else {
+                     view.selected_index = None;
+@@ -1231,11 +1287,31 @@ impl PopupMenu {
+             .map_or(Side::Right, |menu| menu.read(cx).side)
+     }
+ 
++    fn cancel(&mut self, action: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
++        if self.hide_warning(cx) {
++            cx.stop_propagation();
++        } else {
++            self.dismiss(action, window, cx);
++        }
++    }
++
++    fn hide_warning(&mut self, cx: &mut Context<Self>) -> bool {
++        if self.hovered_warning.take().is_some() {
++            cx.notify();
++            return true;
++        }
++
++        // The pointer can enter a submenu while keyboard focus remains here.
++        self.active_submenu()
++            .is_some_and(|submenu| submenu.update(cx, |menu, cx| menu.hide_warning(cx)))
++    }
++
+     /// Dismiss the menu and the entire parent chain.
+     ///
+     /// The submenu is closed together with its parent, same as macOS menus.
+     fn dismiss(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
+         self.selected_index = None;
++        self.hovered_warning = None;
+         cx.emit(DismissEvent);
+ 
+         // Focus back to the previous focused handle, unless the item's click
+@@ -1365,7 +1441,11 @@ impl PopupMenu {
      ) -> MenuItemElement {
          let has_left_icon = options.has_left_icon;
          let is_left_check = options.check_side.is_left() && item.is_checked();
@@ -408,7 +691,17 @@ index 235aa01..8e4d771 100644
              Some(Icon::new(IconName::Check).xsmall())
          } else {
              None
-@@ -1385,9 +1397,21 @@ impl PopupMenu {
+@@ -1376,7 +1456,8 @@ impl PopupMenu {
+         const INNER_PADDING: Rems = rems(0.5);
+ 
+         let is_submenu = matches!(item, PopupMenuItem::Submenu { .. });
+-        let clickable = item.is_clickable();
++        let navigable = item.is_navigable();
++        let warning = item.disabled_warning();
+ 
+         let (item_height, radius) = match self.size {
+             Size::Small => (rems(1.25), options.radius.half()),
+@@ -1385,16 +1466,26 @@ impl PopupMenu {
  
          let this = MenuItemElement::new(ix)
              .relative()
@@ -431,7 +724,37 @@ index 235aa01..8e4d771 100644
              .rounded(radius)
              .items_center()
              .selected(selected)
-@@ -1438,9 +1462,9 @@ impl PopupMenu {
+             .on_hover(cx.listener(move |this, hovered, window, cx| {
+-                // A disabled row is not an interaction target: selecting it
+-                // would open its submenu and let the arrow keys enter it.
+-                if *hovered && clickable {
++                if *hovered && navigable {
+                     // Pointing elsewhere closes the open submenu; take back
+                     // the focus the keyboard may have moved into it.
+                     if this.selected_index != Some(ix)
+@@ -1428,6 +1519,21 @@ impl PopupMenu {
+                 cx.notify();
+             }))
+             .when_some(item.a11y_label(), |this, label| this.aria_label(label))
++            .when_some(warning, |this, (reason, _)| {
++                this.aria_description(reason.clone())
++                    .on_disabled_mouse_down(cx.listener(move |this, _, _, cx| {
++                        this.selected_index = Some(ix);
++                        cx.notify();
++                    }))
++                    .when(selected, |this| this.bg(cx.theme().tokens.accent))
++                    .when(self.hovered_warning == Some(ix), |this| {
++                        this.child(unavailable_tooltip(
++                            reason.clone(),
++                            self.bounds,
++                            self.priority + 1,
++                        ))
++                    })
++            })
+             .checked(
+                 (item.is_checked() || self.checkable.contains(&ix)).then(|| item.is_checked()),
+             );
+@@ -1438,9 +1544,9 @@ impl PopupMenu {
                  .h_auto()
                  .p_0()
                  .my_0p5()
@@ -444,11 +767,44 @@ index 235aa01..8e4d771 100644
                  .disabled(true),
              PopupMenuItem::Label(label) => {
                  this.presentational().disabled(true).cursor_default().child(
-@@ -1485,7 +1509,10 @@ impl PopupMenu {
+@@ -1458,13 +1564,14 @@ impl PopupMenu {
+                 icon,
+                 disabled,
+                 action,
++                highlight_on_hover,
+                 ..
+             } => {
+                 // The custom element is the item content; the row around it is
+                 // still a menu item, so it shows its action shortcut like one.
+                 let action = action.as_ref().map(|action| action.boxed_clone());
+                 let key = self.render_key_binding(action, window, cx);
+-                this.when(!disabled, |this| {
++                this.highlight_on_hover(*highlight_on_hover).when(!disabled, |this| {
+                     this.on_click(cx.listener(move |this, event, window, cx| {
+                         this.on_click(ix, event, window, cx)
+                     }))
+@@ -1485,7 +1592,27 @@ impl PopupMenu {
                              cx,
                          ))
                          .child((render)(window, cx))
 -                        .children(right_check_icon.map(|icon| icon.ms(rems(0.75), cx))),
++                        .when_some(warning, |this, (_, icon)| {
++                            this.child(
++                                div()
++                                    .id("menu-warning")
++                                    .debug_selector(move || format!("menu-warning-{ix}"))
++                                    .flex_none()
++                                    .child(icon.clone())
++                                    .on_hover(cx.listener(move |this, hovered, _, cx| {
++                                        if *hovered {
++                                            this.hovered_warning = Some(ix);
++                                        } else if this.hovered_warning == Some(ix) {
++                                            this.hovered_warning = None;
++                                        }
++                                        cx.notify();
++                                    })),
++                            )
++                        })
 +                        .when(self.choice, |this| this.justify_between().min_w(px(0.)))
 +                        .children(right_check_icon.map(|icon| {
 +                            if self.choice { icon } else { icon.ms(rems(0.75), cx) }
@@ -456,7 +812,7 @@ index 235aa01..8e4d771 100644
                  )
                  .children(key)
              }
-@@ -1529,6 +1556,7 @@ impl PopupMenu {
+@@ -1529,6 +1656,7 @@ impl PopupMenu {
                          .flex_1()
                          .min_w(px(0.))
                          .gap_3()
@@ -464,7 +820,15 @@ index 235aa01..8e4d771 100644
                          .items_center()
                          .justify_between()
                          .when(!show_link_icon, |this| {
-@@ -1634,6 +1662,7 @@ impl PopupMenu {
+@@ -1588,6 +1716,7 @@ impl PopupMenu {
+                 .child(
+                     h_flex()
+                         .flex_row_dir(cx)
++                        .debug_selector(|| format!("submenu-{label}"))
+                         .min_h(item_height)
+                         .size_full()
+                         .items_center()
+@@ -1634,6 +1763,7 @@ impl PopupMenu {
                  .when(selected, |this| {
                      let menu = menu.clone();
                      let priority = self.priority + 1;
@@ -472,7 +836,7 @@ index 235aa01..8e4d771 100644
                      let (corner, anchor) = submenu_attachment(LayoutDirection::global(cx).is_rtl());
                      // Built once the item is placed and attached to it, with no
                      // offset: a platform that places popups itself flips it
-@@ -1641,9 +1670,14 @@ impl PopupMenu {
+@@ -1641,9 +1771,14 @@ impl PopupMenu {
                      this.child(
                          canvas(
                              move |item, window, cx| {
@@ -488,9 +852,12 @@ index 235aa01..8e4d771 100644
                                          .anchor(anchor)
                                          .snap_to_window_with_margin(Edges::all(EDGE_PADDING))
                                          .child(
-@@ -1779,14 +1813,16 @@ impl Render for PopupMenu {
+@@ -1777,16 +1912,18 @@ impl Render for PopupMenu {
+             .on_action(cx.listener(Self::select_left))
+             .on_action(cx.listener(Self::select_right))
              .on_action(cx.listener(Self::confirm))
-             .on_action(cx.listener(Self::dismiss))
+-            .on_action(cx.listener(Self::dismiss))
++            .on_action(cx.listener(Self::cancel))
              .on_mouse_down_out(cx.listener(Self::on_mouse_down_out))
 -            .popover_style(cx)
 +            .map(|this| crate::menu::panel_style(this, self.choice, cx))
@@ -507,7 +874,7 @@ index 235aa01..8e4d771 100644
                      .gap_y_0p5()
                      .min_w(rems(8.))
                      .when_some(self.min_width, |this, min_width| this.min_w(min_width))
-@@ -1795,7 +1831,9 @@ impl Render for PopupMenu {
+@@ -1795,7 +1932,9 @@ impl Render for PopupMenu {
                          None => this.max_w(rems(31.25)),
                      })
                      .when(self.scrollable, |this| {
@@ -518,7 +885,7 @@ index 235aa01..8e4d771 100644
                              .overflow_y_scroll()
                              .track_scroll(&self.scroll_handle)
                      })
-@@ -1830,7 +1868,18 @@ impl Render for PopupMenu {
+@@ -1830,11 +1969,85 @@ impl Render for PopupMenu {
                  });
              })
              .when(self.scrollable, |this| {
@@ -538,6 +905,73 @@ index 235aa01..8e4d771 100644
              })
      }
  }
+ 
++fn unavailable_tooltip(
++    reason: SharedString,
++    menu: Bounds<Pixels>,
++    priority: usize,
++) -> impl IntoElement {
++    canvas(
++        move |row, window, cx| {
++            use gpui_base::{Align, Placement, Positioner, Tooltip};
++
++            let viewport = window.viewport_size();
++            let width = px(228.).min((viewport.width - px(8.)).max(px(0.)));
++            let gap = px(8.);
++            let side_room = menu.left().max(viewport.width - menu.right());
++            let (anchor, placement, align) = if side_room >= width + gap + px(4.) {
++                let mut anchor = row;
++                anchor.origin.x = menu.left();
++                anchor.size.width = menu.size.width;
++                let side = if LayoutDirection::global(cx).is_rtl() {
++                    Placement::Left
++                } else {
++                    Placement::Right
++                };
++                (anchor, side, Align::Center)
++            } else {
++                (menu, Placement::Bottom, Align::Start)
++            };
++
++            let theme = cx.theme();
++            let mut tooltip = deferred(
++                Positioner::side(anchor)
++                    .placement(placement)
++                    .align(align)
++                    .offset(gap)
++                    .child(
++                        div()
++                            .debug_selector(|| "menu-unavailable-tooltip".into())
++                            .child(
++                                Tooltip::new("menu-unavailable-tooltip")
++                                    .w(width)
++                                    .px_2()
++                                    .py_1()
++                                    .rounded(theme.radius)
++                                    .border_1()
++                                    .border_color(theme.border)
++                                    .bg(theme.tokens.popover)
++                                    .shadow_md()
++                                    .text_sm()
++                                    .text_color(theme.popover_foreground)
++                                    .child(reason.clone()),
++                            ),
++                    ),
++            )
++            .with_priority(priority)
++            .into_any_element();
++            tooltip.prepaint_as_root(row.origin, AvailableSpace::min_size(), window, cx);
++            tooltip
++        },
++        |_, mut tooltip, window, cx| tooltip.paint(window, cx),
++    )
++    .absolute()
++    .inset_0()
++}
++
+ /// The corner of its item a submenu is attached at and its own corner put
+ /// there: on the item's end side, which `anchored` flips where it does not fit.
+ fn submenu_attachment(rtl: bool) -> (Anchor, Anchor) {
 diff --git a/src/searchable_list/item.rs b/src/searchable_list/item.rs
 index 55bcd04..d89ec0d 100644
 --- a/src/searchable_list/item.rs
@@ -974,3 +1408,39 @@ diff --git a/src/button/button.rs b/src/button/button.rs
                  .into(),
              (Self::Primary, ButtonStyleState::Normal) => {
                  cx.theme().tokens.primary.background.opacity(0.1)
+diff --git a/src/popover.rs b/src/popover.rs
+--- a/src/popover.rs
++++ b/src/popover.rs
+@@ -87,12 +87,18 @@
+ pub(crate) fn dropdown_popup(
+     id: impl Into<ElementId>,
+     bounds: Bounds<Pixels>,
+-    surface: impl IntoElement + Styled + 'static,
++    mut surface: impl IntoElement + Styled + 'static,
+     cx: &App,
+ ) -> gpui_base::Positioner {
+     let travel: f32 = DROPDOWN_ENTER_OFFSET.into();
+-    // Read out here: the animation runs long after `cx` is gone.
+-    let ring = popover_ring(cx);
++    // Host panels paint their own shadow on a rounded child. Animating a
++    // second shadow on the outer surface would give that panel square edges.
++    let ring = surface
++        .style()
++        .box_shadow
++        .as_ref()
++        .filter(|shadow| !shadow.is_empty())
++        .map(|_| popover_ring(cx));
+ 
+     dropdown_positioner(bounds).child(surface.with_animation(
+         id,
+@@ -101,7 +107,9 @@
+             surface
+                 .top(px(travel * (1. - delta)))
+                 .opacity(delta)
+-                .shadow(popover_shadow(ring, delta * delta * delta))
++                .when_some(ring, |surface, ring| {
++                    surface.shadow(popover_shadow(ring, delta * delta * delta))
++                })
+         },
+     ))
+ }

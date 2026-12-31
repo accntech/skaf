@@ -240,14 +240,16 @@ impl WordTab {
     }
 
     fn toggle_table_tool(&mut self, tool: TableTool, compact: bool) {
+        let mode = match tool {
+            TableTool::Draw => Mode::Draw(None),
+            TableTool::Erase => Mode::Pen(Pen::Erase, PenState::default()),
+            TableTool::Paint => Mode::Pen(Pen::Paint, PenState::default()),
+            TableTool::FormatPainter => return,
+        };
         let selected = self.table_tool() == Some(tool);
         self.table.reset();
         if !selected {
-            self.table.mode = match tool {
-                TableTool::Draw => Mode::Draw(None),
-                TableTool::Erase => Mode::Pen(Pen::Erase, PenState::default()),
-                TableTool::Paint => Mode::Pen(Pen::Paint, PenState::default()),
-            };
+            self.table.mode = mode;
             if compact {
                 self.inspector = false;
             }

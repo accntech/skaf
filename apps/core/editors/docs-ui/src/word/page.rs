@@ -1147,15 +1147,16 @@ pub trait WordPageExt: crate::Host {
                 stack = stack.child(paper.child(tab.shape_overlay(i, &layout, alignment, cx)));
                 continue;
             }
-            if let Some(tool) = table_tool {
-                let paper = match tool {
-                    cursor::TableTool::Draw => paper.child(tab.table_overlay(i, &layout, cx)),
-                    cursor::TableTool::Erase | cursor::TableTool::Paint => {
-                        paper.child(tab.table_pen_overlay(i, &layout, cx))
-                    }
-                };
-                stack = stack.child(paper);
-                continue;
+            match table_tool {
+                Some(cursor::TableTool::Draw) => {
+                    stack = stack.child(paper.child(tab.table_overlay(i, &layout, cx)));
+                    continue;
+                }
+                Some(cursor::TableTool::Erase | cursor::TableTool::Paint) => {
+                    stack = stack.child(paper.child(tab.table_pen_overlay(i, &layout, cx)));
+                    continue;
+                }
+                Some(cursor::TableTool::FormatPainter) | None => {}
             }
             if equation.is_none() {
                 paper = paper.child(picture::cursor_layer(id, i, layout.clone(), cx));

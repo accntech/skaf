@@ -546,6 +546,11 @@ impl RenderOnce for Button {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = palette(cx);
         let disabled = self.base.is_disabled();
+        let cursor = self
+            .base
+            .style()
+            .mouse_cursor
+            .unwrap_or(CursorStyle::PointingHand);
         let focus = self
             .focus
             .unwrap_or_else(|| surface::focus_handle(self.id.clone(), window, cx));
@@ -629,7 +634,7 @@ impl RenderOnce for Button {
         .when(matches!(self.variant, Variant::Tab { .. }), |s| s.inset_0())
         // The row's 32 px target keeps a 24 px face inside its one-pixel border.
         .when(row_action, |s| s.inset(px(3.)))
-        .when(!disabled, |s| s.cursor_pointer())
+        .when(!disabled, |s| s.cursor(cursor))
         .when(!disabled && self.pressed_fill, |s| {
             s.active(|s| s.text_color(pressed))
         })
@@ -660,7 +665,7 @@ impl RenderOnce for Button {
             })
             .children(self.children)
             .when(disabled, |b| b.cursor_default().opacity(0.5))
-            .when(!disabled, |b| b.cursor_pointer())
+            .when(!disabled, |b| b.cursor(cursor))
             .when_some(self.scroll.filter(|_| !disabled), |base, scroll| {
                 super::control::reveal_focused(base, self.id.clone(), &scroll, focus)
             })

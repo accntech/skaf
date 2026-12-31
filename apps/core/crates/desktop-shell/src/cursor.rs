@@ -1,4 +1,4 @@
-//! Native pointer tracking for document canvases and Word table tools.
+//! Pointer tracking for document canvases, table tools and worksheets.
 use gpui::{prelude::*, *};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -6,6 +6,87 @@ pub enum TableTool {
     Draw,
     Erase,
     Paint,
+    FormatPainter,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorksheetPointer {
+    Select,
+    Fill,
+    AlternateFill,
+    SelectRow,
+    SelectColumn,
+    UnhideRow,
+    UnhideColumn,
+    Move,
+    Copy,
+}
+
+impl WorksheetPointer {
+    fn glyph(self) -> &'static str {
+        match self {
+            Self::Select => "worksheet-select",
+            Self::Fill => "worksheet-fill",
+            Self::AlternateFill => "worksheet-alternate-fill",
+            Self::SelectRow => "worksheet-select-row",
+            Self::SelectColumn => "worksheet-select-column",
+            Self::UnhideRow => "worksheet-unhide-row",
+            Self::UnhideColumn => "worksheet-unhide-column",
+            Self::Move => "worksheet-move",
+            Self::Copy => "worksheet-copy",
+        }
+    }
+}
+
+type WorksheetTargets = Vec<(Hitbox, Option<WorksheetPointer>)>;
+
+/// The first layer inserts the hitboxes under workbook controls. The second,
+/// when present, paints indicators over the sheet without a new hitbox.
+pub fn worksheet_layers(
+    cursor: PaperCursor,
+    regions: Vec<(Bounds<Pixels>, Option<WorksheetPointer>)>,
+) -> (AnyElement, Option<AnyElement>) {
+    let prepaint = move |grid: Bounds<Pixels>, window: &mut Window, _: &mut App| {
+        regions
+            .into_iter()
+            .filter(|(bounds, _)| bounds.size.width > px(0.) && bounds.size.height > px(0.))
+            .map(|(bounds, pointer)| {
+                let bounds = Bounds::new(grid.origin + bounds.origin, bounds.size);
+                (window.insert_hitbox(bounds, HitboxBehavior::Normal), pointer)
+            })
+            .collect::<WorksheetTargets>()
+    };
+    #[cfg(target_os = "macos")]
+    return (
+        canvas(prepaint, move |_, targets, window, cx| {
+            cursor.track_worksheet(targets, window, cx);
+        })
+        .absolute()
+        .inset_0()
+        .into_any_element(),
+        None,
+    );
+    #[cfg(not(target_os = "macos"))]
+    portable::layers(cursor, prepaint)
+}
+
+fn worksheet_svg(glyph: &str) -> Option<String> {
+    let worksheet_shape = match glyph {
+        "worksheet-select" => Some(r##"<path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6Z" fill="white" stroke="#18181b" stroke-width="1.4"/>"##),
+        "worksheet-fill" => Some(r##"<path d="M5 12h14M12 5v14" stroke="white" stroke-width="3.5"/><path d="M5 12h14M12 5v14" stroke="#18181b" stroke-width="1.5"/>"##),
+        "worksheet-alternate-fill" => Some(r##"<path d="M5 12h14M12 5v14 M16 5h7 M19.5 1.5v7" stroke="white" stroke-width="3.5"/><path d="M5 12h14M12 5v14 M16 5h7 M19.5 1.5v7" stroke="#18181b" stroke-width="1.5"/>"##),
+        "worksheet-select-row" => Some(r##"<path d="M2 9h10V4l9 8-9 8v-5H2Z" fill="#18181b" stroke="white" stroke-width="1.2"/>"##),
+        "worksheet-select-column" => Some(r##"<path d="M9 2h6v10h5l-8 9-8-9h5Z" fill="#18181b" stroke="white" stroke-width="1.2"/>"##),
+        "worksheet-unhide-column" => Some(r##"<path d="M10 3v18M14 3v18M8 12H2l4-4m-4 4 4 4m10-4h6l-4-4m4 4-4 4" stroke="white" stroke-width="3.4" stroke-linejoin="round" fill="none"/><path d="M10 3v18M14 3v18M8 12H2l4-4m-4 4 4 4m10-4h6l-4-4m4 4-4 4" stroke="#18181b" stroke-width="1.5" stroke-linejoin="round" fill="none"/>"##),
+        "worksheet-unhide-row" => Some(r##"<path transform="rotate(90 12 12)" d="M10 3v18M14 3v18M8 12H2l4-4m-4 4 4 4m10-4h6l-4-4m4 4-4 4" stroke="white" stroke-width="3.4" stroke-linejoin="round" fill="none"/><path transform="rotate(90 12 12)" d="M10 3v18M14 3v18M8 12H2l4-4m-4 4 4 4m10-4h6l-4-4m4 4-4 4" stroke="#18181b" stroke-width="1.5" stroke-linejoin="round" fill="none"/>"##),
+        "worksheet-move" => Some(r##"<path d="M12 2l4 4h-3v5h5V8l4 4-4 4v-3h-5v5h3l-4 4-4-4h3v-5H6v3l-4-4 4-4v3h5V6H8Z" fill="#18181b"/>"##),
+        "worksheet-copy" => Some(r##"<path d="M4 3h11v14H4zM6 5v10h7V5zM17 7h3v14H8v-2h10V7zM9 7h1v2h2v1h-2v2H9v-2H7V9h2z" fill="#18181b" fill-rule="evenodd"/>"##),
+        _ => None,
+    };
+    Some(format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">{}</svg>"#,
+        worksheet_shape?,
+    ))
 }
 
 impl TableTool {
@@ -14,6 +95,7 @@ impl TableTool {
             Self::Draw => "pencil",
             Self::Erase => "eraser",
             Self::Paint => "highlighter",
+            Self::FormatPainter => "paint-brush",
         }
     }
 }
@@ -81,6 +163,7 @@ mod mac {
     enum Pointer {
         Canvas(CanvasPointer),
         Table(TableTool),
+        Worksheet(WorksheetPointer),
     }
 
     // Coordinates in the 24 × 24 icon view box, from the top left.
@@ -89,6 +172,10 @@ mod mac {
             Pointer::Table(TableTool::Draw) => Some((2, 22)),
             Pointer::Table(TableTool::Erase) => Some((8, 20)),
             Pointer::Table(TableTool::Paint) => Some((4, 16)),
+            Pointer::Table(TableTool::FormatPainter) => Some((6, 6)),
+            Pointer::Worksheet(WorksheetPointer::SelectRow) => Some((21, 12)),
+            Pointer::Worksheet(WorksheetPointer::SelectColumn) => Some((12, 21)),
+            Pointer::Worksheet(_) => Some((12, 12)),
             Pointer::Canvas(CanvasPointer::Note) => Some((4, 4)),
             Pointer::Canvas(CanvasPointer::Glyph { hotspot, .. }) => Some(hotspot),
             Pointer::Canvas(CanvasPointer::Text | CanvasPointer::Pan) => None,
@@ -96,6 +183,9 @@ mod mac {
     }
 
     fn cursor_svg(glyph: &str) -> Option<String> {
+        if let Some(svg) = worksheet_svg(glyph) {
+            return Some(svg);
+        }
         if glyph == ::ui::RECTANGLE_TOOL {
             // The crosshair marks the drag origin. Keep the shape clear of that point.
             let path = "M1.5 7h11 M7 1.5v11 M11 11h11v8H11z";
@@ -128,7 +218,14 @@ mod mac {
                 .replace(r#"stroke-width="1.5""#, r#"stroke-width="4""#)
                 .replace(r#"stroke-width="1.65""#, r#"stroke-width="4""#)
         };
-        Some(format!("{root}>{backing}{ink}</svg>"))
+        if glyph == "paint-brush" {
+            Some(format!(r##"{root}>
+                <path d="M4 0.5h4v3.5h3.5v4H8v3.5H4V8H0.5V4H4Z" fill="white" stroke="#18181b"/>
+                <g transform="translate(6 6) scale(0.75)">{backing}{ink}</g>
+                </svg>"##))
+        } else {
+            Some(format!("{root}>{backing}{ink}</svg>"))
+        }
     }
 
     fn tool_cursor(tool: Pointer, glyph: &str) -> Option<Retained<NSCursor>> {
@@ -156,6 +253,7 @@ mod mac {
             Pointer::Canvas(CanvasPointer::Pan) => return NSCursor::openHandCursor(),
             Pointer::Canvas(CanvasPointer::Text) => return NSCursor::IBeamCursor(),
             Pointer::Table(tool) => tool.icon(),
+            Pointer::Worksheet(pointer) => pointer.glyph(),
         };
         let Some(hotspot) = hotspot(tool) else {
             return NSCursor::arrowCursor();
@@ -196,7 +294,7 @@ mod mac {
         pub fn table_icon(&self) -> Option<&'static str> {
             match self.0.selected.get()? {
                 Pointer::Table(tool) => Some(tool.icon()),
-                Pointer::Canvas(_) => None,
+                Pointer::Canvas(_) | Pointer::Worksheet(_) => None,
             }
         }
 
@@ -290,6 +388,42 @@ mod mac {
             self.track_targets(Some(Pointer::Table(tool)), Some(targets), window, cx);
         }
 
+        pub(super) fn track_worksheet(
+            &self,
+            regions: WorksheetTargets,
+            window: &mut Window,
+            cx: &mut App,
+        ) {
+            let regions = Rc::new(regions);
+            let update = move |this: &Self, window: &Window, cx: &App| {
+                let mouse = window.mouse_position();
+                let pointer = regions.iter().rev().find(|(hit, _)| {
+                    hit.bounds.contains(&mouse) && hit.is_hovered_at(mouse, window)
+                }).and_then(|(_, pointer)| pointer.map(Pointer::Worksheet));
+                this.0.selected.set(pointer);
+                if let Some(pointer) = pointer {
+                    this.update(pointer, true, window, cx);
+                } else {
+                    this.release();
+                }
+            };
+            let current = self.clone();
+            let on_move = update.clone();
+            window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    current.0.exited.set(false);
+                    on_move(&current, window, cx);
+                }
+            });
+            let current = self.clone();
+            window.on_mouse_event(move |_: &MouseExitEvent, _, _, _| {
+                current.0.exited.set(true);
+                current.release();
+            });
+            let current = self.clone();
+            window.defer(cx, move |window, cx| update(&current, window, cx));
+        }
+
         fn track_targets(&self, tool: Option<Pointer>, targets: Option<impl AsRef<[Hitbox]> + Clone + 'static>, window: &mut Window, cx: &mut App) {
             // Listen across tool changes too. The pointer may leave while a
             // system tool is active and re-enter while a shortcut is pressed.
@@ -325,7 +459,26 @@ mod mac {
 
     #[cfg(test)]
     mod tests {
-        use super::{CanvasPointer, NSPoint, NSSize, Pointer, TableTool, cursor_svg, hotspot, tool_cursor};
+        use super::{CanvasPointer, NSPoint, NSSize, Pointer, TableTool, WorksheetPointer, cached, cursor_svg, hotspot, tool_cursor};
+
+        #[test]
+        fn worksheet_cursors_have_distinct_native_images_and_hotspots() {
+            let pointers = [
+                WorksheetPointer::Select, WorksheetPointer::Fill, WorksheetPointer::AlternateFill,
+                WorksheetPointer::SelectRow, WorksheetPointer::SelectColumn, WorksheetPointer::UnhideRow,
+                WorksheetPointer::UnhideColumn, WorksheetPointer::Move, WorksheetPointer::Copy,
+            ];
+            let mut previous = Vec::new();
+            for pointer in pointers {
+                let pointer = Pointer::Worksheet(pointer);
+                let cursor = cached(pointer, None);
+                assert!(!previous.contains(&cursor));
+                let (x, y) = hotspot(pointer).unwrap();
+                let scale = f64::from(::ui::TOOL_ICON_SIZE) / 24.;
+                assert_eq!(cursor.hotSpot(), NSPoint::new(f64::from(x) * scale, f64::from(y) * scale));
+                previous.push(cursor);
+            }
+        }
 
         #[test]
         fn table_cursors_use_the_tool_icons_and_working_edges() {
@@ -383,3 +536,9 @@ mod mac {
 
 #[cfg(target_os = "macos")]
 pub use mac::{CanvasPointer, PaperCursor};
+
+#[cfg(any(test, not(target_os = "macos")))]
+mod portable;
+
+#[cfg(not(target_os = "macos"))]
+pub use portable::PaperCursor;

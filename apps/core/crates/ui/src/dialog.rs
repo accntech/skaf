@@ -31,11 +31,12 @@ fn frame(id: &'static str, c: Colors) -> Stateful<Div> {
 pub fn form(
     dialog: Dialog,
     id: &'static str,
-    label: &'static str,
+    label: impl Into<SharedString>,
     body: impl IntoElement,
     primary: Button,
     c: Colors,
 ) -> Dialog {
+    let label = label.into();
     let viewport = col()
         .id("body")
         .min_h_0()
@@ -56,7 +57,7 @@ pub fn form(
         )
         .child(primary);
     let card = frame(id, c)
-        .child(title(label).flex_none().px(PADDING).pt(PADDING))
+        .child(title(label.clone()).flex_none().px(PADDING).pt(PADDING))
         .child(smooth_scroll(viewport))
         .child(actions);
     dialog
