@@ -26,13 +26,26 @@ struct OpenPalette {
     target: StyleTarget,
     focus: FocusHandle,
     custom: Option<Entity<InputState>>,
-    dragging: bool,
+    interaction: ColorInteraction,
+}
+
+#[derive(Clone, Copy)]
+enum ColorInteraction {
+    Choose,
+    Drag,
+}
+
+#[derive(Default)]
+enum ColorHold {
+    #[default]
+    Idle,
+    Waiting { _task: Task<()> },
 }
 
 #[derive(Default)]
 pub(in crate::render) struct ColorPickerState {
     active: Option<OpenPalette>,
-    hold: Option<Task<()>>,
+    hold: ColorHold,
     contrast: bool,
 }
 
@@ -116,7 +129,7 @@ impl SheetFormatting {
                     if allowed {
                         view.apply_format_choice(choice, w, cx);
                     } else {
-                        view.open_sheet_colors(anchor, tool, target.clone(), false, w, cx);
+                        view.open_sheet_colors(anchor, tool, target.clone(), ColorInteraction::Choose, w, cx);
                     }
                 }
             });
@@ -129,33 +142,34 @@ impl SheetFormatting {
             let window = w.window_handle();
             let _ = hold.editor.update(cx, |view, cx| {
                 let target = hold.clone();
-                view.sheets.color_picker.hold = Some(flyout::after_hold(cx, move |_, cx| {
+                let task = flyout::after_hold(cx, move |_, cx| {
                     cx.defer(move |cx| {
                         let _ = cx.update_window(window, |_, w, cx| {
                             let _ = target.editor.update(cx, |view, cx| {
-                                view.open_sheet_colors(anchor, tool, target.clone(), true, w, cx);
+                                view.open_sheet_colors(anchor, tool, target.clone(), ColorInteraction::Drag, w, cx);
                             });
                         });
                     });
-                }));
+                });
+                view.sheets.color_picker.hold = ColorHold::Waiting { _task: task };
             });
         })
         .on_mouse_down(MouseButton::Right, move |_, w, cx| {
             cx.stop_propagation();
             let _ = right_click.editor.update(cx, |view, cx| {
-                view.open_sheet_colors(anchor, tool, right_click.clone(), false, w, cx);
+                view.open_sheet_colors(anchor, tool, right_click.clone(), ColorInteraction::Choose, w, cx);
             });
         })
         .on_mouse_up(MouseButton::Left, move |_, _, cx| {
             let _ = release.update(cx, |view, _| {
-                view.sheets.color_picker.hold = None;
+                view.sheets.color_picker.hold = ColorHold::Idle;
                 if let Some(picker) = &mut view.sheets.color_picker.active {
-                    picker.dragging = false;
+                    picker.interaction = ColorInteraction::Choose;
                 }
             });
         })
         .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
-            let _ = cancel.update(cx, |view, _| view.sheets.color_picker.hold = None);
+            let _ = cancel.update(cx, |view, _| view.sheets.color_picker.hold = ColorHold::Idle);
         });
         let choose = format!("Choose {label}");
         let corner = flyout::corner_button(
@@ -194,7 +208,7 @@ impl SheetFormatting {
         let target = self.target.clone();
         action_button(id, label, move |_, w, cx| {
             let _ = target.editor.update(cx, |view, cx| {
-                view.open_sheet_colors(Anchor::Sidebar(tool), tool, target.clone(), false, w, cx);
+                view.open_sheet_colors(Anchor::Sidebar(tool), tool, target.clone(), ColorInteraction::Choose, w, cx);
             });
         })
     }
@@ -212,7 +226,7 @@ impl SheetFormatting {
         .disabled(!self.enabled)
         .on_click(move |_, w, cx| {
             let _ = target.editor.update(cx, |view, cx| {
-                view.open_sheet_colors(Anchor::Overflow, tool, target.clone(), false, w, cx);
+                view.open_sheet_colors(Anchor::Overflow, tool, target.clone(), ColorInteraction::Choose, w, cx);
             });
         })
     }
@@ -288,7 +302,7 @@ impl RenderOnce for ColorPopup {
                 let _ = target.editor.update(cx, |editor, cx| {
                     if *open {
                         if let Some(tool) = tool {
-                            editor.open_sheet_colors(anchor, tool, target.clone(), false, w, cx);
+                            editor.open_sheet_colors(anchor, tool, target.clone(), ColorInteraction::Choose, w, cx);
                         }
                     } else if editor
                         .sheets
@@ -326,21 +340,21 @@ impl OfficeView {
         anchor: Anchor,
         tool: Tool,
         target: StyleTarget,
-        dragging: bool,
+        interaction: ColorInteraction,
         w: &Window,
         cx: &mut Context<Self>,
     ) {
         if !target.matches(self) || !self.can_format_sheet(w, cx) {
             return;
         }
-        self.sheets.color_picker.hold = None;
+        self.sheets.color_picker.hold = ColorHold::Idle;
         self.sheets.color_picker.active = Some(OpenPalette {
             anchor,
             tool,
             target,
             focus: cx.focus_handle(),
             custom: None,
-            dragging,
+            interaction,
         });
         cx.notify();
     }
@@ -535,7 +549,7 @@ fn choose_button(
                 .color_picker
                 .active
                 .as_ref()
-                .is_some_and(|panel| panel.dragging)
+                .is_some_and(|panel| matches!(panel.interaction, ColorInteraction::Drag))
             {
                 cx.stop_propagation();
                 view.choose_sheet_color(value, w, cx);

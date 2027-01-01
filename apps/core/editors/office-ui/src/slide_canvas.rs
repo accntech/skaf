@@ -115,33 +115,63 @@ fn slide_surface(layout: &SlideLayout, scale: f32, colors: Colors) -> Div {
 }
 
 #[derive(Clone, Copy)]
-struct Drag {
+enum DragOperation {
+    Move,
+    Resize([i8; 2]),
+}
+
+#[derive(Clone, Copy)]
+struct DragStart {
     id: u32,
     origin: Point<Pixels>,
     original: ShapeBounds,
+    operation: DragOperation,
+}
+
+#[derive(Clone, Copy)]
+struct ActiveDrag {
+    start: DragStart,
     preview: ShapeBounds,
-    grip: Option<[i8; 2]>,
-    moved: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+enum Drag {
+    #[default]
+    Idle,
+    Pressed(DragStart),
+    Active(ActiveDrag),
 }
 
 impl Drag {
+    fn active(self) -> Option<ActiveDrag> {
+        match self {
+            Self::Active(drag) => Some(drag),
+            _ => None,
+        }
+    }
+
     fn update(&mut self, position: Point<Pixels>, scale: f32) -> bool {
-        let delta = position - self.origin;
-        let crossed_threshold = delta.x.abs().max(delta.y.abs()) >= px(3.);
-        if !self.moved && !crossed_threshold {
+        let (start, previous) = match *self {
+            Self::Idle => return false,
+            Self::Pressed(start) => (start, None),
+            Self::Active(drag) => (drag.start, Some(drag.preview)),
+        };
+        let delta = position - start.origin;
+        if previous.is_none() && delta.x.abs().max(delta.y.abs()) < px(3.) {
             return false;
         }
         let delta_x = (f32::from(delta.x) / scale).round() as i64;
         let delta_y = (f32::from(delta.y) / scale).round() as i64;
-        let new_bounds = match self.grip {
-            None => ShapeBounds {
-                x: self.original.x.saturating_add(delta_x),
-                y: self.original.y.saturating_add(delta_y),
-                ..self.original
+        let original = start.original;
+        let preview = match start.operation {
+            DragOperation::Move => ShapeBounds {
+                x: original.x.saturating_add(delta_x),
+                y: original.y.saturating_add(delta_y),
+                ..original
             },
-            Some([horizontal, vertical]) => {
-                let (x, width) = resize(self.original.x, self.original.width, delta_x, horizontal);
-                let (y, height) = resize(self.original.y, self.original.height, delta_y, vertical);
+            DragOperation::Resize([horizontal, vertical]) => {
+                let (x, width) = resize(original.x, original.width, delta_x, horizontal);
+                let (y, height) = resize(original.y, original.height, delta_y, vertical);
                 ShapeBounds {
                     x,
                     y,
@@ -150,10 +180,8 @@ impl Drag {
                 }
             }
         };
-        let changed = !self.moved || self.preview != new_bounds;
-        self.moved = true;
-        self.preview = new_bounds;
-        changed
+        *self = Self::Active(ActiveDrag { start, preview });
+        previous != Some(preview)
     }
 }
 
@@ -172,10 +200,10 @@ fn resize(origin: i64, length: u64, delta: i64, grip: i8) -> (i64, u64) {
 }
 
 struct DragTarget {
-    state: Entity<Option<Drag>>,
+    state: Entity<Drag>,
     id: u32,
     bounds: ShapeBounds,
-    grip: Option<[i8; 2]>,
+    operation: DragOperation,
 }
 
 impl DragTarget {
@@ -184,16 +212,14 @@ impl DragTarget {
             if event.click_count != 1 {
                 return;
             }
-            let drag = Drag {
+            let start = DragStart {
                 id: self.id,
                 origin: event.position,
                 original: self.bounds,
-                preview: self.bounds,
-                grip: self.grip,
-                moved: false,
+                operation: self.operation,
             };
-            self.state.update(cx, |state, _| *state = Some(drag));
-            if self.grip.is_some() {
+            self.state.update(cx, |state, _| *state = Drag::Pressed(start));
+            if matches!(self.operation, DragOperation::Resize(_)) {
                 window.prevent_default();
                 cx.stop_propagation();
             }
@@ -218,10 +244,10 @@ impl RenderOnce for EditableCanvas {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state =
             window.use_keyed_state(("office-slide-drag", self.layout_key as u64), cx, |_, _| {
-                None::<Drag>
+                Drag::Idle
             });
-        let active = state.read(cx).filter(|drag| drag.moved);
-        let selection = active.map(|drag| drag.id).or(self.selection);
+        let active = state.read(cx).active();
+        let selection = active.map(|drag| drag.start.id).or(self.selection);
         let scale = self.scale;
         let action = self.action.clone();
         let update = state.clone();
@@ -230,20 +256,22 @@ impl RenderOnce for EditableCanvas {
                 return;
             }
             let drag = update.update(cx, |state, cx| {
-                let drag = state.take();
-                if drag.is_some_and(|drag| drag.moved) {
+                let drag = std::mem::take(state);
+                if drag.active().is_some() {
                     cx.notify();
                 }
                 drag
             });
-            let Some(mut drag) = drag else {
-                return;
-            };
+            let mut drag = drag;
             drag.update(event.position, scale);
-            if drag.moved {
+            if let Some(drag) = drag.active() {
                 cx.stop_propagation();
-                if drag.preview != drag.original {
-                    action(CanvasAction::Bounds(drag.id, drag.preview), window, cx);
+                if drag.preview != drag.start.original {
+                    action(
+                        CanvasAction::Bounds(drag.start.id, drag.preview),
+                        window,
+                        cx,
+                    );
                 }
             }
         };
@@ -252,7 +280,7 @@ impl RenderOnce for EditableCanvas {
         let shapes = self.layout.shapes.iter().map(|shape| {
             let id = shape.id;
             let bounds = active
-                .filter(|drag| drag.id == id)
+                .filter(|drag| drag.start.id == id)
                 .map_or(shape.bounds, |drag| drag.preview);
             let editing = self.editor.as_ref().filter(|(target, _)| *target == id);
             let element = shape_element(shape, bounds, scale, editing.is_none());
@@ -325,7 +353,7 @@ impl RenderOnce for EditableCanvas {
                     state: state.clone(),
                     id,
                     bounds: shape.bounds,
-                    grip: None,
+                    operation: DragOperation::Move,
                 }
                 .listen(element)
             } else {
@@ -338,9 +366,7 @@ impl RenderOnce for EditableCanvas {
             .on_mouse_move(move |event, _, cx| {
                 if event.pressed_button == Some(MouseButton::Left) {
                     movement.update(cx, |state, cx| {
-                        if let Some(drag) = state
-                            && drag.update(event.position, scale)
-                        {
+                        if state.update(event.position, scale) {
                             cx.notify();
                         }
                     });
@@ -352,7 +378,7 @@ impl RenderOnce for EditableCanvas {
                     return surface;
                 };
                 let bounds = active
-                    .filter(|drag| drag.id == id)
+                    .filter(|drag| drag.start.id == id)
                     .map_or(shape.bounds, |drag| drag.preview);
                 surface
                     .child(selection_frame(bounds, scale, self.colors))
@@ -363,7 +389,7 @@ impl RenderOnce for EditableCanvas {
                                 state: state.clone(),
                                 id,
                                 bounds: shape.bounds,
-                                grip: Some(grip),
+                                operation: DragOperation::Resize(grip),
                             }
                             .listen(handle)
                         }))

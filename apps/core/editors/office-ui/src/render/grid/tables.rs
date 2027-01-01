@@ -1,7 +1,7 @@
 use gpui::{prelude::*, *};
 use skaf_sheets_engine::SheetTable;
 
-use super::{CellRange, GridFrame, Position};
+use super::{CellRange, GridFrame, GridPointer, Position};
 use crate::document::Target;
 
 #[derive(Clone, Copy)]
@@ -53,8 +53,8 @@ impl GridFrame {
             || !self.references.is_empty()
             || self.border_draw_mode.is_some()
             || self.format_painter
-            || self.grid.scroll.selection_drag.get().is_some()
-            || self.grid.scroll.fill_drag_start.get().is_some()
+            || self.grid.scroll.pointer.get().transfer().is_some()
+            || self.grid.scroll.pointer.get().filling()
         {
             return Vec::new();
         }
@@ -78,7 +78,7 @@ impl GridFrame {
         let first = (table.range.first_row, table.range.first_col);
         let last = (table.range.last_row, table.range.last_col);
         let original = CellRange::new(first, last);
-        let drag = self.grid.scroll.table_drag.get();
+        let drag = self.grid.scroll.pointer.get().table();
         let display = drag
             .filter(|drag| drag.index == index)
             .and_then(|drag| drag.preview)
@@ -121,7 +121,7 @@ impl GridFrame {
                         .on_mouse_down(MouseButton::Left, move |event, w, cx| {
                             let _ = editor.update(cx, |view, cx| {
                                 if view.allow_navigation(cx) {
-                                    view.sheets.grid.scroll.table_drag.set(Some(TableDrag {
+                                    view.sheets.grid.scroll.pointer.set(GridPointer::ResizeTable(TableDrag {
                                         sheet,
                                         index,
                                         original,

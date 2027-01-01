@@ -12,7 +12,8 @@ use super::{
 };
 use crate::Error;
 use std::{
-    collections::{BTreeMap, HashSet, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque, hash_map::Entry},
+    num::NonZeroUsize,
     sync::Arc,
 };
 
@@ -149,8 +150,20 @@ pub struct WorkbookSession {
     model: Arc<Model>,
     changes: Arc<Changes>,
     order: Option<Arc<SheetOrder>>,
-    structure_rebased: bool,
+    base: WorkbookBase,
     recalculated: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WorkbookBase {
+    Opened,
+    Rebased,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PackageOutput {
+    Workbook,
+    RecoveryBase,
 }
 
 #[derive(Debug)]
@@ -314,7 +327,14 @@ impl WorkbookSession {
             all_names: initial_names.clone(),
             ..Changes::default()
         };
-        model.calculate(&mut initial, model.programs.keys().copied().collect());
+        model.calculate(
+            &mut initial,
+            model
+                .programs
+                .keys()
+                .map(|&key| (key, FormulaPhase::Ready))
+                .collect(),
+        );
         model.initial = initial.results;
         Ok(Self {
             model: Arc::new(model),
@@ -323,7 +343,7 @@ impl WorkbookSession {
                 ..Changes::default()
             }),
             order: None,
-            structure_rebased: false,
+            base: WorkbookBase::Opened,
             recalculated: 0,
         })
     }
@@ -1134,7 +1154,7 @@ impl WorkbookSession {
     }
 
     pub fn has_layout_edits(&self) -> bool {
-        self.structure_rebased
+        self.base == WorkbookBase::Rebased
             || !self.changes.visibility.is_empty()
             || !self.changes.styles.is_empty()
             || !self.changes.column_styles.is_empty()
@@ -1301,7 +1321,10 @@ impl WorkbookSession {
             sheets + ranges
         });
         order_bytes
-            + if self.structure_rebased { self.model.bytes.len() } else { 0 }
+            + match self.base {
+                WorkbookBase::Opened => 0,
+                WorkbookBase::Rebased => self.model.bytes.len(),
+            }
             + self.changes.text_bytes
             + self.changes.result_bytes
             + self.changes.edits.len() * 144
@@ -1689,17 +1712,17 @@ impl WorkbookSession {
         Ok(self.cell(sheet, row, column)?.display_value())
     }
     pub fn save_bytes(&self) -> Result<Vec<u8>, Error> {
-        self.encode(true)
+        self.encode(PackageOutput::Workbook)
     }
 
     /// Package layout edits for recovery while leaving staged values for the recovery manifest.
     pub fn save_recovery_base(&self) -> Result<Vec<u8>, Error> {
-        self.encode(false)
+        self.encode(PackageOutput::RecoveryBase)
     }
 
-    fn encode(&self, include_values: bool) -> Result<Vec<u8>, Error> {
+    fn encode(&self, output: PackageOutput) -> Result<Vec<u8>, Error> {
         let added = &self.changes.all_names[self.model.names.len()..];
-        let include_values = include_values && (!self.changes.edits.is_empty() || !added.is_empty());
+        let include_values = output == PackageOutput::Workbook && (!self.changes.edits.is_empty() || !added.is_empty());
         if !include_values && !self.has_layout_edits() {
             return Ok(self.model.bytes.to_vec());
         }
@@ -1767,6 +1790,54 @@ impl WorkbookSession {
     }
 }
 
+enum FormulaPhase {
+    Ready,
+    Waiting(NonZeroUsize),
+    Unavailable,
+}
+
+struct CalculationSchedule {
+    pending: HashMap<Address, FormulaPhase>,
+    ready: VecDeque<Address>,
+    waiting_on: BTreeMap<Address, Vec<Address>>,
+}
+
+impl CalculationSchedule {
+    fn new(pending: HashMap<Address, FormulaPhase>) -> Self {
+        let mut ready = VecDeque::from_iter(pending.keys().copied());
+        ready.make_contiguous().sort_unstable();
+        Self {
+            pending,
+            ready,
+            waiting_on: BTreeMap::new(),
+        }
+    }
+
+    fn wait(&mut self, formula: Address, inputs: HashSet<Address>, remaining: NonZeroUsize) {
+        self.pending
+            .insert(formula, FormulaPhase::Waiting(remaining));
+        for input in inputs {
+            self.waiting_on.entry(input).or_default().push(formula);
+        }
+    }
+
+    fn complete(&mut self, formula: Address) {
+        self.pending.remove(&formula);
+        for dependant in self.waiting_on.remove(&formula).unwrap_or_default() {
+            if let Some(phase) = self.pending.get_mut(&dependant)
+                && let FormulaPhase::Waiting(remaining) = *phase
+            {
+                if let Some(remaining) = NonZeroUsize::new(remaining.get() - 1) {
+                    *phase = FormulaPhase::Waiting(remaining);
+                } else {
+                    *phase = FormulaPhase::Ready;
+                    self.ready.push_back(dependant);
+                }
+            }
+        }
+    }
+}
+
 impl Model {
     fn program<'a>(&'a self, changes: &'a Changes, key: &Address) -> Option<&'a Program> {
         changes.programs.get(key).map(Arc::as_ref).or_else(|| {
@@ -1781,12 +1852,12 @@ impl Model {
             return 0;
         }
         let original_sheet_changed = changed.iter().any(|key| key.0 < self.names.len());
-        let mut dirty = HashSet::new();
+        let mut dirty = HashMap::new();
         let mut queue = VecDeque::new();
         for &key in &changed {
             queue.push_back(key);
             if changes.programs.contains_key(&key) {
-                dirty.insert(key);
+                dirty.insert(key, FormulaPhase::Ready);
             }
         }
         for key in self
@@ -1801,7 +1872,8 @@ impl Model {
                     .filter_map(|(&key, p)| p.dynamic.then_some(key)),
             )
         {
-            if dirty.insert(key) {
+            if let Entry::Vacant(slot) = dirty.entry(key) {
+                slot.insert(FormulaPhase::Ready);
                 queue.push_back(key);
             }
         }
@@ -1832,7 +1904,8 @@ impl Model {
                 .filter(|key| !changes.edits.contains_key(key))
                 .chain(changes.dependents.get(&key).into_iter().flatten())
             {
-                if dirty.insert(next) {
+                if let Entry::Vacant(slot) = dirty.entry(next) {
+                    slot.insert(FormulaPhase::Ready);
                     queue.push_back(next);
                 }
             }
@@ -1843,24 +1916,22 @@ impl Model {
     // Track actual reads, including dynamic references, without recursing down
     // long chains. A formula waits for all unfinished inputs it used. Cycles
     // stay pending and never fall back to an old result.
-    fn calculate(&self, changes: &mut Changes, mut dirty: HashSet<Address>) -> usize {
-        let mut ready = VecDeque::from_iter(dirty.iter().copied());
-        ready.make_contiguous().sort_unstable();
-        let mut waiting: BTreeMap<Address, Vec<Address>> = BTreeMap::new();
-        let mut counts = BTreeMap::new();
+    fn calculate(&self, changes: &mut Changes, dirty: HashMap<Address, FormulaPhase>) -> usize {
+        let mut schedule = CalculationSchedule::new(dirty);
         let mut calculated = 0;
         let mut reads = 8_000_000usize;
-        for key in &dirty {
+        for key in schedule.pending.keys() {
             if let Some(old) = changes.results.remove(key) {
                 changes.result_bytes -= old.text_len();
             }
         }
-        while let Some(key) = ready.pop_front() {
+        while let Some(key) = schedule.ready.pop_front() {
             if reads == 0 {
                 break;
             }
             let mut blocked = HashSet::new();
             let Some(program) = self.program(changes, &key) else {
+                schedule.pending.insert(key, FormulaPhase::Unavailable);
                 continue;
             };
             let mut result = program.evaluate(
@@ -1876,7 +1947,7 @@ impl Model {
                         return Scalar::Blank;
                     }
                     reads = reads.saturating_sub(1);
-                    if dirty.contains(&dep) {
+                    if schedule.pending.contains_key(&dep) {
                         blocked.insert(dep);
                         Scalar::Unknown
                     } else {
@@ -1884,11 +1955,8 @@ impl Model {
                     }
                 },
             );
-            if !blocked.is_empty() {
-                counts.insert(key, blocked.len());
-                for dep in blocked {
-                    waiting.entry(dep).or_default().push(key);
-                }
+            if let Some(remaining) = NonZeroUsize::new(blocked.len()) {
+                schedule.wait(key, blocked, remaining);
                 continue;
             }
             if changes.result_bytes + result.text_len() > 64 << 20 {
@@ -1897,17 +1965,9 @@ impl Model {
             changes.result_bytes += result.text_len();
             calculated += usize::from(result != Scalar::Unknown);
             changes.results.insert(key, result);
-            dirty.remove(&key);
-            for child in waiting.remove(&key).unwrap_or_default() {
-                if let Some(n) = counts.get_mut(&child) {
-                    *n -= 1;
-                    if *n == 0 {
-                        ready.push_back(child);
-                    }
-                }
-            }
+            schedule.complete(key);
         }
-        for key in dirty {
+        for (key, _) in schedule.pending {
             changes.results.insert(key, Scalar::Unknown);
         }
         calculated

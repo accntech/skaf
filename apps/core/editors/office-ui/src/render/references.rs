@@ -1,6 +1,9 @@
 use std::{ops::Range, time::Instant};
 
-use gpui::{App, Context, CursorStyle, Focusable, HighlightStyle, Pixels, Point, Rgba, SharedString, Window, rgb};
+use gpui::{
+    App, Context, CursorStyle, Focusable, HighlightStyle, Pixels, Point, Rgba, SharedString,
+    Window, rgb,
+};
 use gpui_component::input::TextDecoration;
 use skaf_sheets_engine::{
     FormulaReference, FormulaReferenceKind, FormulaReferenceSyntax, formula_reference_spans,
@@ -30,9 +33,74 @@ pub(super) fn reference_text_color(index: usize, dark: bool) -> Rgba {
 #[derive(Default)]
 pub(crate) struct FormulaReferences {
     parsed: Option<(SharedString, Vec<FormulaReference>)>,
-    sheet: Option<usize>,
-    drag: Option<ReferenceDrag>,
-    picked: Option<PickedReference>,
+    viewport: ReferenceViewport,
+    interaction: ReferenceInteraction,
+}
+
+#[derive(Default)]
+enum ReferenceViewport {
+    #[default]
+    EditingSheet,
+    Browsing {
+        sheet: usize,
+    },
+}
+
+#[derive(Default)]
+enum ReferenceInteraction {
+    #[default]
+    Idle,
+    Picked(PickedReference),
+    Dragging {
+        drag: ReferenceDrag,
+        previous: Option<PickedReference>,
+    },
+}
+
+impl ReferenceInteraction {
+    fn picked(&self) -> Option<&PickedReference> {
+        match self {
+            Self::Idle => None,
+            Self::Picked(picked) => Some(picked),
+            Self::Dragging { previous, .. } => previous.as_ref(),
+        }
+    }
+
+    fn drag(&self) -> Option<&ReferenceDrag> {
+        match self {
+            Self::Dragging { drag, .. } => Some(drag),
+            _ => None,
+        }
+    }
+
+    fn drag_mut(&mut self) -> Option<&mut ReferenceDrag> {
+        match self {
+            Self::Dragging { drag, .. } => Some(drag),
+            _ => None,
+        }
+    }
+
+    fn start_drag(&mut self, drag: ReferenceDrag) {
+        let previous = match std::mem::take(self) {
+            Self::Idle => None,
+            Self::Picked(picked) => Some(picked),
+            Self::Dragging { previous, .. } => previous,
+        };
+        *self = Self::Dragging { drag, previous };
+    }
+
+    fn finish_drag(&mut self) -> Option<ReferenceDrag> {
+        match std::mem::take(self) {
+            Self::Dragging { drag, previous } => {
+                *self = previous.map_or(Self::Idle, Self::Picked);
+                Some(drag)
+            }
+            phase => {
+                *self = phase;
+                None
+            }
+        }
+    }
 }
 
 struct ReferenceDrag {
@@ -43,11 +111,34 @@ struct ReferenceDrag {
     pointer_start: Point<Pixels>,
     initial_end: Cell,
     replace: Range<usize>,
-    translate: Option<(CellRange, Cell)>,
-    cursor: Option<CursorStyle>,
-    existing: Option<(FormulaReferenceSyntax, String, CellRange)>,
+    operation: ReferenceOperation,
     color_index: usize,
     kind: FormulaReferenceKind,
+}
+
+struct ExistingReference {
+    syntax: FormulaReferenceSyntax,
+    text: String,
+    range: CellRange,
+    cursor: CursorStyle,
+}
+
+enum ReferenceOperation {
+    Pick,
+    Resize(ExistingReference),
+    Move {
+        reference: ExistingReference,
+        grabbed: Cell,
+    },
+}
+
+impl ReferenceOperation {
+    fn existing(&self) -> Option<&ExistingReference> {
+        match self {
+            Self::Pick => None,
+            Self::Resize(reference) | Self::Move { reference, .. } => Some(reference),
+        }
+    }
 }
 
 impl ReferenceDrag {
@@ -92,11 +183,17 @@ impl PickedReference {
 
 impl OfficeView {
     pub(super) fn displayed_sheet(&self) -> usize {
-        self.formula_references.sheet.unwrap_or(self.index)
+        match self.formula_references.viewport {
+            ReferenceViewport::EditingSheet => self.index,
+            ReferenceViewport::Browsing { sheet } => sheet,
+        }
     }
 
     pub(crate) fn browsing_formula_sheet(&self) -> bool {
-        self.formula_references.sheet.is_some()
+        matches!(
+            self.formula_references.viewport,
+            ReferenceViewport::Browsing { .. }
+        )
     }
 
     pub(super) fn editing_cell(&self, w: &Window, cx: &App) -> bool {
@@ -113,10 +210,20 @@ impl OfficeView {
             && !self.selected_cell_uses_text_format()
     }
 
-    pub(super) fn sync_formula_references(&mut self, dark: bool, w: &Window, cx: &mut Context<Self>) {
+    pub(super) fn sync_formula_references(
+        &mut self,
+        dark: bool,
+        w: &Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.editing_formula(w, cx) {
             let text = self.input.read(cx).value();
-            if self.formula_references.parsed.as_ref().is_none_or(|(draft, _)| *draft != text) {
+            if self
+                .formula_references
+                .parsed
+                .as_ref()
+                .is_none_or(|(draft, _)| *draft != text)
+            {
                 let spans = formula_reference_spans(&text);
                 self.formula_references.parsed = Some((text, spans));
             }
@@ -124,7 +231,10 @@ impl OfficeView {
             self.formula_references.parsed = None;
         }
         let dark_field = dark && !self.sheets.grid.inline_active();
-        let decorations = self.formula_references.parsed.as_ref()
+        let decorations = self
+            .formula_references
+            .parsed
+            .as_ref()
             .into_iter()
             .flat_map(|(_, spans)| spans)
             .enumerate()
@@ -139,7 +249,8 @@ impl OfficeView {
             })
             .collect::<Vec<_>>();
         if self.input.read(cx).decorations() != decorations {
-            self.input.update(cx, |input, cx| input.set_decorations(decorations, cx));
+            self.input
+                .update(cx, |input, cx| input.set_decorations(decorations, cx));
         }
     }
 
@@ -151,8 +262,8 @@ impl OfficeView {
         let text = input.value();
         let selection = input.selected_range();
         self.formula_references
-            .picked
-            .as_ref()
+            .interaction
+            .picked()
             .filter(|picked| picked.can_replace(&text, &selection))
             .map(|picked| picked.span.clone())
             .or_else(|| insertion_slot(&text, selection))
@@ -178,7 +289,11 @@ impl OfficeView {
             self.origin = self.sheets.grid.origin();
             self.remember_sheet_view();
         }
-        self.formula_references.sheet = (sheet != self.index).then_some(sheet);
+        self.formula_references.viewport = if sheet == self.index {
+            ReferenceViewport::EditingSheet
+        } else {
+            ReferenceViewport::Browsing { sheet }
+        };
         self.show_sheet_grid(sheet, true, w, cx);
         // Keep the editor anchored on the original cell and show its draft in
         // the formula bar while another worksheet is in view.
@@ -225,26 +340,26 @@ impl OfficeView {
             .count();
         let anchor = self
             .formula_references
-            .picked
-            .as_ref()
+            .interaction
+            .picked()
             .filter(|picked| {
                 extend && picked.sheet == sheet && picked.span == replace && picked.kind == kind
             })
             .map_or(end, |picked| picked.anchor);
-        self.formula_references.drag = Some(ReferenceDrag {
-            started: cx.background_executor().now(),
-            sheet,
-            anchor,
-            end,
-            pointer_start: w.mouse_position(),
-            initial_end: end,
-            replace,
-            translate: None,
-            cursor: None,
-            existing: None,
-            color_index,
-            kind,
-        });
+        self.formula_references
+            .interaction
+            .start_drag(ReferenceDrag {
+                started: cx.background_executor().now(),
+                sheet,
+                anchor,
+                end,
+                pointer_start: w.mouse_position(),
+                initial_end: end,
+                replace,
+                operation: ReferenceOperation::Pick,
+                color_index,
+                kind,
+            });
         cx.notify();
         true
     }
@@ -258,7 +373,7 @@ impl OfficeView {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy || !self.editing_formula(w, cx) {
+        if self.busy() || !self.editing_formula(w, cx) {
             return;
         }
         let text = self.input.read(cx).value();
@@ -279,31 +394,48 @@ impl OfficeView {
             return;
         }
         let range = CellRange::new(first, last);
-        let end = if opposite_corner.is_some() { pointer } else { range.last };
-        self.formula_references.drag = Some(ReferenceDrag {
-            started: cx.background_executor().now(),
-            sheet,
-            anchor: opposite_corner.unwrap_or(range.first),
-            end,
-            pointer_start: w.mouse_position(),
-            initial_end: end,
-            replace: span.clone(),
-            translate: opposite_corner.is_none().then_some((range, pointer)),
-            cursor: Some(cursor),
-            existing: Some((reference.syntax, text[span].to_owned(), range)),
-            color_index,
-            kind,
-        });
+        let end = if opposite_corner.is_some() {
+            pointer
+        } else {
+            range.last
+        };
+        let existing = ExistingReference {
+            syntax: reference.syntax,
+            text: text[span.clone()].to_owned(),
+            range,
+            cursor,
+        };
+        self.formula_references
+            .interaction
+            .start_drag(ReferenceDrag {
+                started: cx.background_executor().now(),
+                sheet,
+                anchor: opposite_corner.unwrap_or(range.first),
+                end,
+                pointer_start: w.mouse_position(),
+                initial_end: end,
+                replace: span.clone(),
+                operation: if opposite_corner.is_some() {
+                    ReferenceOperation::Resize(existing)
+                } else {
+                    ReferenceOperation::Move {
+                        reference: existing,
+                        grabbed: pointer,
+                    }
+                },
+                color_index,
+                kind,
+            });
         w.prevent_default();
         cx.notify();
     }
 
     pub(super) fn update_formula_reference(&mut self, end: Cell, cx: &mut Context<Self>) -> bool {
-        let Some(drag) = &mut self.formula_references.drag else {
+        let Some(drag) = self.formula_references.interaction.drag_mut() else {
             return false;
         };
-        if let Some((range, pointer)) = drag.translate {
-            let moved = range.dragged_from(pointer, end);
+        if let ReferenceOperation::Move { reference, grabbed } = &drag.operation {
+            let moved = reference.range.dragged_from(*grabbed, end);
             if (drag.anchor, drag.end) != (moved.first, moved.last) {
                 drag.anchor = moved.first;
                 drag.end = moved.last;
@@ -317,7 +449,7 @@ impl OfficeView {
     }
 
     pub(super) fn cancel_formula_reference_drag(&mut self) -> bool {
-        self.formula_references.drag.take().is_some()
+        self.formula_references.interaction.finish_drag().is_some()
     }
 
     pub(super) fn formula_drag_endpoint(
@@ -325,23 +457,33 @@ impl OfficeView {
         pointer: Point<Pixels>,
         hit: Option<Cell>,
     ) -> Option<Cell> {
-        let drag = self.formula_references.drag.as_ref()?;
+        let drag = self.formula_references.interaction.drag()?;
         if pointer == drag.pointer_start {
-            return Some(drag.translate.map_or(drag.initial_end, |(_, start)| start));
+            return Some(match &drag.operation {
+                ReferenceOperation::Move { grabbed, .. } => *grabbed,
+                ReferenceOperation::Pick | ReferenceOperation::Resize(_) => drag.initial_end,
+            });
         }
         hit
     }
 
     pub(super) fn formula_reference_drag_cursor(&self) -> Option<CursorStyle> {
-        self.formula_references.drag.as_ref()?.cursor
+        Some(
+            self.formula_references
+                .interaction
+                .drag()?
+                .operation
+                .existing()?
+                .cursor,
+        )
     }
 
     pub(super) fn dragging_formula_reference(&self) -> bool {
-        self.formula_references.drag.is_some()
+        self.formula_references.interaction.drag().is_some()
     }
 
     pub(super) fn insert_formula_reference(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(drag) = self.formula_references.drag.take() else {
+        let Some(drag) = self.formula_references.interaction.finish_drag() else {
             return;
         };
         let Some(name) = self
@@ -351,16 +493,18 @@ impl OfficeView {
             return;
         };
         let range = drag.range();
-        let text = if let Some((syntax, original, previous_range)) = drag.existing {
-            if self.input.read(cx).value().get(drag.replace.clone()) != Some(original.as_str()) {
+        let text = if let Some(reference) = drag.operation.existing() {
+            if self.input.read(cx).value().get(drag.replace.clone())
+                != Some(reference.text.as_str())
+            {
                 cx.notify();
                 return;
             }
-            if range == previous_range {
+            if range == reference.range {
                 cx.notify();
                 return;
             }
-            let Some(text) = syntax.relocate(range.first, range.last) else {
+            let Some(text) = reference.syntax.relocate(range.first, range.last) else {
                 return;
             };
             text
@@ -377,7 +521,7 @@ impl OfficeView {
             input.replace(text.clone(), w, cx);
             input.focus(w, cx);
         });
-        self.formula_references.picked = Some(PickedReference {
+        self.formula_references.interaction = ReferenceInteraction::Picked(PickedReference {
             sheet: drag.sheet,
             anchor: drag.anchor,
             span,
@@ -417,7 +561,7 @@ impl OfficeView {
                 &freshly_parsed
             }
         };
-        let drag = self.formula_references.drag.as_ref();
+        let drag = self.formula_references.interaction.drag();
         let selection = input.selected_range();
         let mut overlays = references
             .iter()
@@ -474,7 +618,8 @@ impl OfficeView {
     }
 
     pub(crate) fn finish_formula_references(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.formula_references).sheet.is_some() {
+        let refs = std::mem::take(&mut self.formula_references);
+        if matches!(refs.viewport, ReferenceViewport::Browsing { .. }) {
             self.show_sheet_grid(self.index, true, w, cx);
         }
     }

@@ -71,6 +71,84 @@ const CELL_TYPES: [(CellKind, &str, &str); 3] = [
 type Position = (usize, u32, u32);
 type SearchResults = Vec<(Position, String)>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SheetSearchKind {
+    Find,
+    Audit,
+}
+
+enum SheetSearchRequest {
+    Find(String),
+    Audit,
+}
+
+impl SheetSearchRequest {
+    fn kind(&self) -> SheetSearchKind {
+        match self {
+            Self::Find(_) => SheetSearchKind::Find,
+            Self::Audit => SheetSearchKind::Audit,
+        }
+    }
+}
+
+enum SheetSearch {
+    Idle,
+    Debouncing(SearchTask),
+    Running(SearchTask),
+    Complete(SearchResults),
+}
+
+struct SearchTask {
+    kind: SheetSearchKind,
+    request: Rc<()>,
+    _task: Task<()>,
+}
+
+impl SheetSearch {
+    fn results(&self) -> &[(Position, String)] {
+        match self {
+            Self::Complete(results) => results,
+            _ => &[],
+        }
+    }
+
+    fn pending_kind(&self) -> Option<SheetSearchKind> {
+        match self {
+            Self::Debouncing(task) | Self::Running(task) => Some(task.kind),
+            _ => None,
+        }
+    }
+
+    fn start(&mut self, request: &Rc<()>) -> bool {
+        match self {
+            Self::Debouncing(task) if Rc::ptr_eq(&task.request, request) => {
+                if let Self::Debouncing(task) = std::mem::replace(self, Self::Idle) {
+                    *self = Self::Running(task);
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    }
+
+    fn cancel(&mut self) {
+        if self.pending_kind().is_some() {
+            *self = Self::Idle;
+        }
+    }
+
+    fn complete(&mut self, request: &Rc<()>, results: SearchResults) -> bool {
+        if matches!(self, Self::Running(task) if Rc::ptr_eq(&task.request, request)) {
+            *self = Self::Complete(results);
+            true
+        } else {
+            false
+        }
+    }
+}
+
 fn selected_sheet_tab_surface(color: Option<Rgba>, edge: Rgba) -> Canvas<()> {
     let paper = rgb(SHEET_BACKGROUND);
     let fill = color.map_or_else(
@@ -164,9 +242,7 @@ pub(crate) struct SheetsChrome {
     pub(super) border_ink: BorderInk,
     pub(super) color_picker: ColorPickerState,
     pub(super) copy_outline: Option<CopyOutline>,
-    search_task: Option<Task<()>>,
-    results: SearchResults,
-    pending: bool,
+    search: SheetSearch,
     focus: bool,
     focus_inspector: bool,
     formula_bar_height: Pixels,
@@ -180,7 +256,11 @@ pub(crate) struct SheetsChrome {
 }
 
 impl SheetsChrome {
-    pub(crate) fn new(window: &mut Window, cx: &mut Context<OfficeView>) -> Self {
+    pub(crate) fn new(
+        window: &mut Window,
+        cx: &mut Context<OfficeView>,
+        surface: Rc<Cell<crate::EditSurface>>,
+    ) -> Self {
         let navigation_query =
             cx.new(|cx| InputState::new(window, cx).placeholder("Find sheets or ranges"));
         let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search sheet tools"));
@@ -213,7 +293,7 @@ impl SheetsChrome {
             }
             InputEvent::Change => cx.notify(),
             InputEvent::PressEnter { .. } if view.sheets.panel == SheetPanel::Find => {
-                if let Some(&(position, _)) = view.sheets.results.first() {
+                if let Some(&(position, _)) = view.sheets.search.results().first() {
                     view.go_to_position(position, window, cx);
                 }
             }
@@ -254,9 +334,7 @@ impl SheetsChrome {
             border_ink: BorderInk::default(),
             color_picker: ColorPickerState::default(),
             copy_outline: None,
-            search_task: None,
-            results: Vec::new(),
-            pending: false,
+            search: SheetSearch::Idle,
             focus: false,
             focus_inspector: false,
             formula_bar_height: FORMULA_BAR_MIN,
@@ -266,7 +344,7 @@ impl SheetsChrome {
             input_wrap: true,
             gridlines: true,
             zoom: 100.,
-            grid: SheetGrid::new(cx),
+            grid: SheetGrid::new(cx, surface),
         }
     }
 
@@ -388,10 +466,10 @@ impl SheetTool {
 
     pub fn enabled(self, view: &OfficeView, cx: &App) -> bool {
         let range = view.selected_range();
-        let editable = !view.busy && !view.draft_changed(cx);
+        let editable = !view.busy() && !view.draft_changed(cx);
         match self {
             Self::Redo => editable && view.history.can_step(true),
-            Self::Copy => !view.busy && range.is_some(),
+            Self::Copy => !view.busy() && range.is_some(),
             Self::Paste | Self::Clear => editable && range.is_some(),
             Self::FormatPainter => editable && !view.sheets.grid.inline_active()
                 && !view.browsing_formula_sheet() && range.is_some_and(CellRange::can_drag),
@@ -412,7 +490,7 @@ impl SheetTool {
         if !Self::MERGE_OPTIONS.contains(&self) && self != Self::AutoSum {
             return None;
         }
-        if view.busy {
+        if view.busy() {
             return Some("Wait for the current change to finish.".into());
         }
         if view.draft_changed(cx) || view.sheets.grid.inline_active() || view.browsing_formula_sheet() {
@@ -545,7 +623,7 @@ impl OfficeView {
             .min_h_0()
             .overflow_hidden()
             .capture_key_down(cx.listener(|view, event: &KeyDownEvent, w, cx| {
-                if !view.busy && view.input.read(cx).focus_handle(cx).is_focused(w) {
+                if !view.busy() && view.input.read(cx).focus_handle(cx).is_focused(w) {
                     match event.keystroke.key.as_str() {
                         "escape" => {
                             view.revert_draft(w, cx);
@@ -1219,7 +1297,7 @@ impl OfficeView {
         window: &Window,
         cx: &Context<Self>,
     ) -> Div {
-        let can_navigate = !self.busy && self.tab_count() > 0;
+        let can_navigate = !self.busy() && self.tab_count() > 0;
         let editable = self.can_edit_selected_cell();
         let inline_active = self.sheets.grid.inline_active();
         let input = self.input.read(cx);
@@ -1654,7 +1732,7 @@ impl OfficeView {
         .justify_start()
         .text_size(px(13.))
         .text_color(c.fg)
-        .enabled(!self.busy)
+        .enabled(!self.busy())
         .when(self.sheets.navigation_highlight == Some(target), |button| {
             button.child(
                 div()
@@ -2059,7 +2137,7 @@ impl OfficeView {
         if let Some(formula) = self.selection.and_then(|target| self.formula(target)) {
             return self.formula_bar(formula, c);
         }
-        let active = matches!(self.selection, Some(Target::Cell(..))) && !self.busy;
+        let active = matches!(self.selection, Some(Target::Cell(..))) && !self.busy();
         col()
             .child(Self::group_caption("Cell type", c))
             .children(CELL_TYPES.into_iter().map(|(kind, label, id)| {
@@ -2067,13 +2145,13 @@ impl OfficeView {
                     id,
                     label,
                     cx.listener(move |view, _, _, cx| {
-                        view.cell_kind = kind;
+                        view.draft.kind = kind;
                         cx.notify();
                     }),
                 )
                 .labeled("", label)
                 .justify_start()
-                .panel_selected(self.cell_kind == kind)
+                .panel_selected(self.draft.kind == kind)
                 .enabled(active)
             }))
             .when(active && self.draft_changed(cx), |panel| {
@@ -2105,24 +2183,25 @@ impl OfficeView {
     fn sheet_results(&self, c: Colors, cx: &Context<Self>) -> Div {
         let audit = self.sheets.panel == SheetPanel::Audit;
         let query = self.sheets.query.read(cx).value();
-        let status = if self.sheets.pending {
-            if audit {
+        let results = self.sheets.search.results();
+        let status = if let Some(kind) = self.sheets.search.pending_kind() {
+            if kind == SheetSearchKind::Audit {
                 "Checking formulas…".to_owned()
             } else {
                 "Searching…".to_owned()
             }
         } else if !audit && query.trim().is_empty() {
             "Search values and formulas across all sheets.".to_owned()
-        } else if self.sheets.results.is_empty() {
+        } else if results.is_empty() {
             if audit {
                 "No formula issues found.".to_owned()
             } else {
                 "No matches.".to_owned()
             }
-        } else if self.sheets.results.len() > MATCH_LIMIT {
+        } else if results.len() > MATCH_LIMIT {
             format!("Showing the first {MATCH_LIMIT} results.")
         } else {
-            format!("{} results", self.sheets.results.len())
+            format!("{} results", results.len())
         };
         col()
             .when(audit, |panel| {
@@ -2150,8 +2229,7 @@ impl OfficeView {
                     .child(status),
             )
             .children(
-                self.sheets
-                    .results
+                results
                     .iter()
                     .take(MATCH_LIMIT)
                     .enumerate()
@@ -2171,7 +2249,7 @@ impl OfficeView {
                         .w_full()
                         .h(px(36.))
                         .justify_start()
-                        .enabled(!self.busy)
+                        .enabled(!self.busy())
                         .child(
                             col().min_w_0().child(div().truncate().child(label)).child(
                                 div()
@@ -2196,7 +2274,7 @@ impl OfficeView {
             .tool_icon("list", "All worksheets")
             .size(px(26.))
             .flex_none()
-            .enabled(!self.busy && !sheet_names.is_empty());
+            .enabled(!self.busy() && !sheet_names.is_empty());
         Popover::new("sheets-picker-popover")
             .anchor(Anchor::BottomLeft)
             .trigger(trigger)
@@ -2400,7 +2478,7 @@ impl OfficeView {
                                         .border_0()
                                         .px(if active { px(20.) } else { px(16.) })
                                         .text_size(px(12.))
-                                        .enabled(!self.busy)
+                                        .enabled(!self.busy())
                                         .focusable(false)
                                         .cursor_default()
                                         .panel_selected(active || grouped)
@@ -2469,7 +2547,7 @@ impl OfficeView {
                         .flex_none()
                         .hover(move |s| s.bg(c.controls.hover))
                         .child(icon("plus", 14.).text_color(c.fg))
-                        .enabled(!self.busy),
+                        .enabled(!self.busy()),
                     ),
             )
             .child(
@@ -2542,7 +2620,7 @@ impl OfficeView {
 
     fn sheet_status_bar(&self, width: Pixels, c: Colors, cx: &Context<Self>) -> Div {
         let formula = self.selection.and_then(|target| self.formula(target));
-        let (label, status_color) = if self.busy {
+        let (label, status_color) = if self.busy() {
             ("Working…".to_owned(), c.muted)
         } else if let Some((false, message)) = self.status.as_ref() {
             (message.clone(), c.muted)
@@ -2857,8 +2935,7 @@ impl OfficeView {
             self.show_inspector = false;
         }
         self.sheets.focus_inspector = false;
-        self.sheets.search_task = None;
-        self.sheets.pending = false;
+        self.sheets.search.cancel();
         self.sheets.grid.focus(w, cx);
         cx.notify();
     }
@@ -2870,9 +2947,7 @@ impl OfficeView {
         }
         self.sheets.focus_inspector = self.sheets.focus;
         self.sheets.panel = panel;
-        self.sheets.search_task = None;
-        self.sheets.results.clear();
-        self.sheets.pending = false;
+        self.sheets.search = SheetSearch::Idle;
         self.sheets.expanded_function = None;
         self.sheets.visible_functions = FUNCTION_PAGE;
         if let Some(label) = panel.search_prompt() {
@@ -2909,29 +2984,40 @@ impl OfficeView {
     }
 
     fn search_workbook(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let audit = self.sheets.panel == SheetPanel::Audit;
-        let query = self.sheets.query.read(cx).value().trim().to_owned();
-        self.sheets.search_task = None;
-        self.sheets.results.clear();
-        self.sheets.pending = false;
+        self.sheets.search = SheetSearch::Idle;
         cx.notify();
         let Some(book) = self.workbook_session().cloned() else {
             return;
         };
-        if query.is_empty() && !audit {
-            return;
-        }
-        self.sheets.pending = true;
-        self.sheets.search_task = Some(cx.spawn_in(w, async move |weak, cx| {
-            if !audit {
+        let request = if self.sheets.panel == SheetPanel::Audit {
+            SheetSearchRequest::Audit
+        } else {
+            let query = self.sheets.query.read(cx).value().trim().to_owned();
+            if query.is_empty() {
+                return;
+            }
+            SheetSearchRequest::Find(query)
+        };
+        let kind = request.kind();
+        let id = Rc::new(());
+        let expected = id.clone();
+        let task = cx.spawn_in(w, async move |weak, cx| {
+            if kind == SheetSearchKind::Find {
                 cx.background_executor()
                     .timer(Duration::from_millis(140))
                     .await;
+                let started = cx.update(|_, cx| {
+                    weak.update(cx, |view, _| view.sheets.search.start(&expected))
+                });
+                if !matches!(started, Ok(Ok(true))) {
+                    return;
+                }
             }
             let results = cx
                 .background_spawn(async move {
-                    if audit {
-                        book.formula_positions()
+                    match request {
+                        SheetSearchRequest::Audit => book
+                            .formula_positions()
                             .filter_map(|pos @ (sheet, row, column)| {
                                 let info = book.cell(sheet, row, column).ok()?;
                                 matches!(
@@ -2941,20 +3027,28 @@ impl OfficeView {
                                 .then(|| (pos, formula_status(info.state).to_owned()))
                             })
                             .take(MATCH_LIMIT + 1)
-                            .collect()
-                    } else {
-                        book.find_cells(&query, MATCH_LIMIT + 1)
+                            .collect(),
+                        SheetSearchRequest::Find(query) => book.find_cells(&query, MATCH_LIMIT + 1),
                     }
                 })
                 .await;
             let _ = cx.update(|_, cx| {
                 weak.update(cx, |view, cx| {
-                    view.sheets.results = results;
-                    view.sheets.pending = false;
-                    cx.notify();
+                    if view.sheets.search.complete(&expected, results) {
+                        cx.notify();
+                    }
                 })
             });
-        }));
+        });
+        let task = SearchTask {
+            kind,
+            request: id,
+            _task: task,
+        };
+        self.sheets.search = match kind {
+            SheetSearchKind::Find => SheetSearch::Debouncing(task),
+            SheetSearchKind::Audit => SheetSearch::Running(task),
+        };
     }
 
     pub(crate) fn refresh_sheet_results(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -3113,6 +3207,34 @@ impl OfficeView {
         let (first_row, first_col) = crate::document::address(first)?;
         let (last_row, last_col) = crate::document::address(last)?;
         Some(((sheet, first_row, first_col), (sheet, last_row, last_col)))
+    }
+}
+
+#[cfg(test)]
+mod search_state_tests {
+    use super::{Rc, SearchTask, SheetSearch, SheetSearchKind, Task};
+
+    #[test]
+    fn sheet_search_rejects_an_older_find_after_restart() {
+        let waiting = |request: &Rc<()>| {
+            SheetSearch::Debouncing(SearchTask {
+                kind: SheetSearchKind::Find,
+                request: request.clone(),
+                _task: Task::ready(()),
+            })
+        };
+        let obsolete = Rc::new(());
+        let current = Rc::new(());
+        let mut search = waiting(&obsolete);
+        assert!(search.start(&obsolete));
+        search = waiting(&current);
+        assert!(!search.start(&obsolete));
+        assert!(!search.complete(&current, Vec::new()));
+        assert!(search.start(&current));
+        assert!(!search.complete(&obsolete, vec![((0, 0, 0), "obsolete".into())]));
+        assert!(search.complete(&current, vec![((0, 1, 0), "current".into())]));
+        search.cancel();
+        assert_eq!(search.results(), &[((0, 1, 0), "current".into())]);
     }
 }
 

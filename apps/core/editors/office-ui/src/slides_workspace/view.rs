@@ -9,7 +9,7 @@ use crate::{
     slide_canvas::{self, CanvasAction},
 };
 
-use super::{SlideCommand, SlideExport};
+use super::{FullscreenOrigin, LayoutPicker, NotesVisibility, SlideCommand, SlideExport};
 
 #[derive(Clone)]
 struct SlideDrag(usize);
@@ -70,7 +70,7 @@ impl OfficeView {
             cx.listener(move |view, _, window, cx| action(view, window, cx)),
         )
         .tool_icon(icon, label)
-        .enabled(!self.busy && self.opened.is_some())
+        .enabled(!self.busy() && self.opened.is_some())
     }
 
     pub(crate) fn slide_find_panel(&self, colors: Colors, cx: &Context<Self>) -> Option<Div> {
@@ -114,12 +114,12 @@ impl OfficeView {
                 |view, _, cx| {
                     view.show_inspector = true;
                     view.show_all_tools = true;
-                    view.slides.layout_open = Some(false);
+                    view.slides.layout_picker = LayoutPicker::ChangeLayout;
                     cx.notify();
                 },
             ),
         ));
-        if self.slides.notes_visible {
+        if self.slides.notes.visible() {
             tools.push((
                 "Hide Notes",
                 self.slide_tool(
@@ -231,7 +231,7 @@ impl OfficeView {
         self.slides.show_sorter
     }
     pub(crate) fn slides_playing(&self) -> bool {
-        self.slides.playing
+        self.slides.playback.playing()
     }
 
     fn slide_card(
@@ -255,7 +255,7 @@ impl OfficeView {
             Some(DraftValue::Boolean(hidden)) => *hidden,
             _ => slide.hidden,
         };
-        let thumb = self.slides.previews.get(&index);
+        let thumb = self.slides.thumbnails.layout(index);
         let staged_title = thumb
             .and_then(|layout| layout.shapes.iter().find(|shape| shape.is_title))
             .and_then(|shape| shape.paragraphs.first())
@@ -348,7 +348,7 @@ impl OfficeView {
             .tool_icon("ellipsis", "Slide actions")
             .size(px(23.))
             .outline()
-            .enabled(!self.busy);
+            .enabled(!self.busy());
         let entries = [
             (
                 "Duplicate Slide",
@@ -420,7 +420,7 @@ impl OfficeView {
                                         cx.notify();
                                     }),
                                 )
-                                .enabled(enabled && !self.busy)
+                                .enabled(enabled && !self.busy())
                                 .labeled("", label)
                                 .justify_start()
                             },
@@ -464,7 +464,7 @@ impl OfficeView {
             label,
             |_, _, _| {},
         )
-        .enabled(!self.busy);
+        .enabled(!self.busy());
         let trigger = if compact {
             trigger.tool_icon(icon, label)
         } else {
@@ -489,7 +489,7 @@ impl OfficeView {
                     ("slides-layout-choice", index as u64),
                     label.clone(),
                     cx.listener(move |view, _, window, cx| {
-                        view.slides.layout_open = None;
+                        view.slides.layout_picker = LayoutPicker::Closed;
                         let part = part.clone();
                         view.slide_command(
                             if add {
@@ -540,11 +540,16 @@ impl OfficeView {
                         .child(div().max_w(px(120.)).truncate().text_xs().child(label)),
                 )
             });
+        let picker = if add {
+            LayoutPicker::AddSlide
+        } else {
+            LayoutPicker::ChangeLayout
+        };
         Popover::new(("slides-layout-menu", u64::from(add)))
             .trigger(trigger)
-            .open(self.slides.layout_open == Some(add))
+            .open(self.slides.layout_picker == picker)
             .on_open_change(cx.listener(move |view, open: &bool, _, cx| {
-                view.slides.layout_open = open.then_some(add);
+                view.slides.layout_picker.set_open(picker, *open);
                 cx.notify();
             }))
             .child(
@@ -560,7 +565,7 @@ impl OfficeView {
                                 "Use current layout",
                                 cx,
                                 |view, window, cx| {
-                                    view.slides.layout_open = None;
+                                    view.slides.layout_picker = LayoutPicker::Closed;
                                     view.slide_command(
                                         SlideCommand::Add {
                                             after: view.index,
@@ -732,7 +737,7 @@ impl OfficeView {
         };
         let selected = self.selected_slide_shape();
         let current = selected.map(|shape| shape.id);
-        let editable = selected.is_some_and(|shape| shape.editable) && !self.busy;
+        let editable = selected.is_some_and(|shape| shape.editable) && !self.busy();
         let index = current.and_then(|id| layout.shapes.iter().position(|shape| shape.id == id));
         let layers = layout
             .shapes
@@ -833,7 +838,7 @@ impl OfficeView {
                                 } else {
                                     index > 0
                                 }
-                            }) && !self.busy,
+                            }) && !self.busy(),
                         )
                     })),
             )
@@ -955,12 +960,12 @@ impl OfficeView {
         let Some(layout) = self.slide_layout() else {
             return col().flex_1().p_4().child("There are no slides to edit.");
         };
-        let show = self.slides.playing;
+        let show = self.slides.playback.playing();
         let width = (f32::from(viewport.width) - if show { 0. } else { 34. }) * self.slides.zoom;
         let height = (f32::from(viewport.height)
             - if show {
                 34.
-            } else if self.slides.notes_visible {
+            } else if self.slides.notes.visible() {
                 232.
             } else {
                 145.
@@ -970,12 +975,11 @@ impl OfficeView {
         let weak = cx.weak_entity();
         let canvas = if show {
             self.slides
-                .show_image
-                .as_ref()
-                .filter(|(index, _)| *index == self.index)
+                .playback
+                .image(self.index)
                 .map_or_else(
                     || slide_canvas::thumbnail(layout, width, height, colors),
-                    |(_, image)| {
+                    |image| {
                         let scale = (width / layout.size.width_emu as f32)
                             .min(height / layout.size.height_emu as f32);
                         div().flex_none().child(
@@ -1015,7 +1019,7 @@ impl OfficeView {
                     .justify_center()
                     .child(canvas),
             )
-            .when(!show && self.slides.notes_visible, |area| {
+            .when(!show && self.slides.notes.visible(), |area| {
                 area.child(
                     col()
                         .flex_none()
@@ -1040,7 +1044,7 @@ impl OfficeView {
                                         cx,
                                         |view, window, cx| view.apply_slide_notes(window, cx),
                                     )
-                                    .enabled(self.slide_notes_changed(cx) && !self.busy),
+                                    .enabled(self.slide_notes_changed(cx) && !self.busy()),
                                 )
                                 .child(self.slide_tool(
                                     "slides-close-notes",
@@ -1051,10 +1055,10 @@ impl OfficeView {
                                 )),
                         )
                         .child(
-                            Textarea::new(&self.slides.notes)
+                            Textarea::new(&self.slides.notes.input)
                                 .aria_label("Speaker Notes")
                                 .h(px(64.))
-                                .disabled(self.busy || !self.slides.notes_ready),
+                                .disabled(self.busy() || !self.slides.notes.ready()),
                         ),
                 )
             })
@@ -1066,8 +1070,12 @@ impl OfficeView {
             return;
         }
         self.slides.show_sorter = false;
-        self.slides.notes_visible = !self.slides.notes_visible;
-        if self.slides.notes_visible {
+        self.slides.notes.visibility = if self.slides.notes.visible() {
+            NotesVisibility::Hidden
+        } else {
+            NotesVisibility::Visible
+        };
+        if self.slides.notes.visible() {
             self.clear_slide_notes(window, cx);
             self.refresh_slide_thumbnails(window, cx);
         }
@@ -1090,9 +1098,9 @@ impl OfficeView {
             cx.notify();
             return;
         };
-        self.slides.playing = true;
+        self.slides.playback.start();
         if !window.is_fullscreen() {
-            self.slides.presentation_fullscreen = true;
+            self.slides.presentation_fullscreen = FullscreenOrigin::EnteredForPlayback;
             window.toggle_fullscreen();
         }
         self.slides.show_sorter = false;
@@ -1128,13 +1136,13 @@ impl OfficeView {
     ) {
         if self.embedded
             && event.keystroke.key == "escape"
-            && (self.slides.playing || self.slides.inline.is_some() || self.slides.show_find)
+            && (self.slides.playback.playing() || self.slides.inline.is_some() || self.slides.show_find)
         {
             self.cancel_slide_edit(window, cx);
             cx.stop_propagation();
             return;
         }
-        if !self.slides.playing {
+        if !self.slides.playback.playing() {
             return;
         }
         let next = match event.keystroke.key.as_str() {
@@ -1155,7 +1163,7 @@ impl OfficeView {
         cx: &Context<Self>,
     ) -> Div {
         let total = self.tab_count();
-        let playing = self.slides.playing;
+        let playing = self.slides.playback.playing();
         row()
             .h(px(35.))
             .flex_none()
@@ -1171,7 +1179,7 @@ impl OfficeView {
                     "Previous slide",
                     cx,
                     |view, window, cx| {
-                        let previous = if view.slides.playing {
+                        let previous = if view.slides.playback.playing() {
                             view.visible_slide_at((0..view.index).rev())
                         } else {
                             view.index.checked_sub(1)
@@ -1181,7 +1189,7 @@ impl OfficeView {
                         }
                     },
                 )
-                .enabled(!self.busy && self.index > 0),
+                .enabled(!self.busy() && self.index > 0),
             )
             .child(
                 div()
@@ -1200,7 +1208,7 @@ impl OfficeView {
                     "Next slide",
                     cx,
                     |view, window, cx| {
-                        let next = if view.slides.playing {
+                        let next = if view.slides.playback.playing() {
                             view.visible_slide_at(view.index + 1..)
                         } else {
                             Some(view.index + 1)
@@ -1210,7 +1218,7 @@ impl OfficeView {
                         }
                     },
                 )
-                .enabled(!self.busy && self.index + 1 < total),
+                .enabled(!self.busy() && self.index + 1 < total),
             )
             .child(spacer())
             .when(playing, |bar| {
@@ -1232,7 +1240,7 @@ impl OfficeView {
                         view.toggle_slide_notes(window, cx)
                     })
                     .when(!compact, |button| button.w_auto().labeled("", "Notes"))
-                    .panel_selected(self.slides.notes_visible),
+                    .panel_selected(self.slides.notes.visible()),
                 )
                 .child(
                     self.slide_tool(
@@ -1298,7 +1306,7 @@ impl OfficeView {
             .selected_slide_shape()
             .and_then(|shape| shape.paragraphs.first());
         let run = paragraph.and_then(|p| p.runs.first());
-        let enabled = run.is_some() && !self.busy && self.slides.inline.is_none();
+        let enabled = run.is_some() && !self.busy() && self.slides.inline.is_none();
         let font = run.and_then(|run| run.font.as_deref()).unwrap_or("Font");
         let size = run.map_or_else(
             || "Size".into(),

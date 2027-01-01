@@ -18,6 +18,7 @@ use gpui::{prelude::*, *};
 use gpui_component::{WindowExt as _, input::{InputEvent, TextareaState}};
 use history::{Entry, History};
 use std::{
+    cell::Cell,
     collections::BTreeMap,
     path::{Path, PathBuf},
     rc::Rc,
@@ -194,23 +195,70 @@ pub struct OfficeView {
     show_inspector: bool,
     show_all_tools: bool,
     sheets: render::SheetsChrome,
-    sheet_comment: Option<render::SheetCommentCard>,
-    sheet_comment_close: Option<Task<()>>,
+    sheet_comment: Option<render::ActiveSheetComment>,
     sheet_views: BTreeMap<usize, SheetViewState>,
     formula_references: render::FormulaReferences,
     slides: slides_workspace::SlidesChrome,
     selection: Option<Target>,
     input: Entity<TextareaState>,
     go_to: Entity<InputState>,
-    baseline: GridCell,
-    cell_kind: CellKind,
-    busy: bool,
-    closing: bool,
+    draft: DraftEdit,
+    activity: Activity,
+    close_prompt: ClosePrompt,
     status: Option<(bool, String)>,
     output: Option<PathBuf>,
     embedded: bool,
     document_strip: Option<Div>,
     open_workbook_tab: Option<OpenWorkbookTab>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) enum EditSurface {
+    #[default]
+    Panel,
+    Grid,
+}
+
+#[derive(Default)]
+struct DraftEdit {
+    baseline: GridCell,
+    kind: CellKind,
+    surface: Rc<Cell<EditSurface>>,
+}
+
+enum DraftStatus {
+    Unchanged,
+    Changed { value: SharedString, kind: CellKind },
+}
+
+impl DraftEdit {
+    fn status(&self, value: SharedString) -> DraftStatus {
+        if self.kind == self.baseline.kind && value.as_str() == self.baseline.text {
+            DraftStatus::Unchanged
+        } else {
+            DraftStatus::Changed {
+                value,
+                kind: self.kind,
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Activity {
+    Idle,
+    Opening,
+    Editing,
+    ChoosingSavePath,
+    Saving,
+    ChoosingExportPath,
+    ChoosingPicture,
+    OpeningTransferDestination,
+}
+
+enum ClosePrompt {
+    None,
+    ConfirmingDiscard,
 }
 
 #[derive(Clone, Copy)]
@@ -281,12 +329,16 @@ impl OfficeView {
         self.output.as_deref().or(self.source.path.as_deref())
     }
 
+    fn busy(&self) -> bool {
+        !matches!(self.activity, Activity::Idle)
+    }
+
     pub fn tab_dirty(&self, cx: &App) -> bool {
         self.history.dirty() || self.draft_changed(cx) || self.slide_notes_changed(cx)
     }
 
     pub fn tab_busy(&self) -> bool {
-        self.busy && self.opened.is_some()
+        self.busy() && self.opened.is_some()
     }
 
     pub fn set_document_strip(&mut self, strip: Div) {
@@ -387,7 +439,8 @@ impl OfficeView {
         })
         .detach();
         let go_to = cx.new(|cx| InputState::new(window, cx).placeholder("Cell, e.g. D24"));
-        let sheets = render::SheetsChrome::new(window, cx);
+        let draft = DraftEdit::default();
+        let sheets = render::SheetsChrome::new(window, cx, draft.surface.clone());
         let slides = slides_workspace::SlidesChrome::new(window, cx);
         cx.subscribe_in(&go_to, window, |view, _, event, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
@@ -411,17 +464,15 @@ impl OfficeView {
             show_all_tools: false,
             sheets,
             sheet_comment: None,
-            sheet_comment_close: None,
             sheet_views: BTreeMap::new(),
             formula_references: render::FormulaReferences::default(),
             slides,
             selection: None,
             input,
             go_to,
-            baseline: GridCell::default(),
-            cell_kind: CellKind::default(),
-            busy: false,
-            closing: false,
+            draft,
+            activity: Activity::Idle,
+            close_prompt: ClosePrompt::None,
             status: None,
             output: None,
             embedded,
@@ -431,11 +482,15 @@ impl OfficeView {
         if let Some(prepared) = prepared {
             view.opened(prepared, window, cx);
         } else {
-            view.run(
+            view.run_with_result(
+                Activity::Opening,
                 window,
                 cx,
                 move || source.load(),
-                |view, loaded, window, cx| view.opened(loaded, window, cx),
+                |view, result, window, cx| match result {
+                    Ok(loaded) => view.opened(loaded, window, cx),
+                    Err(error) => view.status = Some((true, error.to_string())),
+                },
             );
         }
         view.start_recovery(window, cx);
@@ -492,7 +547,7 @@ impl OfficeView {
         if let Some(target) = first_cell {
             self.select(target, window, cx);
             if let Some((draft, kind)) = draft {
-                self.cell_kind = kind.into();
+                self.draft.kind = kind.into();
                 self.input
                     .update(cx, |input, cx| input.set_value(draft, window, cx));
                 self.restore_slide_input(target, inline_shape, window, cx);
@@ -514,40 +569,49 @@ impl OfficeView {
     }
 
     fn start_recovery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.recovery.timer = None;
+        self.recovery.disable_worker();
         let Some(config) = cx.try_global::<recovery::Config>().cloned() else {
             return;
         };
         let Some(folder) = config.folder.filter(|_| config.minutes != 0) else {
-            self.recovery.last = None;
+            self.recovery.clear();
             return;
         };
         let interval = Duration::from_secs(60 * u64::from(config.minutes));
-        self.recovery.timer = Some(cx.spawn_in(window, async move |view, cx| {
+        let identity = Rc::new(());
+        let running = identity.clone();
+        let task = cx.spawn_in(window, async move |view, cx| {
             loop {
                 cx.background_executor().timer(interval).await;
-                let Ok(job) = view.update(cx, |view, cx| {
-                    let stamp = view.recovery_stamp(cx)?;
-                    if view.recovery.last.as_ref().is_some_and(|(last, path)| {
-                        *last == stamp && path.parent() == Some(folder.as_path())
-                    }) {
-                        return None;
+                let Ok((waiting, job)) = view.update(cx, |view, cx| {
+                    if !view.recovery.waiting(&running) {
+                        return (false, None);
                     }
-                    let opened = view.opened.as_ref()?;
-                    Some((
-                        stamp,
-                        opened.bytes.clone(),
-                        opened.edits.clone(),
-                        view.source.clone(),
-                    ))
+                    let job = view.recovery_stamp(cx).and_then(|stamp| {
+                        if view.recovery.has_copy(&stamp, &folder) {
+                            return None;
+                        }
+                        let opened = view.opened.as_ref()?;
+                        let snapshot = (
+                            stamp.view.clone(),
+                            opened.bytes.clone(),
+                            opened.edits.clone(),
+                            view.source.clone(),
+                        );
+                        view.recovery.begin_write(&running, stamp);
+                        Some(snapshot)
+                    });
+                    (true, job)
                 }) else {
                     break;
                 };
-                let Some((stamp, bytes, edits, source)) = job else {
+                if !waiting {
+                    break;
+                }
+                let Some((state, bytes, edits, source)) = job else {
                     continue;
                 };
                 let target = folder.clone();
-                let state = stamp.view.clone();
                 let result = cx
                     .background_spawn(async move {
                         let manifest = recovery::Manifest {
@@ -556,38 +620,43 @@ impl OfficeView {
                             view: state,
                             edits: edits.draft(),
                         };
-                        if let Edits::Workbook(book) = &edits && book.has_layout_edits() {
-                            recovery::Pending::write(&target, &book.save_recovery_base()?, &manifest)
+                        if let Edits::Workbook(book) = &edits
+                            && book.has_layout_edits()
+                        {
+                            recovery::Pending::write(
+                                &target,
+                                &book.save_recovery_base()?,
+                                &manifest,
+                            )
                         } else {
-                            recovery::Pending::write(&target, edits.recovery_base(&bytes), &manifest)
+                            recovery::Pending::write(
+                                &target,
+                                edits.recovery_base(&bytes),
+                                &manifest,
+                            )
                         }
                     })
                     .await;
                 let _ = view.update(cx, |view, cx| {
-                    if view.recovery_stamp(cx).is_some_and(|now| now == stamp) {
-                        match result.and_then(recovery::Pending::publish) {
-                            Ok(path) => view.recovery.last = Some((stamp, path)),
-                            Err(error) => {
-                                view.status = Some((
-                                    true,
-                                    format!("Could not write the Office recovery file. {error}"),
-                                ));
-                                cx.notify();
-                            }
-                        }
+                    let current = view.recovery_stamp(cx);
+                    if let Err(error) = view.recovery.finish_write(&running, result, current) {
+                        view.status = Some((
+                            true,
+                            format!("Could not write the Office recovery file. {error}"),
+                        ));
+                        cx.notify();
                     }
                 });
             }
-        }));
+        });
+        self.recovery.start_worker(identity, task);
     }
 
     fn recovery_stamp(&self, cx: &App) -> Option<recovery::Stamp> {
-        let draft = self.draft_changed(cx).then(|| {
-            (
-                self.input.read(cx).value().to_string(),
-                self.cell_kind.into(),
-            )
-        });
+        let draft = match self.draft_status(cx) {
+            DraftStatus::Unchanged => None,
+            DraftStatus::Changed { value, kind } => Some((value.to_string(), kind.into())),
+        };
         let notes_draft = self.pending_slide_notes(cx);
         if !self.history.dirty() && draft.is_none() && notes_draft.is_none() {
             return None;
@@ -610,17 +679,17 @@ impl OfficeView {
     }
 
     fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.busy && self.opened.is_some() {
+        if self.busy() && self.opened.is_some() {
             return false;
         }
         if !self.tab_dirty(cx) {
-            self.recovery.last = None;
+            self.recovery.clear();
             return true;
         }
-        if self.closing {
+        if matches!(self.close_prompt, ClosePrompt::ConfirmingDiscard) {
             return false;
         }
-        self.closing = true;
+        self.close_prompt = ClosePrompt::ConfirmingDiscard;
         let prompt = window.prompt(
             PromptLevel::Warning,
             "Discard unsaved changes?",
@@ -637,7 +706,7 @@ impl OfficeView {
                 .is_ok_and(|choice| choice == 1 || (cfg!(target_os = "macos") && choice == 1001));
             let _ = cx.update(|window, cx| {
                 weak.update(cx, |view, cx| {
-                    view.closing = false;
+                    view.close_prompt = ClosePrompt::None;
                     if discard {
                         view.recovery = recovery::Recovery::default();
                         window.remove_window();
@@ -658,6 +727,7 @@ impl OfficeView {
         on_success: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
     ) {
         self.run_with_result(
+            Activity::Editing,
             window,
             cx,
             work,
@@ -670,12 +740,13 @@ impl OfficeView {
 
     fn run_with_result<T: Send + 'static>(
         &mut self,
+        activity: Activity,
         window: &mut Window,
         cx: &mut Context<Self>,
         work: impl FnOnce() -> Result<T> + Send + 'static,
         finished: impl FnOnce(&mut Self, Result<T>, &mut Window, &mut Context<Self>) + 'static,
     ) {
-        self.busy = true;
+        self.activity = activity;
         self.status = None;
         cx.notify();
         let work = cx.background_spawn(async move { work() });
@@ -683,7 +754,7 @@ impl OfficeView {
             let outcome = work.await;
             let _ = cx.update(|window, cx| {
                 weak.update(cx, |view, cx| {
-                    view.busy = false;
+                    view.activity = Activity::Idle;
                     finished(view, outcome, window, cx);
                     cx.notify();
                 })
@@ -692,13 +763,16 @@ impl OfficeView {
         .detach();
     }
 
+    fn draft_status(&self, cx: &App) -> DraftStatus {
+        self.draft.status(self.input.read(cx).value())
+    }
+
     fn draft_changed(&self, cx: &App) -> bool {
-        self.cell_kind != self.baseline.kind
-            || self.input.read(cx).value().as_str() != self.baseline.text
+        matches!(self.draft_status(cx), DraftStatus::Changed { .. })
     }
 
     fn allow_navigation(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.busy {
+        if self.busy() {
             return false;
         }
         if self.draft_changed(cx) || self.browsing_formula_sheet() {
@@ -746,20 +820,20 @@ impl OfficeView {
                 )
             });
         }
-        self.baseline = self.edit_value(target).unwrap_or_default();
+        self.draft.baseline = self.edit_value(target).unwrap_or_default();
         self.revert_draft(window, cx);
     }
 
     fn revert_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_formula_references(window, cx);
         self.sheets.grid.finish_edit();
-        self.cell_kind = self.baseline.kind;
+        self.draft.kind = self.draft.baseline.kind;
         self.input.update(cx, |input, cx| {
-            input.set_value(self.baseline.text.clone(), window, cx)
+            input.set_value(self.draft.baseline.text.clone(), window, cx)
         });
         self.status = None;
         if !self.history.dirty() {
-            self.recovery.last = None;
+            self.recovery.clear();
         }
         cx.notify();
     }
@@ -821,7 +895,7 @@ impl OfficeView {
         let Some(Target::Cell(sheet, row, column)) = self.selection else {
             return false;
         };
-        !self.busy
+        !self.busy()
             && self
                 .workbook_session()
                 .is_some_and(|book| book.can_edit_cell(sheet, row, column))
@@ -994,8 +1068,8 @@ impl OfficeView {
         self.sheet_comment = None;
         self.selection = None;
         self.sheets.grid.set_selection_end(None);
-        self.baseline = GridCell::default();
-        self.cell_kind = CellKind::default();
+        self.draft.baseline = GridCell::default();
+        self.draft.kind = CellKind::default();
         self.input
             .update(cx, |field, cx| field.set_value("", window, cx));
     }
@@ -1027,22 +1101,22 @@ impl OfficeView {
         cx: &mut Context<Self>,
     ) {
         self.finish_formula_references(window, cx);
-        if !self.draft_changed(cx) {
+        let DraftStatus::Changed { value, kind } = self.draft_status(cx) else {
             self.sheets.grid.finish_edit();
             cx.notify();
             return;
-        }
+        };
         let Some(target) = self.selection else {
             return;
         };
-        let text = self.input.read(cx).value().to_string();
+        let text = value.to_string();
         let value = match target {
             Target::Cell(..) if !self.can_edit_selected_cell() => return,
             Target::Cell(..) if self.selected_cell_uses_text_format() => {
                 let text = text.strip_prefix('\'').unwrap_or(&text);
                 if text.is_empty() { DraftValue::Blank } else { DraftValue::Text(text.to_owned()) }
             }
-            Target::Cell(..) => match DraftValue::parse_cell_editor(text, self.cell_kind) {
+            Target::Cell(..) => match DraftValue::parse_cell_editor(text, kind) {
                 Ok(value) => value,
                 Err(error) => {
                     self.status = Some((true, error.to_string()));
@@ -1090,7 +1164,7 @@ impl OfficeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy {
+        if self.busy() {
             return;
         }
         let Some(opened) = self.opened.as_ref() else {
@@ -1255,7 +1329,7 @@ impl OfficeView {
                     view.sync_slide_geometry(window, cx);
                     view.refresh_slide_thumbnails(window, cx);
                     if !view.history.dirty() {
-                        view.recovery.last = None;
+                        view.recovery.clear();
                     }
                     view.status = Some((false, message.to_owned()));
                 }
@@ -1269,7 +1343,7 @@ impl OfficeView {
             if current.is_none() && matches!(target, Target::TextBox(..)) {
                 self.clear_selection(window, cx);
             } else {
-                self.baseline = current.unwrap_or_default();
+                self.draft.baseline = current.unwrap_or_default();
                 self.revert_draft(window, cx);
             }
         }
@@ -1394,14 +1468,14 @@ impl OfficeView {
             .and_then(Path::parent)
             .unwrap_or(Path::new("."));
         let dialog = desktop_shell::file_picker::save(window, cx, directory, &source.save_name());
-        self.busy = true;
+        self.activity = Activity::ChoosingSavePath;
         self.status = None;
         cx.notify();
         cx.spawn_in(window, async move |weak, cx| {
             let selected = dialog.await;
             let _ = cx.update(|window, cx| {
                 weak.update(cx, |view, cx| {
-                    view.busy = false;
+                    view.activity = Activity::Idle;
                     let path = match selected {
                         Ok(Some(path)) => path,
                         Ok(None) => {
@@ -1417,6 +1491,7 @@ impl OfficeView {
                         }
                     };
                     view.run_with_result(
+                        Activity::Saving,
                         window,
                         cx,
                         move || {
@@ -1430,7 +1505,7 @@ impl OfficeView {
                         |view, result, window, cx| match result {
                             Ok(output) => {
                                 view.history.mark_saved();
-                                view.recovery.last = None;
+                                view.recovery.clear();
                                 view.status = Some((false, format!("Saved {}", output.display())));
                                 view.output = Some(output.clone());
                                 done(Some(output), window, cx);
@@ -2099,21 +2174,21 @@ mod tests {
         visual.run_until_parked();
         visual.update(|window, cx| {
             editor.update(cx, |view, cx| {
-                assert_eq!(view.cell_kind, CellKind::Number);
+                assert_eq!(view.draft.kind, CellKind::Number);
                 assert!(!view.draft_changed(cx));
                 view.apply_input(window, cx);
-                assert!(!view.busy && !view.history.dirty());
-                view.cell_kind = CellKind::Text;
+                assert!(!view.busy() && !view.history.dirty());
+                view.draft.kind = CellKind::Text;
                 assert!(view.draft_changed(cx));
                 view.select(Target::Cell(0, 0, 1), window, cx);
                 assert_eq!(view.selection, Some(Target::Cell(0, 0, 0)));
                 view.revert_draft(window, cx);
-                assert_eq!(view.cell_kind, CellKind::Number);
+                assert_eq!(view.draft.kind, CellKind::Number);
                 view.select(Target::Cell(0, 0, 1), window, cx);
-                assert_eq!(view.cell_kind, CellKind::Boolean);
+                assert_eq!(view.draft.kind, CellKind::Boolean);
                 view.select(Target::Cell(0, 0, 2), window, cx);
-                assert_eq!(view.cell_kind, CellKind::Text);
-                view.cell_kind = CellKind::Number;
+                assert_eq!(view.draft.kind, CellKind::Text);
+                view.draft.kind = CellKind::Number;
                 view.apply_input(window, cx);
             })
         });
@@ -2173,7 +2248,7 @@ mod tests {
         view.run_until_parked();
         view.update(|w, cx| {
             editor.update(cx, |view, cx| {
-                view.cell_kind = CellKind::Number;
+                view.draft.kind = CellKind::Number;
                 view.input
                     .update(cx, |input, cx| input.set_value("17", w, cx));
                 view.apply_input(w, cx);
@@ -2198,10 +2273,8 @@ mod tests {
             editor
                 .read(cx)
                 .recovery
-                .last
-                .as_ref()
+                .published_path()
                 .unwrap()
-                .1
                 .to_path_buf()
         });
         let restored = Source {
@@ -2281,10 +2354,8 @@ mod tests {
             editor
                 .read(cx)
                 .recovery
-                .last
-                .as_ref()
+                .published_path()
                 .unwrap()
-                .1
                 .to_path_buf()
         });
         let loaded = Source {

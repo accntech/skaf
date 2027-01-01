@@ -1,7 +1,7 @@
 mod view;
 
 use std::path::Path;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, rc::Rc, sync::Arc};
 
 use anyhow::{Result, anyhow};
 use gpui::{prelude::*, *};
@@ -12,7 +12,7 @@ use skaf_slides_engine::{
 use ui::InputState;
 
 use crate::{
-    OfficeView,
+    Activity, OfficeView,
     document::{self, Projection, Target},
     slide_canvas::CanvasAction,
 };
@@ -35,30 +35,244 @@ fn new_object_bounds(layout: &SlideLayout) -> ShapeBounds {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LayoutPicker {
+    Closed,
+    AddSlide,
+    ChangeLayout,
+}
+
+impl LayoutPicker {
+    fn set_open(&mut self, picker: Self, open: bool) {
+        if open {
+            *self = picker;
+        } else if *self == picker {
+            *self = Self::Closed;
+        }
+    }
+}
+
+#[cfg(test)]
+mod layout_picker_tests {
+    use super::LayoutPicker;
+
+    #[test]
+    fn closing_an_inactive_layout_picker_preserves_the_active_picker() {
+        let mut picker = LayoutPicker::Closed;
+        picker.set_open(LayoutPicker::AddSlide, true);
+        picker.set_open(LayoutPicker::ChangeLayout, true);
+        picker.set_open(LayoutPicker::AddSlide, false);
+        assert!(picker == LayoutPicker::ChangeLayout);
+        picker.set_open(LayoutPicker::ChangeLayout, false);
+        assert!(picker == LayoutPicker::Closed);
+    }
+}
+
 pub(crate) struct SlidesChrome {
     pub(crate) inline: Option<u32>,
     bounds: [Entity<InputState>; 4],
-    previews: BTreeMap<usize, SlideLayout>,
-    preview_task: Option<Task<()>>,
+    thumbnails: Thumbnails,
     menu_slide: Option<usize>,
     format_menu: Option<&'static str>,
-    layout_open: Option<bool>,
+    layout_picker: LayoutPicker,
     layouts: Vec<skaf_slides_engine::SlideLayoutChoice>,
-    notes: Entity<TextareaState>,
-    notes_baseline: String,
-    notes_ready: bool,
-    notes_recovered: Option<String>,
-    notes_visible: bool,
+    notes: SpeakerNotes,
     show_sorter: bool,
     pub(crate) show_find: bool,
     show_text_list: bool,
     query: Entity<InputState>,
-    playing: bool,
-    presentation_fullscreen: bool,
-    show_render: Option<Task<()>>,
-    show_document: Option<(u64, Arc<DeckCraftPreview>)>,
-    show_image: Option<(usize, Arc<Image>)>,
+    playback: Playback,
+    presentation_fullscreen: FullscreenOrigin,
     pub(crate) zoom: f32,
+}
+
+#[derive(Clone)]
+struct ThumbnailRequest {
+    index: usize,
+    revision: u64,
+    identity: Rc<()>,
+}
+
+enum Thumbnails {
+    Empty,
+    Loading {
+        request: ThumbnailRequest,
+        layouts: BTreeMap<usize, SlideLayout>,
+        _task: Task<()>,
+    },
+    Loaded(BTreeMap<usize, SlideLayout>),
+}
+
+impl Thumbnails {
+    fn layout(&self, index: usize) -> Option<&SlideLayout> {
+        match self {
+            Self::Empty => None,
+            Self::Loading { layouts, .. } | Self::Loaded(layouts) => layouts.get(&index),
+        }
+    }
+
+    fn finish(
+        &mut self,
+        expected: &ThumbnailRequest,
+        index: usize,
+        revision: u64,
+        rendered: BTreeMap<usize, SlideLayout>,
+    ) -> bool {
+        let Self::Loading {
+            request, layouts, ..
+        } = self
+        else {
+            return false;
+        };
+        if !Rc::ptr_eq(&request.identity, &expected.identity) {
+            return false;
+        }
+        let current = expected.index == index && expected.revision == revision;
+        let mut layouts = std::mem::take(layouts);
+        if current {
+            layouts.extend(rendered);
+        }
+        *self = Self::Loaded(layouts);
+        current
+    }
+}
+
+#[cfg(test)]
+mod thumbnail_tests {
+    use super::{ThumbnailRequest, Thumbnails};
+    use gpui::Task;
+    use skaf_slides_engine::{SlideLayout, SlideSize};
+    use std::{collections::BTreeMap, rc::Rc};
+
+    #[test]
+    fn replaced_or_outdated_thumbnail_requests_cannot_publish() {
+        let old = ThumbnailRequest {
+            index: 0,
+            revision: 1,
+            identity: Rc::new(()),
+        };
+        let current = ThumbnailRequest {
+            identity: Rc::new(()),
+            ..old.clone()
+        };
+        let layout = SlideLayout {
+            size: SlideSize {
+                width_emu: 1000,
+                height_emu: 1000,
+            },
+            background: 0,
+            shapes: vec![],
+            approximate: false,
+        };
+        let mut thumbnails = Thumbnails::Loading {
+            request: current.clone(),
+            layouts: BTreeMap::from([(0, layout.clone())]),
+            _task: Task::ready(()),
+        };
+        assert!(!thumbnails.finish(&old, 0, 1, BTreeMap::from([(1, layout.clone())])));
+        assert!(matches!(thumbnails, Thumbnails::Loading { .. }));
+        assert!(thumbnails.layout(0).is_some());
+        assert!(thumbnails.layout(1).is_none());
+
+        assert!(!thumbnails.finish(&current, 0, 2, BTreeMap::from([(1, layout)])));
+        assert!(matches!(thumbnails, Thumbnails::Loaded(_)));
+        assert!(thumbnails.layout(0).is_some());
+        assert!(thumbnails.layout(1).is_none());
+    }
+}
+
+struct SpeakerNotes {
+    input: Entity<TextareaState>,
+    visibility: NotesVisibility,
+    content: NotesContent,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NotesVisibility {
+    Hidden,
+    Visible,
+}
+
+enum NotesContent {
+    AwaitingDocument,
+    Restoring(String),
+    Ready { baseline: String },
+}
+
+impl SpeakerNotes {
+    fn visible(&self) -> bool {
+        self.visibility == NotesVisibility::Visible
+    }
+
+    fn ready(&self) -> bool {
+        matches!(self.content, NotesContent::Ready { .. })
+    }
+
+    fn pending<'a>(&'a self, value: &'a str) -> Option<&'a str> {
+        match &self.content {
+            NotesContent::Restoring(text) => Some(text),
+            NotesContent::Ready { baseline } if self.visible() && value != baseline => Some(value),
+            _ => None,
+        }
+    }
+
+    fn clear_document(&mut self) {
+        if self.ready() {
+            self.content = NotesContent::AwaitingDocument;
+        }
+    }
+
+    fn load(&mut self, baseline: String) -> String {
+        let value = match std::mem::replace(&mut self.content, NotesContent::AwaitingDocument) {
+            NotesContent::Restoring(recovered) => recovered,
+            _ => baseline.clone(),
+        };
+        self.mark_committed(baseline);
+        value
+    }
+
+    fn mark_committed(&mut self, baseline: String) {
+        self.content = NotesContent::Ready { baseline };
+    }
+}
+
+enum Playback {
+    Stopped,
+    Playing {
+        document: Option<(u64, Arc<DeckCraftPreview>)>,
+        frame: PlaybackFrame,
+    },
+}
+
+enum PlaybackFrame {
+    Fallback,
+    Rendering { index: usize, revision: u64, _task: Task<()> },
+    Displayed { index: usize, image: Arc<Image> },
+}
+
+impl Playback {
+    fn start(&mut self) {
+        if matches!(self, Self::Stopped) {
+            *self = Self::Playing { document: None, frame: PlaybackFrame::Fallback };
+        }
+    }
+
+    fn playing(&self) -> bool {
+        matches!(self, Self::Playing { .. })
+    }
+
+    fn image(&self, current: usize) -> Option<&Arc<Image>> {
+        match self {
+            Self::Playing { frame: PlaybackFrame::Displayed { index, image }, .. }
+                if *index == current => Some(image),
+            _ => None,
+        }
+    }
+}
+
+enum FullscreenOrigin {
+    Unchanged,
+    EnteredForPlayback,
 }
 
 impl SlidesChrome {
@@ -85,33 +299,29 @@ impl SlidesChrome {
         Self {
             inline: None,
             bounds,
-            previews: BTreeMap::new(),
-            preview_task: None,
+            thumbnails: Thumbnails::Empty,
             menu_slide: None,
             format_menu: None,
-            layout_open: None,
+            layout_picker: LayoutPicker::Closed,
             layouts: Vec::new(),
-            notes,
-            notes_baseline: String::new(),
-            notes_ready: false,
-            notes_recovered: None,
-            notes_visible: false,
+            notes: SpeakerNotes {
+                input: notes,
+                visibility: NotesVisibility::Hidden,
+                content: NotesContent::AwaitingDocument,
+            },
             show_sorter: false,
             show_find: false,
             show_text_list: false,
             query,
-            playing: false,
-            presentation_fullscreen: false,
-            show_render: None,
-            show_document: None,
-            show_image: None,
+            playback: Playback::Stopped,
+            presentation_fullscreen: FullscreenOrigin::Unchanged,
             zoom: 1.,
         }
     }
 
     pub(crate) fn focused_input(&self, window: &Window, cx: &App) -> bool {
         self.query.read(cx).focus_handle(cx).is_focused(window)
-            || self.notes.read(cx).focus_handle(cx).is_focused(window)
+            || self.notes.input.read(cx).focus_handle(cx).is_focused(window)
             || self
                 .bounds
                 .iter()
@@ -142,14 +352,14 @@ impl OfficeView {
             .and_then(Path::parent)
             .unwrap_or(Path::new("."));
         let destination = desktop_shell::file_picker::save(window, cx, directory, &name);
-        self.busy = true;
+        self.activity = Activity::ChoosingExportPath;
         self.status = None;
         cx.notify();
         cx.spawn_in(window, async move |view, cx| {
             let result = destination.await;
             let _ = cx.update(|window, cx| {
                 view.update(cx, |view, cx| {
-                    view.busy = false;
+                    view.activity = Activity::Idle;
                     match result {
                         Ok(Some(path)) => view.run(
                             window,
@@ -186,7 +396,7 @@ impl OfficeView {
     }
 
     pub(crate) fn refresh_slide_thumbnails(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.slides.playing {
+        if self.slides.playback.playing() {
             self.render_deckcraft_slide(window, cx);
             return;
         }
@@ -201,12 +411,15 @@ impl OfficeView {
         let revision = self.history.revision();
         let edits = edits.clone();
         let existing = self.slide_layout().cloned();
-        let refresh_notes = self.slides.notes_visible;
-        self.slides.previews.clear();
-        if let Some(layout) = existing {
-            self.slides.previews.insert(index, layout);
-        }
-        self.slides.preview_task = Some(cx.spawn_in(window, async move |view, cx| {
+        let refresh_notes = self.slides.notes.visible();
+        let request = ThumbnailRequest {
+            index,
+            revision,
+            identity: Rc::new(()),
+        };
+        let expected = request.clone();
+        let layouts = existing.into_iter().map(|layout| (index, layout)).collect();
+        let task = cx.spawn_in(window, async move |view, cx| {
             let result = cx
                 .background_spawn(async move {
                     let mut layouts = BTreeMap::new();
@@ -240,21 +453,24 @@ impl OfficeView {
                 .await;
             let _ = cx.update(|window, cx| {
                 view.update(cx, |view, cx| {
-                    if view.index == index && view.history.revision() == revision {
-                        let (layouts, choices, notes) = result;
-                        view.slides.previews.extend(layouts);
+                    let (layouts, choices, notes) = result;
+                    if view.slides.thumbnails.finish(
+                        &expected,
+                        view.index,
+                        view.history.revision(),
+                        layouts,
+                    ) {
                         view.slides.layouts = choices;
                         if let Some(result) = notes {
                             match result {
                                 Ok(notes)
-                                    if !view.slides.notes_ready
+                                    if !view.slides.notes.ready()
                                         || !view.slide_notes_changed(cx) =>
                                 {
-                                    view.slides.notes_baseline = notes.clone();
-                                    view.slides.notes_ready = true;
-                                    let value = view.slides.notes_recovered.take().unwrap_or(notes);
+                                    let value = view.slides.notes.load(notes);
                                     view.slides
                                         .notes
+                                        .input
                                         .update(cx, |input, cx| input.set_value(value, window, cx));
                                 }
                                 Ok(_) => {}
@@ -265,22 +481,27 @@ impl OfficeView {
                     }
                 })
             });
-        }));
+        });
+        self.slides.thumbnails = Thumbnails::Loading {
+            request,
+            layouts,
+            _task: task,
+        };
     }
 
     pub(crate) fn clear_slide_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.slides.notes_visible {
-            self.slides.notes_ready = false;
-            self.slides.notes_baseline.clear();
+        if self.slides.notes.visible() {
+            self.slides.notes.clear_document();
             self.slides
                 .notes
+                .input
                 .update(cx, |notes, cx| notes.set_value("", window, cx));
         }
     }
 
     fn apply_slide_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.slides.notes_ready
-            && !self.busy
+        if self.slides.notes.ready()
+            && !self.busy()
             && let Some(notes) = self.pending_slide_notes(cx)
         {
             self.slide_command(
@@ -295,17 +516,17 @@ impl OfficeView {
     }
 
     pub(crate) fn slide_notes_changed(&self, cx: &App) -> bool {
-        self.slides.notes_recovered.is_some()
-            || (self.slides.notes_ready
-                && self.slides.notes_visible
-                && self.slides.notes.read(cx).value().as_str() != self.slides.notes_baseline)
+        let notes = &self.slides.notes;
+        notes
+            .pending(notes.input.read(cx).value().as_str())
+            .is_some()
     }
 
     pub(crate) fn pending_slide_notes(&self, cx: &App) -> Option<String> {
-        self.slides.notes_recovered.clone().or_else(|| {
-            self.slide_notes_changed(cx)
-                .then(|| self.slides.notes.read(cx).value().to_string())
-        })
+        let notes = &self.slides.notes;
+        notes
+            .pending(notes.input.read(cx).value().as_str())
+            .map(str::to_owned)
     }
 
     pub(crate) fn restore_slide_notes(
@@ -315,9 +536,9 @@ impl OfficeView {
         cx: &mut Context<Self>,
     ) {
         if self.slide_layout().is_some() {
-            self.slides.notes_visible = true;
+            self.slides.notes.visibility = NotesVisibility::Visible;
             self.clear_slide_notes(window, cx);
-            self.slides.notes_recovered = Some(notes);
+            self.slides.notes.content = NotesContent::Restoring(notes);
         }
     }
 
@@ -351,7 +572,7 @@ impl OfficeView {
         if notes.is_none() && !self.allow_navigation(cx) {
             return;
         }
-        if notes.is_some() && (self.busy || self.draft_changed(cx)) {
+        if notes.is_some() && (self.busy() || self.draft_changed(cx)) {
             return;
         }
         let Some(edits) = self.opened.as_ref().map(|opened| opened.edits.clone()) else {
@@ -375,8 +596,7 @@ impl OfficeView {
                     view.clear_selection(window, cx);
                     view.set_projection(projection);
                     if let Some(notes) = notes {
-                        view.slides.notes_baseline = notes;
-                        view.slides.notes_ready = true;
+                        view.slides.notes.mark_committed(notes);
                     } else {
                         view.clear_slide_notes(window, cx);
                     }
@@ -426,13 +646,13 @@ impl OfficeView {
             },
             Some(("Picture", vec!["png", "jpg", "jpeg"])),
         );
-        self.busy = true;
+        self.activity = Activity::ChoosingPicture;
         cx.notify();
         cx.spawn_in(window, async move |view, cx| {
             let result = files.await;
             let _ = cx.update(|window, cx| {
                 view.update(cx, |view, cx| {
-                    view.busy = false;
+                    view.activity = Activity::Idle;
                     match result {
                         Ok(Some(paths)) => {
                             if let Some(path) = paths.into_iter().next() {
@@ -584,7 +804,7 @@ impl OfficeView {
     }
 
     pub(crate) fn finish_slide_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.busy() {
             return;
         }
         if self.draft_changed(cx) {
@@ -598,7 +818,7 @@ impl OfficeView {
         if self.slides.inline.take().is_some() {
             self.revert_draft(window, cx);
             window.focus(&self.focus, cx);
-        } else if self.slides.playing {
+        } else if self.slides.playback.playing() {
             self.clear_slide_show();
             if self.take_slide_show_fullscreen() && window.is_fullscreen() {
                 window.toggle_fullscreen();
@@ -613,14 +833,14 @@ impl OfficeView {
     }
 
     pub(crate) fn clear_slide_show(&mut self) {
-        self.slides.playing = false;
-        self.slides.show_render = None;
-        self.slides.show_document = None;
-        self.slides.show_image = None;
+        self.slides.playback = Playback::Stopped;
     }
 
     pub(crate) fn take_slide_show_fullscreen(&mut self) -> bool {
-        std::mem::take(&mut self.slides.presentation_fullscreen)
+        matches!(
+            std::mem::replace(&mut self.slides.presentation_fullscreen, FullscreenOrigin::Unchanged),
+            FullscreenOrigin::EnteredForPlayback
+        )
     }
 
     fn render_deckcraft_slide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -630,14 +850,14 @@ impl OfficeView {
         let index = self.index;
         let count = self.tab_count();
         let revision = self.history.revision();
-        let cached = self
-            .slides
-            .show_document
+        let Playback::Playing { document, frame } = &mut self.slides.playback else {
+            return;
+        };
+        let cached = document
             .as_ref()
             .filter(|(key, _)| *key == revision)
             .map(|(_, preview)| preview.clone());
-        self.slides.show_image = None;
-        self.slides.show_render = Some(cx.spawn_in(window, async move |view, cx| {
+        let task = cx.spawn_in(window, async move |view, cx| {
             let result = cx
                 .background_spawn(async move {
                     let preview = match cached {
@@ -652,18 +872,29 @@ impl OfficeView {
                 })
                 .await;
             let _ = view.update(cx, |view, cx| {
-                if view.slides.playing
-                    && view.index == index
-                    && view.history.revision() == revision
-                    && let Ok((preview, png)) = result
-                {
-                    view.slides.show_document = Some((revision, preview));
-                    view.slides.show_image =
-                        png.map(|png| (index, Arc::new(Image::from_bytes(ImageFormat::Png, png))));
+                if view.index != index || view.history.revision() != revision {
+                    return;
+                }
+                let Playback::Playing { document, frame } = &mut view.slides.playback else {
+                    return;
+                };
+                if !matches!(frame, PlaybackFrame::Rendering { index: active, revision: stamp, .. } if *active == index && *stamp == revision) {
+                    return;
+                }
+                *frame = PlaybackFrame::Fallback;
+                if let Ok((preview, png)) = result {
+                    *document = Some((revision, preview));
+                    if let Some(png) = png {
+                        *frame = PlaybackFrame::Displayed {
+                            index,
+                            image: Arc::new(Image::from_bytes(ImageFormat::Png, png)),
+                        };
+                    }
                     cx.notify();
                 }
             });
-        }));
+        });
+        *frame = PlaybackFrame::Rendering { index, revision, _task: task };
     }
 
     fn selected_slide_shape(&self) -> Option<&SlideShape> {

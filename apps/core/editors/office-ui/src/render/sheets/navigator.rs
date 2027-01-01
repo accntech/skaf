@@ -126,7 +126,7 @@ impl OfficeView {
                 .navigation_scroll
                 .set_offset(point(px(0.), px(0.)));
             cx.notify();
-        } else if !self.busy {
+        } else if !self.busy() {
             let targets: Vec<_> = self.navigator_matches(cx).targets().collect();
             if targets.is_empty() {
                 return;
@@ -166,7 +166,7 @@ impl OfficeView {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy {
+        if self.busy() {
             return;
         }
         self.sheets.navigation_highlight = None;

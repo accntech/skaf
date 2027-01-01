@@ -236,32 +236,41 @@ impl CellStyle {
             return false;
         }
         let mut sections = 1;
-        let mut quoted = false;
-        let mut bracketed = false;
+        let mut mode = FormatMode::Code;
         let mut chars = code.chars();
         while let Some(ch) = chars.next() {
-            match ch {
-                '"' if !bracketed => quoted = !quoted,
-                _ if quoted => (),
-                '\\' | '_' | '*' if !bracketed => {
+            mode = match (mode, ch) {
+                (FormatMode::Code, '"') => FormatMode::Quoted,
+                (FormatMode::Quoted, '"') => FormatMode::Code,
+                (FormatMode::Code, '[') => FormatMode::Bracketed,
+                (FormatMode::Bracketed, ']') => FormatMode::Code,
+                (FormatMode::Code, ']') | (FormatMode::Bracketed, '[') => return false,
+                (FormatMode::Code, '\\' | '_' | '*') => {
                     if chars.next().is_none() {
                         return false;
                     }
+                    FormatMode::Code
                 }
-                '[' if !bracketed => bracketed = true,
-                ']' if bracketed => bracketed = false,
-                '[' | ']' => return false,
-                ';' if !bracketed => sections += 1,
-                _ => (),
-            }
+                (FormatMode::Code, ';') => {
+                    sections += 1;
+                    FormatMode::Code
+                }
+                (mode, _) => mode,
+            };
         }
-        !quoted && !bracketed && sections <= 4
+        matches!(mode, FormatMode::Code) && sections <= 4
     }
 
     /// Whether this style draws visible background or borders even on an empty cell.
     pub fn has_visual_chrome(&self) -> bool {
         self.fill.is_some() || !self.borders.is_empty()
     }
+}
+
+enum FormatMode {
+    Code,
+    Quoted,
+    Bracketed,
 }
 
 /// A merged cell rectangle (inclusive zero-based coordinates).
@@ -1121,6 +1130,16 @@ fn general_number(n: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn number_format_delimiters_follow_their_lexical_mode() {
+        for code in [r#"0";[text]";0;0;@"#, r"0\;;0;0;@", r#"[";]0;0;0;@"#, "0_;", "0*;"] {
+            assert!(CellStyle::valid_number_format(code), "{code}");
+        }
+        for code in ["0;0;0;0;0", r#"0"open"#, "0[Red", "[[Red]]0", "0]", "0\\", "0_", "0*"] {
+            assert!(!CellStyle::valid_number_format(code), "{code}");
+        }
+    }
 
     #[test]
     fn worksheet_zoom_reads_the_first_view_and_ignores_invalid_values() {

@@ -458,10 +458,13 @@ pub(crate) struct SheetGrid {
 }
 
 impl SheetGrid {
-    pub(super) fn new(cx: &Context<OfficeView>) -> Self {
+    pub(super) fn new(cx: &Context<OfficeView>, surface: Rc<Cell<crate::EditSurface>>) -> Self {
         Self {
             focus: cx.focus_handle().tab_stop(true),
-            scroll: GridScroll::default(),
+            scroll: GridScroll(Rc::new(GridScrollState {
+                edit_surface: surface,
+                ..Default::default()
+            })),
         }
     }
 
@@ -535,15 +538,15 @@ impl SheetGrid {
     }
 
     pub(crate) fn resizing(&self) -> bool {
-        self.scroll.resize_drag.get().is_some()
+        self.scroll.pointer.get().axis().is_some()
     }
 
     pub(crate) fn inline_active(&self) -> bool {
-        self.scroll.inline_active.get()
+        matches!(self.scroll.edit_surface.get(), crate::EditSurface::Grid)
     }
 
     pub(crate) fn finish_edit(&self) {
-        self.scroll.inline_active.set(false);
+        self.scroll.edit_surface.set(crate::EditSurface::Panel);
     }
 
     pub(crate) fn set_selection_end(&self, end: Option<Position>) {
@@ -555,20 +558,18 @@ impl SheetGrid {
     }
 
     pub(super) fn border_draw_mode(&self) -> Option<BorderDrawMode> {
-        self.scroll.border_draw_mode.get()
+        self.scroll.border.get().mode()
     }
 
     pub(super) fn set_border_draw_mode(&mut self, mode: BorderDrawMode) {
         self.scroll.format_painter.set(None);
-        self.scroll.border_draw_mode.set(Some(mode));
-        self.scroll.border_hover.set(None);
-        self.scroll.border_start.set(None);
+        self.scroll
+            .border
+            .set(BorderGesture::Armed { mode, hover: None });
     }
 
     pub(crate) fn clear_border_draw_mode(&mut self) {
-        self.scroll.border_draw_mode.set(None);
-        self.scroll.border_hover.set(None);
-        self.scroll.border_start.set(None);
+        self.scroll.border.set(BorderGesture::Inactive);
     }
 
     pub(super) fn format_painter_active(&self) -> bool {
@@ -598,27 +599,174 @@ impl Default for GridScroll {
     }
 }
 
+#[derive(Clone, Copy)]
+enum LinkPress {
+    Pressed { target: Target, started: Instant },
+    Held { target: Target },
+}
+
+impl LinkPress {
+    fn at(self, now: Instant) -> Self {
+        match self {
+            Self::Pressed { target, started }
+                if now.saturating_duration_since(started) >= HYPERLINK_HOLD =>
+            {
+                Self::Held { target }
+            }
+            phase => phase,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+enum GridPointer {
+    #[default]
+    Idle,
+    SelectCells { link: Option<LinkPress> },
+    SelectHeader { sheet: usize, axis: GridAxis },
+    Transfer(SelectionDrag),
+    ResizeTable(TableDrag),
+    ResizeAxis(ResizeDrag),
+    Fill { origin: Point<Pixels>, target: Option<Position> },
+}
+
+impl GridPointer {
+    fn selecting_cells(self) -> bool {
+        matches!(self, Self::SelectCells { .. })
+    }
+
+    fn header(self) -> Option<(usize, GridAxis)> {
+        match self {
+            Self::SelectHeader { sheet, axis } => Some((sheet, axis)),
+            _ => None,
+        }
+    }
+
+    fn transfer(self) -> Option<SelectionDrag> {
+        match self {
+            Self::Transfer(drag) => Some(drag),
+            _ => None,
+        }
+    }
+
+    fn table(self) -> Option<TableDrag> {
+        match self {
+            Self::ResizeTable(drag) => Some(drag),
+            _ => None,
+        }
+    }
+
+    fn axis(self) -> Option<ResizeDrag> {
+        match self {
+            Self::ResizeAxis(drag) => Some(drag),
+            _ => None,
+        }
+    }
+
+    fn link(self) -> Option<LinkPress> {
+        match self {
+            Self::SelectCells { link } => link,
+            _ => None,
+        }
+    }
+
+    fn filling(self) -> bool {
+        matches!(self, Self::Fill { .. })
+    }
+
+    fn fill_target(self) -> Option<Position> {
+        match self {
+            Self::Fill { target, .. } => target,
+            _ => None,
+        }
+    }
+
+    fn clear_preview(self) -> Option<Self> {
+        match self {
+            Self::Fill { origin, target: Some(_) } => Some(Self::Fill { origin, target: None }),
+            Self::Transfer(mut drag) if drag.preview.destination().is_some() => {
+                drag.preview = TransferPreview::Captured;
+                Some(Self::Transfer(drag))
+            }
+            Self::ResizeTable(mut drag) if drag.preview.is_some() => {
+                drag.preview = None;
+                Some(Self::ResizeTable(drag))
+            }
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum BorderGesture {
+    Inactive,
+    Armed {
+        mode: BorderDrawMode,
+        hover: Option<BorderHit>,
+    },
+    Drawing {
+        mode: BorderDrawMode,
+        start: BorderHit,
+        hover: Option<BorderHit>,
+    },
+}
+
+impl BorderGesture {
+    fn mode(self) -> Option<BorderDrawMode> {
+        match self {
+            Self::Inactive => None,
+            Self::Armed { mode, .. } | Self::Drawing { mode, .. } => Some(mode),
+        }
+    }
+
+    fn hover(self) -> Option<BorderHit> {
+        match self {
+            Self::Inactive => None,
+            Self::Armed { hover, .. } | Self::Drawing { hover, .. } => hover,
+        }
+    }
+
+    fn start(self) -> Option<BorderHit> {
+        match self {
+            Self::Drawing { start, .. } => Some(start),
+            Self::Inactive | Self::Armed { .. } => None,
+        }
+    }
+
+    fn with_hover(self, hover: Option<BorderHit>) -> Self {
+        match self {
+            Self::Inactive => Self::Inactive,
+            Self::Armed { mode, .. } => Self::Armed { mode, hover },
+            Self::Drawing { mode, start, .. } => Self::Drawing { mode, start, hover },
+        }
+    }
+
+    fn press(self, start: BorderHit) -> Self {
+        self.mode().map_or(Self::Inactive, |mode| Self::Drawing {
+            mode,
+            start,
+            hover: Some(start),
+        })
+    }
+
+    fn release(self, hover: Option<BorderHit>) -> Self {
+        self.mode()
+            .map_or(Self::Inactive, |mode| Self::Armed { mode, hover })
+    }
+}
+
 struct GridScrollState {
     bounds: Cell<Bounds<Pixels>>,
     frame_width: Cell<Pixels>,
     scale: Cell<f64>,
     x: Cell<f64>,
     y: Cell<f64>,
-    inline_active: Cell<bool>,
+    edit_surface: Rc<Cell<crate::EditSurface>>,
     selection_end: Cell<Option<Position>>,
-    selecting: Cell<bool>,
-    header_drag: Cell<Option<(usize, GridAxis)>>,
-    fill_drag_start: Cell<Option<Point<Pixels>>>,
-    fill_target: Cell<Option<Position>>,
+    pointer: Cell<GridPointer>,
     autofill_options: Cell<Option<AutofillOptions>>,
-    selection_drag: Cell<Option<SelectionDrag>>,
-    table_drag: Cell<Option<TableDrag>>,
     format_painter: Cell<Option<(usize, CellRange)>>,
-    hyperlink_press: Cell<Option<(Target, Instant)>>,
-    resize_drag: Cell<Option<ResizeDrag>>,
-    border_draw_mode: Cell<Option<BorderDrawMode>>,
-    border_hover: Cell<Option<BorderHit>>,
-    border_start: Cell<Option<BorderHit>>,
+    border: Cell<BorderGesture>,
     cursor: desktop_shell::cursor::PaperCursor,
     col_axis: RefCell<AxisMetrics>,
     row_axis: RefCell<AxisMetrics>,
@@ -634,21 +782,12 @@ impl Default for GridScrollState {
             scale: Cell::new(1.0),
             x: Cell::new(0.0),
             y: Cell::new(0.0),
-            inline_active: Cell::new(false),
+            edit_surface: Rc::default(),
             selection_end: Cell::new(None),
-            selecting: Cell::new(false),
-            header_drag: Cell::new(None),
-            fill_drag_start: Cell::new(None),
-            fill_target: Cell::new(None),
+            pointer: Cell::default(),
             autofill_options: Cell::new(None),
-            selection_drag: Cell::new(None),
-            table_drag: Cell::new(None),
             format_painter: Cell::new(None),
-            hyperlink_press: Cell::new(None),
-            resize_drag: Cell::new(None),
-            border_draw_mode: Cell::new(None),
-            border_hover: Cell::new(None),
-            border_start: Cell::new(None),
+            border: Cell::new(BorderGesture::Inactive),
             cursor: desktop_shell::cursor::PaperCursor::default(),
             col_axis: RefCell::new(AxisMetrics::uniform(DEFAULT_COL_WIDTH_PX, GRID_COLUMNS)),
             row_axis: RefCell::new(AxisMetrics::uniform(DEFAULT_ROW_HEIGHT_PX, GRID_ROWS)),
@@ -749,8 +888,9 @@ impl GridScroll {
         let empty_set = HashSet::new();
         let preview = |axis| {
             let drag = self
-                .resize_drag
+                .pointer
                 .get()
+                .axis()
                 .filter(|drag| drag.resize.sheet == sheet && drag.resize.axis == axis)?;
             Some((drag.resize.index, drag.resize.size?))
         };
@@ -813,7 +953,7 @@ impl GridScroll {
             self.y.get() - f64::from(f32::from(delta.y)) / scale,
         );
         if changed {
-            self.inline_active.set(false);
+            self.edit_surface.set(crate::EditSurface::Panel);
         }
         changed
     }
@@ -895,7 +1035,7 @@ impl ScrollbarHandle for GridScroll {
             axis(offset.x, old.x, extent.width, self.x.get(), max_x),
             axis(offset.y, old.y, extent.height, self.y.get(), max_y),
         ) {
-            self.inline_active.set(false);
+            self.edit_surface.set(crate::EditSurface::Panel);
         }
     }
 }
@@ -926,8 +1066,42 @@ struct SelectionDrag {
     source: CellRange,
     anchor: Position,
     pointer: Point<Pixels>,
-    destination: Option<CellRange>,
-    preview_axis: Option<InsertAxis>,
+    preview: TransferPreview,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum TransferPreview {
+    Captured,
+    Target {
+        destination: CellRange,
+        operation: TransferOperation,
+    },
+}
+
+impl TransferPreview {
+    fn destination(self) -> Option<CellRange> {
+        match self {
+            Self::Captured => None,
+            Self::Target { destination, .. } => Some(destination),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum TransferOperation {
+    Move,
+    Copy,
+    Insert { axis: InsertAxis, copy: bool },
+}
+
+impl TransferOperation {
+    fn parts(self) -> (bool, Option<InsertAxis>) {
+        match self {
+            Self::Move => (false, None),
+            Self::Copy => (true, None),
+            Self::Insert { axis, copy } => (copy, Some(axis)),
+        }
+    }
 }
 
 impl SelectionDrag {
@@ -941,13 +1115,36 @@ impl SelectionDrag {
         (destination != self.source).then_some(destination)
     }
 
-    fn insert_axis(self, pointer: Point<Pixels>, modifiers: Modifiers) -> Option<InsertAxis> {
-        let delta = pointer - self.pointer;
-        modifiers.shift.then_some(if delta.y.abs() >= delta.x.abs() {
-            InsertAxis::Down
+    fn operation(self, pointer: Point<Pixels>, modifiers: Modifiers) -> TransferOperation {
+        let copy = copy_modifier(modifiers);
+        if modifiers.shift {
+            let delta = pointer - self.pointer;
+            let axis = if delta.y.abs() >= delta.x.abs() {
+                InsertAxis::Down
+            } else {
+                InsertAxis::Right
+            };
+            TransferOperation::Insert { axis, copy }
+        } else if copy {
+            TransferOperation::Copy
         } else {
-            InsertAxis::Right
-        })
+            TransferOperation::Move
+        }
+    }
+
+    fn preview_at(
+        self,
+        pointer: Point<Pixels>,
+        modifiers: Modifiers,
+        scroll: &GridScroll,
+    ) -> TransferPreview {
+        match self.at(pointer, scroll) {
+            None => TransferPreview::Captured,
+            Some(destination) => TransferPreview::Target {
+                destination,
+                operation: self.operation(pointer, modifiers),
+            },
+        }
     }
 }
 
@@ -1069,22 +1266,29 @@ impl OfficeView {
             .sync_sheet(sheet, book.sheet_layout(sheet));
         let editing_sheet = sheet == self.index;
         let border_draw_mode = self.sheets.grid.border_draw_mode().filter(|_| {
-            editing_sheet && !self.busy && !self.sheets.grid.inline_active() && !self.draft_changed(cx)
+            editing_sheet
+                && !self.busy()
+                && !self.sheets.grid.inline_active()
+                && !self.draft_changed(cx)
         });
-        let format_painter = editing_sheet && !self.busy && !self.draft_changed(cx)
-            && !self.sheets.grid.inline_active() && self.sheets.grid.format_painter_active();
+        let format_painter = editing_sheet
+            && !self.busy()
+            && !self.draft_changed(cx)
+            && !self.sheets.grid.inline_active()
+            && self.sheets.grid.format_painter_active();
         let scroll = &self.sheets.grid.scroll;
-        let drag_cursor = if scroll.selection_drag.get().is_some() {
-            Some(if copy_modifier(window.modifiers()) { CursorStyle::DragCopy } else { CursorStyle::ClosedHand })
-        } else if scroll.table_drag.get().is_some() {
-            Some(CursorStyle::ResizeUpLeftDownRight)
-        } else if let Some(drag) = scroll.resize_drag.get() {
-            Some(match drag.resize.axis {
+        let drag_cursor = match scroll.pointer.get() {
+            GridPointer::Transfer(_) => Some(if copy_modifier(window.modifiers()) {
+                CursorStyle::DragCopy
+            } else {
+                CursorStyle::ClosedHand
+            }),
+            GridPointer::ResizeTable(_) => Some(CursorStyle::ResizeUpLeftDownRight),
+            GridPointer::ResizeAxis(drag) => Some(match drag.resize.axis {
                 GridAxis::Column => CursorStyle::ResizeLeftRight,
                 GridAxis::Row => CursorStyle::ResizeUpDown,
-            })
-        } else {
-            self.formula_reference_drag_cursor()
+            }),
+            _ => self.formula_reference_drag_cursor(),
         };
         let frame = GridFrame {
             book: book.clone(),
@@ -1105,21 +1309,24 @@ impl OfficeView {
                 .map(|outline| (outline.range, outline.started)),
             references: self.reference_overlays(sheet, window, cx),
             reference_dragging: self.dragging_formula_reference(),
-            selection_handles: editing_sheet && !self.busy && !self.draft_changed(cx),
+            selection_handles: editing_sheet && !self.busy() && !self.draft_changed(cx),
             inline_input: (editing_sheet && self.sheets.grid.inline_active())
-                .then(|| (self.input.clone(), self.cell_kind)),
-            comment: self.sheet_comment.clone().filter(|comment| {
-                editing_sheet && matches!(comment.target, Target::Cell(index, ..) if index == sheet)
+                .then(|| (self.input.clone(), self.draft.kind)),
+            comment: self.sheet_comment.as_ref().map(super::ActiveSheetComment::snapshot).filter(|comment| {
+                editing_sheet && matches!(comment.target(), Target::Cell(index, ..) if index == sheet)
                     && !self.sheets.grid.inline_active() && border_draw_mode.is_none()
             }),
             border_draw_mode,
             format_painter,
             drag_cursor,
-            held_link: self.sheets.grid.scroll.hyperlink_press.get().and_then(|(target, started)| {
-                (cx.background_executor().now().saturating_duration_since(started) >= HYPERLINK_HOLD).then_some(target)
+            held_link: scroll.pointer.get().link().and_then(|press| {
+                match press.at(cx.background_executor().now()) {
+                    LinkPress::Held { target } => Some(target),
+                    LinkPress::Pressed { .. } => None,
+                }
             }),
             gridlines: self.sheets.gridlines,
-            busy: self.busy,
+            busy: self.busy(),
             zoom: self.sheets.zoom,
             colors,
         };
@@ -1156,62 +1363,55 @@ impl OfficeView {
             }))
             .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, _, cx| {
                 let scroll = &view.sheets.grid.scroll;
-                if event.dragging() && let Some(mut drag) = scroll.table_drag.get() {
-                    let preview = scroll.cell_at(event.position).and_then(|cell| drag.range_at(event.position, cell));
-                    if drag.preview != preview {
-                        drag.preview = preview;
-                        scroll.table_drag.set(Some(drag));
-                        cx.notify();
-                    }
-                } else if event.dragging() && let Some(mut drag) = scroll.selection_drag.get() {
-                    let destination = drag.at(event.position, scroll);
-                    let axis = drag.insert_axis(event.position, event.modifiers);
-                    if drag.destination != destination || drag.preview_axis != axis {
-                        drag.destination = destination;
-                        drag.preview_axis = axis;
-                        scroll.selection_drag.set(Some(drag));
-                        cx.notify();
-                    }
-                } else if let Some(mut drag) = scroll.resize_drag.get() {
-                    let previous = drag.resize.size;
-                    drag.update(event.position, scroll.scale());
-                    if drag.resize.size != previous {
-                        scroll.resize_drag.set(Some(drag));
-                        cx.notify();
-                    }
-                } else if event.dragging() && !view.busy {
-                    if let Some(start) = scroll.fill_drag_start.get() {
-                        let target = (event.position != start)
-                            .then(|| scroll.cell_at(event.position))
-                            .flatten();
-                        if scroll.fill_target.replace(target) != target {
-                            cx.notify();
+                let next = match scroll.pointer.get() {
+                    GridPointer::ResizeTable(mut drag) if event.dragging() => {
+                        let preview = scroll.cell_at(event.position)
+                            .and_then(|cell| drag.range_at(event.position, cell));
+                        if drag.preview == preview {
+                            return;
                         }
-                    } else {
-                        view.update_grid_drag_endpoint(event.position, cx);
+                        drag.preview = preview;
+                        GridPointer::ResizeTable(drag)
                     }
-                }
+                    GridPointer::Transfer(mut drag) if event.dragging() => {
+                        let preview = drag.preview_at(event.position, event.modifiers, scroll);
+                        if drag.preview == preview {
+                            return;
+                        }
+                        drag.preview = preview;
+                        GridPointer::Transfer(drag)
+                    }
+                    GridPointer::ResizeAxis(mut drag) => {
+                        let previous = drag.resize.size;
+                        drag.update(event.position, scroll.scale());
+                        if drag.resize.size == previous {
+                            return;
+                        }
+                        GridPointer::ResizeAxis(drag)
+                    }
+                    GridPointer::Fill { origin, target: previous } if event.dragging() && !view.busy() => {
+                        let target = (event.position != origin).then(|| scroll.cell_at(event.position)).flatten();
+                        if previous == target {
+                            return;
+                        }
+                        GridPointer::Fill { origin, target }
+                    }
+                    _ => {
+                        if event.dragging() && !view.busy() {
+                            view.update_grid_drag_endpoint(event.position, cx);
+                        }
+                        return;
+                    }
+                };
+                scroll.pointer.set(next);
+                cx.notify();
             }))
             .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
             .on_hover(cx.listener(|view, hovered: &bool, _, cx| {
-                if !*hovered {
-                    let scroll = &view.sheets.grid.scroll;
-                    let mut changed = scroll.fill_target.take().is_some();
-                    if let Some(mut drag) = scroll.selection_drag.get()
-                        && drag.destination.take().is_some()
-                    {
-                        scroll.selection_drag.set(Some(drag));
-                        changed = true;
-                    }
-                    if let Some(mut drag) = scroll.table_drag.get()
-                        && drag.preview.take().is_some()
-                    {
-                        scroll.table_drag.set(Some(drag));
-                        changed = true;
-                    }
-                    if changed {
-                        cx.notify();
-                    }
+                let pointer = &view.sheets.grid.scroll.pointer;
+                if !*hovered && let Some(next) = pointer.get().clear_preview() {
+                    pointer.set(next);
+                    cx.notify();
                 }
             }))
             .on_mouse_up(
@@ -1234,16 +1434,9 @@ impl OfficeView {
                 }
                 if event.keystroke.key == "escape" {
                     let scroll = &view.sheets.grid.scroll;
-                    let canceled = scroll.selection_drag.take().is_some()
-                        | scroll.table_drag.take().is_some()
-                        | scroll.resize_drag.take().is_some()
-                        | scroll.fill_drag_start.take().is_some()
-                        | scroll.selecting.replace(false)
-                        | scroll.header_drag.take().is_some()
-                        | scroll.hyperlink_press.take().is_some()
+                    let canceled = !matches!(scroll.pointer.take(), GridPointer::Idle)
                         | scroll.format_painter.take().is_some();
                     if view.cancel_formula_reference_drag() || canceled {
-                        view.sheets.grid.scroll.fill_target.set(None);
                         w.prevent_default();
                         cx.stop_propagation();
                         cx.notify();
@@ -1260,7 +1453,7 @@ impl OfficeView {
                     cx.notify();
                     return;
                 }
-                if view.sheets.grid.inline_active() && !view.busy {
+                if view.sheets.grid.inline_active() && !view.busy() {
                     match event.keystroke.key.as_str() {
                         "escape" => {
                             view.revert_draft(w, cx);
@@ -1309,7 +1502,7 @@ impl OfficeView {
                 if grid.scroll.scroll_by(delta) {
                     cx.stop_propagation();
                     let _ = frame_editor.update(cx, |view, cx| {
-                        if view.sheet_comment.as_ref().is_some_and(SheetCommentCard::is_preview) {
+                        if view.sheet_comment.as_ref().is_some_and(super::ActiveSheetComment::is_preview) {
                             view.dismiss_sheet_comment(w, cx);
                         } else {
                             cx.notify();
@@ -1350,9 +1543,11 @@ impl OfficeView {
 
     fn finish_border_draw(&mut self, hit: Option<BorderHit>, w: &mut Window, cx: &mut Context<Self>) {
         let scroll = &self.sheets.grid.scroll;
-        let start = scroll.border_start.take();
-        let mode = self.sheets.grid.border_draw_mode();
-        let hover_changed = scroll.border_hover.replace(hit) != hit;
+        let previous = scroll.border.get();
+        let start = previous.start();
+        let mode = previous.mode();
+        let hover_changed = previous.hover() != hit;
+        scroll.border.set(previous.release(hit));
         if start.is_some() || hover_changed {
             cx.notify();
         }
@@ -1369,8 +1564,8 @@ impl OfficeView {
     fn update_grid_drag_endpoint(&mut self, pointer: Point<Pixels>, cx: &mut Context<Self>) -> bool {
         let scroll = &self.sheets.grid.scroll;
         let picking_reference = self.dragging_formula_reference();
-        let header = scroll.header_drag.get();
-        if !picking_reference && header.is_none() && !scroll.selecting.get() {
+        let header = scroll.pointer.get().header();
+        if !picking_reference && header.is_none() && !scroll.pointer.get().selecting_cells() {
             return false;
         }
         let hit = if let Some((sheet, axis)) = header {
@@ -1409,87 +1604,113 @@ impl OfficeView {
         false
     }
 
-    fn finish_pointer_drag(&mut self, event: &MouseUpEvent, w: &mut Window, cx: &mut Context<Self>) {
-        let picked_reference = !self.busy && self.update_grid_drag_endpoint(event.position, cx);
-        let scroll = &self.sheets.grid.scroll;
-        if let Some(drag) = scroll.table_drag.take() {
-            if let Some(range) = scroll.cell_at(event.position).and_then(|cell| drag.range_at(event.position, cell))
-                && self.index == drag.sheet && self.allow_navigation(cx)
-            {
-                self.commit_sheet_format(w, cx, move |book, sheet| {
-                    book.resize_table(sheet, drag.index, range.last.0, range.last.1)
-                });
+    fn finish_pointer_drag(
+        &mut self,
+        event: &MouseUpEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let picked_reference = !self.busy() && self.update_grid_drag_endpoint(event.position, cx);
+        let pointer = self.sheets.grid.scroll.pointer.take();
+        match pointer {
+            GridPointer::ResizeTable(drag) => {
+                if let Some(range) = self
+                    .sheets
+                    .grid
+                    .scroll
+                    .cell_at(event.position)
+                    .and_then(|cell| drag.range_at(event.position, cell))
+                    && self.index == drag.sheet
+                    && self.allow_navigation(cx)
+                {
+                    self.commit_sheet_format(w, cx, move |book, sheet| {
+                        book.resize_table(sheet, drag.index, range.last.0, range.last.1)
+                    });
+                }
+                cx.notify();
             }
-            cx.notify();
-        }
-        let scroll = &self.sheets.grid.scroll;
-        if let Some((target @ Target::Cell(_, target_row, target_col), started)) = scroll.hyperlink_press.take() {
-            let now = cx.background_executor().now();
-            if now.saturating_duration_since(started) < HYPERLINK_HOLD
-                && self.selection == Some(target)
-                && self.sheets.grid.selection_end().is_none()
-                && let Some((row, column)) = scroll.cell_at(event.position)
-                && self.resolve_merge_anchor(row, column) == (target_row, target_col)
-            {
-                self.follow_cell_hyperlink(target, w, cx);
+            GridPointer::SelectCells { link } => {
+                let scroll = &self.sheets.grid.scroll;
+                if let Some(press) = link {
+                    if let LinkPress::Pressed {
+                        target: target @ Target::Cell(_, target_row, target_col),
+                        ..
+                    } = press.at(cx.background_executor().now())
+                        && self.selection == Some(target)
+                        && self.sheets.grid.selection_end().is_none()
+                        && let Some((row, column)) = scroll.cell_at(event.position)
+                        && self.resolve_merge_anchor(row, column) == (target_row, target_col)
+                    {
+                        self.follow_cell_hyperlink(target, w, cx);
+                    }
+                    cx.notify();
+                }
+                let scroll = &self.sheets.grid.scroll;
+                if scroll.cell_at(event.position).is_some()
+                    && let Some((sheet, source)) = scroll.format_painter.take()
+                {
+                    self.paint_cell_format(sheet, source, w, cx);
+                }
             }
-            cx.notify();
-        }
-        let scroll = &self.sheets.grid.scroll;
-        if scroll.selecting.get()
-            && scroll.cell_at(event.position).is_some()
-            && let Some((sheet, source)) = scroll.format_painter.take()
-        {
-            self.paint_cell_format(sheet, source, w, cx);
-        }
-        let scroll = &self.sheets.grid.scroll;
-        if let Some(drag) = scroll.selection_drag.take() {
-            if let Some(destination) = drag.at(event.position, scroll) {
-                self.transfer_selection(
-                    drag.source, destination, copy_modifier(event.modifiers),
-                    drag.insert_axis(event.position, event.modifiers), w, cx,
-                );
+            GridPointer::Transfer(drag) => {
+                if let TransferPreview::Target {
+                    destination,
+                    operation,
+                } = drag.preview_at(event.position, event.modifiers, &self.sheets.grid.scroll)
+                {
+                    let (copy, axis) = operation.parts();
+                    self.transfer_selection(drag.source, destination, copy, axis, w, cx);
+                }
+                cx.notify();
             }
-            cx.notify();
+            _ => (),
         }
-        let scroll = &self.sheets.grid.scroll;
-        scroll.header_drag.set(None);
-        scroll.selecting.set(false);
         if picked_reference {
             self.insert_formula_reference(w, cx);
         } else if self.cancel_formula_reference_drag() {
             cx.notify();
         }
         let scroll = &self.sheets.grid.scroll;
-        if let Some(mut drag) = scroll.resize_drag.take() {
-            drag.update(event.position, scroll.scale());
-            if drag.resize.size.is_some() && !self.busy {
-                self.record_grid_resize(drag.resize);
+        match pointer {
+            GridPointer::ResizeAxis(mut drag) => {
+                drag.update(event.position, scroll.scale());
+                if drag.resize.size.is_some() && !self.busy() {
+                    self.record_grid_resize(drag.resize);
+                }
+                cx.notify();
             }
-            cx.notify();
-        }
-        let scroll = &self.sheets.grid.scroll;
-        if let Some(start) = scroll.fill_drag_start.take() {
-            scroll.fill_target.set(None);
-            if event.position != start
-                && let Some(target) = scroll.cell_at(event.position)
-                && let Some(base) = self.selected_range()
-                && let Some((expanded, direction)) = fill_drag_range(base, target)
-            {
-                let pattern = FillPattern::from_handle(copy_modifier(event.modifiers));
-                self.fill_from_selection(base, expanded, direction, pattern, w, cx);
+            GridPointer::Fill { origin, .. } => {
+                if event.position != origin
+                    && let Some(target) = scroll.cell_at(event.position)
+                    && let Some(base) = self.selected_range()
+                    && let Some((expanded, direction)) = fill_drag_range(base, target)
+                {
+                    let pattern = FillPattern::from_handle(copy_modifier(event.modifiers));
+                    self.fill_from_selection(base, expanded, direction, pattern, w, cx);
+                }
+                cx.notify();
             }
-            cx.notify();
+            _ => (),
         }
     }
 
     fn start_hyperlink_press(&mut self, target: Target, w: &Window, cx: &mut Context<Self>) {
         let started = cx.background_executor().now();
-        self.sheets.grid.scroll.hyperlink_press.set(Some((target, started)));
+        self.sheets
+            .grid
+            .scroll
+            .pointer
+            .set(GridPointer::SelectCells {
+                link: Some(LinkPress::Pressed { target, started }),
+            });
         cx.spawn_in(w, async move |view, cx| {
             cx.background_executor().timer(HYPERLINK_HOLD).await;
             let _ = cx.update(|_, cx| view.update(cx, |view, cx| {
-                if view.sheets.grid.scroll.hyperlink_press.get() == Some((target, started)) {
+                let pointer = &view.sheets.grid.scroll.pointer;
+                if matches!(pointer.get().link(), Some(LinkPress::Pressed { target: current, started: at })
+                    if (current, at) == (target, started))
+                {
+                    pointer.set(GridPointer::SelectCells { link: Some(LinkPress::Held { target }) });
                     cx.notify();
                 }
             }));
@@ -1508,14 +1729,14 @@ impl OfficeView {
     }
 
     fn start_grid_resize(&mut self, drag: ResizeDrag, w: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.busy() {
             return;
         }
         if !self.draft_changed(cx) && !self.browsing_formula_sheet() {
             self.sheets.grid.focus(w, cx);
             w.prevent_default();
         }
-        self.sheets.grid.scroll.resize_drag.set(Some(drag));
+        self.sheets.grid.scroll.pointer.set(GridPointer::ResizeAxis(drag));
     }
 
     fn record_grid_resize(&mut self, resize: SheetResize) {
@@ -1558,7 +1779,7 @@ impl OfficeView {
     }
 
     fn grid_key(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
-        if !self.sheets.grid.focus.is_focused(w) || self.busy {
+        if !self.sheets.grid.focus.is_focused(w) || self.busy() {
             return;
         }
         let Some(Target::Cell(_, anchor_row, anchor_column)) = self.selection else {
@@ -1777,7 +1998,7 @@ impl OfficeView {
             self.sheet_comment = None;
             self.sheets.grid.clear_border_draw_mode();
             self.sheets.grid.set_selection_end(None);
-            self.sheets.grid.scroll.inline_active.set(true);
+            self.draft.surface.set(crate::EditSurface::Grid);
             self.input.update(cx, |input, cx| {
                 input.focus(w, cx);
                 let text = input.value();
@@ -1799,14 +2020,14 @@ impl OfficeView {
             self.sheet_comment = None;
             self.sheets.grid.clear_border_draw_mode();
             self.sheets.grid.set_selection_end(None);
-            self.sheets.grid.scroll.inline_active.set(true);
+            self.draft.surface.set(crate::EditSurface::Grid);
             let looks_numeric = initial
                 .chars()
                 .all(|c| c.is_ascii_digit() || matches!(c, '-' | '.' | '+'));
             if self.selected_cell_uses_text_format() {
-                self.cell_kind = CellKind::Text;
-            } else if self.baseline.text.is_empty() || self.baseline.text.starts_with('=') {
-                self.cell_kind = if looks_numeric {
+                self.draft.kind = CellKind::Text;
+            } else if self.draft.baseline.text.is_empty() || self.draft.baseline.text.starts_with('=') {
+                self.draft.kind = if looks_numeric {
                     CellKind::Number
                 } else {
                     CellKind::Text
@@ -1871,7 +2092,7 @@ impl OfficeView {
         }) {
             return false;
         }
-        if self.sheet_comment.as_ref().is_some_and(|card| card.target == target && !card.is_preview()) {
+        if self.sheet_comment.as_ref().is_some_and(|card| card.target() == target && !card.is_preview()) {
             return true;
         }
         if self.select_grid_cell(target, false, w, cx) {
@@ -1896,7 +2117,7 @@ impl OfficeView {
         let sheet = self.displayed_sheet();
         if self.begin_reference_pick(sheet, (row, column), w.modifiers().shift, kind, w, cx) {
             if mouse_press {
-                self.sheets.grid.scroll.header_drag.set(Some((sheet, axis)));
+                self.sheets.grid.scroll.pointer.set(GridPointer::SelectHeader { sheet, axis });
             } else {
                 self.insert_formula_reference(w, cx);
             }
@@ -1910,8 +2131,8 @@ impl OfficeView {
         self.sheets
             .grid
             .scroll
-            .header_drag
-            .set(mouse_press.then_some((self.index, axis)));
+            .pointer
+            .set(if mouse_press { GridPointer::SelectHeader { sheet: self.index, axis } } else { GridPointer::Idle });
         w.focus(&self.sheets.grid.focus, cx);
         cx.notify();
     }
@@ -1929,7 +2150,7 @@ impl OfficeView {
     }
 
     fn auto_fit_column(&mut self, sheet: usize, column: u32, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.busy() {
             return;
         }
         let Some(book) = self.workbook_session() else {
@@ -1970,7 +2191,7 @@ impl OfficeView {
     }
 
     fn auto_fit_row(&mut self, sheet: usize, row: u32, w: &Window, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.busy() {
             return;
         }
         let Some(book) = self.workbook_session() else {
@@ -2182,7 +2403,7 @@ impl GridFrame {
         };
 
         let comment_card = self.comment.as_ref().and_then(|card| {
-            let Target::Cell(sheet, row, column) = card.target else { return None; };
+            let Target::Cell(sheet, row, column) = card.target() else { return None; };
             let comment = self.book.cell_comment_thread(sheet, row, column)?;
             let cell = layout.and_then(|layout| layout.merge_at(row, column)).map_or_else(
                 || rect_of(row, column, row, column),
@@ -2199,33 +2420,46 @@ impl GridFrame {
 
         let raw_selection_rect =
             active_range.map(|r| rect_of(r.first.0, r.first.1, r.last.0, r.last.1));
-        let reference_rects = self.references.iter().map(|reference| {
-            let range = reference.range;
-            rect_of(range.first.0, range.first.1, range.last.0, range.last.1)
-        }).collect::<Vec<_>>();
-        let reference_borders = self.references.iter().zip(&reference_rects).filter_map(|(reference, &rect)| {
-            Some((
-                rect,
-                clamp_to_viewport(rect)?,
-                reference_color(reference.color_index),
-                reference.animation_started,
-            ))
-        }).collect::<Vec<_>>();
-        let raw_fill_preview = scroll.fill_target.get()
+        let reference_rects = self
+            .references
+            .iter()
+            .map(|reference| {
+                let range = reference.range;
+                rect_of(range.first.0, range.first.1, range.last.0, range.last.1)
+            })
+            .collect::<Vec<_>>();
+        let reference_borders = self
+            .references
+            .iter()
+            .zip(&reference_rects)
+            .filter_map(|(reference, &rect)| {
+                Some((
+                    rect,
+                    clamp_to_viewport(rect)?,
+                    reference_color(reference.color_index),
+                    reference.animation_started,
+                ))
+            })
+            .collect::<Vec<_>>();
+        let raw_fill_preview = scroll
+            .pointer
+            .get()
+            .fill_target()
             .and_then(|target| fill_drag_range(active_range?, target))
             .filter(|(expanded, _)| !expanded.intersects_merge(layout))
             .map(|(expanded, _)| rect_of(expanded.first.0, expanded.first.1, expanded.last.0, expanded.last.1));
-        let selection_drag = scroll.selection_drag.get();
-        let destination = selection_drag.and_then(|drag| drag.destination);
+        let selection_drag = scroll.pointer.get().transfer();
+        let destination = selection_drag.and_then(|drag| drag.preview.destination());
         let selection_preview = destination
             .map(|range| rect_of(range.first.0, range.first.1, range.last.0, range.last.1))
             .and_then(clamp_to_viewport);
-        let insert_axis = selection_drag
-            .and_then(|drag| drag.insert_axis(window.mouse_position(), window.modifiers()));
+        let (copy, insert_axis) = selection_drag
+            .map(|drag| drag.operation(window.mouse_position(), window.modifiers()).parts())
+            .unwrap_or_default();
         let insert_preview = insert_axis.zip(selection_preview);
-        let copying = insert_axis.is_none() && copy_modifier(window.modifiers());
+        let copying = insert_axis.is_none() && copy;
         let copy_preview = destination.zip(selection_preview).filter(|_| copying);
-        let table_preview = scroll.table_drag.get().and_then(|drag| drag.preview)
+        let table_preview = scroll.pointer.get().table().and_then(|drag| drag.preview)
             .map(|range| rect_of(range.first.0, range.first.1, range.last.0, range.last.1))
             .and_then(clamp_to_viewport);
         let solid_preview = raw_fill_preview.and_then(clamp_to_viewport)
@@ -2436,15 +2670,17 @@ impl GridFrame {
                                 cx.stop_propagation();
                                 return;
                             }
-                            grid.scroll.fill_drag_start.set(Some(event.position));
-                            grid.scroll.fill_target.set(None);
+                            grid.scroll.pointer.set(GridPointer::Fill {
+                                origin: event.position,
+                                target: None,
+                            });
                             w.refresh();
                             cx.stop_propagation();
                         })
                 })
                 .child(div().w(px(5.)).h(px(5.)).bg(accent))
         });
-        let fill_options = (scroll.fill_drag_start.get().is_none() && self.drag_cursor.is_none())
+        let fill_options = (!scroll.pointer.get().filling() && self.drag_cursor.is_none())
             .then_some(self.fill_options)
             .flatten()
             .filter(|options| self.range == Some(options.range()))
@@ -2554,12 +2790,13 @@ impl GridFrame {
         });
         let border_draw_layer = self.border_draw_mode.map(|mode| {
             let preview = scroll
-                .border_hover
+                .border
                 .get()
+                .hover()
                 .filter(|hit| hit.sheet == self.sheet)
                 .and_then(|_| scroll.border_hit(self.sheet, layout, window.mouse_position()))
                 .and_then(|hit| {
-                    let start = scroll.border_start.get().unwrap_or(hit);
+                    let start = scroll.border.get().start().unwrap_or(hit);
                     let (range, side) = start.stroke(hit, mode, layout);
                     let rect = rect_of(range.first.0, range.first.1, range.last.0, range.last.1);
                     clamp_to_viewport(rect).map(|rect| (rect, side))
@@ -2577,11 +2814,11 @@ impl GridFrame {
             let viewport = Bounds::new(offset, span);
             let mut regions = Vec::new();
             if !self.busy && self.border_draw_mode.is_none() {
-                if self.inline_input.is_none() && scroll.resize_drag.get().is_none() {
+                if self.inline_input.is_none() && scroll.pointer.get().axis().is_none() {
                     #[cfg(not(target_os = "macos"))]
                     let moving_pointer = if copy_modifier(modifiers) { Pointer::Copy } else { Pointer::Move };
                     if self.drag_cursor.is_none() {
-                        let pointer = if scroll.fill_drag_start.get().is_some() {
+                        let pointer = if scroll.pointer.get().filling() {
                             if copy_modifier(modifiers) { Pointer::AlternateFill } else { Pointer::Fill }
                         } else {
                             Pointer::Select
@@ -2589,10 +2826,10 @@ impl GridFrame {
                         regions.push((viewport, Some(pointer)));
                     }
                     #[cfg(not(target_os = "macos"))]
-                    if scroll.selection_drag.get().is_some() {
+                    if scroll.pointer.get().transfer().is_some() {
                         regions.push((viewport, Some(moving_pointer)));
                     }
-                    if let Some(rect) = raw_selection_rect.filter(|_| !selection_edges.is_empty() && scroll.selection_drag.get().is_none()) {
+                    if let Some(rect) = raw_selection_rect.filter(|_| !selection_edges.is_empty() && scroll.pointer.get().transfer().is_none()) {
                         #[cfg(target_os = "macos")]
                         let pointer = None;
                         #[cfg(not(target_os = "macos"))]
@@ -2601,7 +2838,7 @@ impl GridFrame {
                             (Bounds::new(edge.origin + offset, edge.size).intersect(&viewport), pointer)
                         }));
                     }
-                    if self.drag_cursor.is_none() && scroll.fill_drag_start.get().is_none() {
+                    if self.drag_cursor.is_none() && !scroll.pointer.get().filling() {
                         regions.extend(pointer_exclusions.into_iter().map(|bounds| {
                             (Bounds::new(bounds.origin + offset, bounds.size).intersect(&viewport), None)
                         }));
@@ -2895,7 +3132,7 @@ impl GridFrame {
         let editor = self.editor.clone();
         let cursor = if copy_modifier(modifiers) {
             CursorStyle::DragCopy
-        } else if self.grid.scroll.selection_drag.get().is_some() {
+        } else if self.grid.scroll.pointer.get().transfer().is_some() {
             CursorStyle::ClosedHand
         } else {
             CursorStyle::OpenHand
@@ -2907,7 +3144,7 @@ impl GridFrame {
             .on_mouse_down(MouseButton::Left, move |event, w, cx| {
                 let _ = editor.update(cx, |view, cx| {
                     let scroll = &view.sheets.grid.scroll;
-                    if scroll.selecting.get() || !view.allow_navigation(cx) {
+                    if scroll.pointer.get().selecting_cells() || !view.allow_navigation(cx) {
                         return;
                     }
                     let scroll = &view.sheets.grid.scroll;
@@ -2916,12 +3153,11 @@ impl GridFrame {
                             cell.0.clamp(range.first.0, range.last.0),
                             cell.1.clamp(range.first.1, range.last.1),
                         );
-                        scroll.selection_drag.set(Some(SelectionDrag {
+                        scroll.pointer.set(GridPointer::Transfer(SelectionDrag {
                             source: range,
                             anchor,
                             pointer: event.position,
-                            destination: None,
-                            preview_axis: None,
+                            preview: TransferPreview::Captured,
                         }));
                         view.sheets.grid.focus(w, cx);
                         w.prevent_default();
@@ -3042,8 +3278,8 @@ impl GridFrame {
                     if let Some(hit) = view.border_draw_hit(sheet, event.position)
                         && view.allow_navigation(cx)
                     {
-                        view.sheets.grid.scroll.border_start.set(Some(hit));
-                        view.sheets.grid.scroll.border_hover.set(Some(hit));
+                        let border = &view.sheets.grid.scroll.border;
+                        border.set(border.get().press(hit));
                         view.sheets.grid.focus(w, cx);
                         w.prevent_default();
                         cx.notify();
@@ -3054,7 +3290,10 @@ impl GridFrame {
             .on_mouse_move(move |event, _, cx| {
                 let _ = hover_editor.update(cx, |view, cx| {
                     let hit = view.border_draw_hit(sheet, event.position);
-                    if view.sheets.grid.scroll.border_hover.replace(hit) != hit {
+                    let border = &view.sheets.grid.scroll.border;
+                    let previous = border.get();
+                    if previous.hover() != hit {
+                        border.set(previous.with_hover(hit));
                         cx.notify();
                     }
                 });
@@ -3063,7 +3302,10 @@ impl GridFrame {
             .on_hover(move |hovered, _, cx| {
                 if !*hovered {
                     let _ = exit_editor.update(cx, |view, cx| {
-                        if view.sheets.grid.scroll.border_hover.take().is_some() {
+                        let border = &view.sheets.grid.scroll.border;
+                        let previous = border.get();
+                        if previous.hover().is_some() {
+                            border.set(previous.with_hover(None));
                             cx.notify();
                         }
                     });
@@ -3454,7 +3696,10 @@ impl GridFrame {
                 .on_click(move |event, w, cx| {
                     if event.click_count() >= 2 {
                         let _ = fit_editor.update(cx, |view, cx| {
-                            view.sheets.grid.scroll.resize_drag.set(None);
+                            let pointer = &view.sheets.grid.scroll.pointer;
+                            if pointer.get().axis().is_some() {
+                                pointer.set(GridPointer::Idle);
+                            }
                             match axis {
                                 GridAxis::Column => view.auto_fit_column(sheet, index, cx),
                                 GridAxis::Row => view.auto_fit_row(sheet, index, w, cx),
@@ -3493,7 +3738,7 @@ impl GridFrame {
             .then(|| format!("Show comment on {address}"));
         let cursor = if self.drag_cursor.is_some() {
             self.drag_cursor
-        } else if link && self.held_link != Some(target) && self.grid.scroll.fill_drag_start.get().is_none() {
+        } else if link && self.held_link != Some(target) && !self.grid.scroll.pointer.get().filling() {
             Some(CursorStyle::PointingHand)
         } else if !self.busy && !input_active {
             Some(CursorStyle::Crosshair)
@@ -3526,7 +3771,11 @@ impl GridFrame {
                         }
                         view.dismiss_sheet_comment(w, cx);
                         let started = view.select_grid_cell(target, event.modifiers.shift, w, cx);
-                        view.sheets.grid.scroll.selecting.set(started);
+                        view.sheets.grid.scroll.pointer.set(if started {
+                            GridPointer::SelectCells { link: None }
+                        } else {
+                            GridPointer::Idle
+                        });
                         if started && link && !event.modifiers.shift && !copy_modifier(event.modifiers)
                             && event.click_count == 1
                         {

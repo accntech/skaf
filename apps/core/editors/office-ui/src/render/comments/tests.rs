@@ -184,7 +184,7 @@ fn worksheet_comment_card_follows_the_cell_and_saves_replies() -> anyhow::Result
     let edit = view.debug_bounds("sheet-comment-edit").unwrap().center();
     view.simulate_click(edit, Modifiers::default());
     frame(&mut cx, "12-edit")?;
-    cx.update(|cx| assert!(editor.read(cx).sheet_comment.as_ref().unwrap().editing));
+    cx.update(|cx| assert!(editor.read(cx).sheet_comment.as_ref().unwrap().is_editing()));
     let cancel = view.debug_bounds("sheet-comment-cancel").unwrap().center();
     view.simulate_click(cancel, Modifiers::default());
     frame(&mut cx, "13-cancel")?;

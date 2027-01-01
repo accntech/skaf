@@ -4,7 +4,7 @@ use skaf_sheets_engine::{SheetVisibility, WorkbookSession};
 use ui::{action_button, col};
 
 use super::OfficeView;
-use crate::{PreparedOffice, open_office_window};
+use crate::{Activity, PreparedOffice, open_office_window};
 
 impl OfficeView {
     pub(super) fn confirm_delete_sheet(
@@ -125,7 +125,7 @@ impl OfficeView {
                 Ok((destination, source))
             },
             |view, (destination, source), w, cx| {
-                view.busy = true;
+                view.activity = Activity::OpeningTransferDestination;
                 if let Some(open) = view.open_workbook_tab.clone() {
                     let editor = cx.weak_entity();
                     w.defer(cx, move |w, cx| {
@@ -161,7 +161,7 @@ impl OfficeView {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.busy = false;
+        self.activity = Activity::Idle;
         match opened {
             Ok(()) => {
                 if let Some(source) = source {

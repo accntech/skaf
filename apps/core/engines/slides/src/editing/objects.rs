@@ -4,8 +4,8 @@ use opc::LazyPackage;
 use xml_tree::{Canonical, El, Node};
 
 use super::{
-    Error, Geometry, InsertedKind, MAX_INSERTED_PICTURE_BYTES, PACKAGE_LIMITS, PictureFormat,
-    PresentationEditor, ShapeBounds, SlideEdit, layout,
+    Error, Geometry, InsertedKind, LayerOrder, MAX_INSERTED_PICTURE_BYTES, PACKAGE_LIMITS,
+    PictureFormat, PresentationEditor, ShapeBounds, SlideEdit, layout,
 };
 
 const RELATIONSHIPS: Canonical<'static> = Canonical::new(&[("rel", opc::NS_RELATIONSHIPS)]);
@@ -88,25 +88,27 @@ impl PresentationEditor<'_> {
         forward: bool,
     ) -> Result<bool, Error> {
         let current = self.slides.get(&slide);
-        let already_staged = current.is_some_and(|edit| edit.layers.is_some());
-        let mut order = if let Some(order) = current.and_then(|edit| edit.layers.clone()) {
-            order
-        } else {
-            let part = self.part(slide)?;
-            let mut package = LazyPackage::open(self.source.as_ref(), &PACKAGE_LIMITS)?;
-            let root = Self::read_slide(&mut package, slide, part)?;
-            let tree = layout::tree(&root).ok_or(Error::Edit("The slide has no shape tree."))?;
-            let mut order: Vec<_> = tree.elements().filter_map(layout::shape_id).collect();
-            let mut seen = std::collections::HashSet::new();
-            if order.iter().any(|id| *id == 0 || !seen.insert(*id)) {
-                return Err(Error::Edit("The slide has ambiguous layer identifiers."));
+        let layers = current.map_or(&LayerOrder::Source, |edit| &edit.layers);
+        let mut order = match layers {
+            LayerOrder::Staged(order) => order.clone(),
+            LayerOrder::Source => {
+                let part = self.part(slide)?;
+                let mut package = LazyPackage::open(self.source.as_ref(), &PACKAGE_LIMITS)?;
+                let root = Self::read_slide(&mut package, slide, part)?;
+                let tree =
+                    layout::tree(&root).ok_or(Error::Edit("The slide has no shape tree."))?;
+                let mut order: Vec<_> = tree.elements().filter_map(layout::shape_id).collect();
+                let mut seen = std::collections::HashSet::new();
+                if order.iter().any(|id| *id == 0 || !seen.insert(*id)) {
+                    return Err(Error::Edit("The slide has ambiguous layer identifiers."));
+                }
+                order.extend(
+                    current
+                        .into_iter()
+                        .flat_map(|edit| edit.inserted.keys().copied()),
+                );
+                order
             }
-            order.extend(
-                current
-                    .into_iter()
-                    .flat_map(|edit| edit.inserted.keys().copied()),
-            );
-            order
         };
         let index = order
             .iter()
@@ -120,12 +122,12 @@ impl PresentationEditor<'_> {
         let Some(destination) = destination else {
             return Ok(false);
         };
-        if !already_staged {
+        if !layers.is_staged() {
             self.check_shape_budget()?;
             self.shape_edits += 1;
         }
         order.swap(index, destination);
-        self.edit_mut(slide).layers = Some(order);
+        self.edit_mut(slide).layers = LayerOrder::Staged(order);
         Ok(true)
     }
 }

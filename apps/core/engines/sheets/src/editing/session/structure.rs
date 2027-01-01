@@ -152,7 +152,7 @@ impl WorkbookSession {
 
     pub(super) fn install_structural_bytes(&mut self, bytes: Vec<u8>) -> Result<(), Error> {
         let mut next = Self::open(bytes.into())?;
-        next.structure_rebased = true;
+        next.base = super::WorkbookBase::Rebased;
         *self = next;
         Ok(())
     }

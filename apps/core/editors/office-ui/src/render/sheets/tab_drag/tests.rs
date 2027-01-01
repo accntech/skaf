@@ -164,8 +164,8 @@ fn worksheet_tab_drag_reorders_and_preserves_selection() -> anyhow::Result<()> {
     cx.update(|cx| {
         assert_eq!(cx.active_drag_cursor_style(), None);
         let editor = editor.read(cx);
-        assert!(editor.sheets.tab_drag.settle.is_some());
-        assert!(editor.sheets.tab_drag.pickup.is_none());
+        assert!(editor.sheets.tab_drag.settle().is_some());
+        assert!(editor.sheets.tab_drag.pickup().is_none());
         assert!(editor.history.dirty());
         assert_eq!(editor.selection, Some(Target::Cell(0, 2, 3)));
         assert_eq!(
@@ -180,7 +180,7 @@ fn worksheet_tab_drag_reorders_and_preserves_selection() -> anyhow::Result<()> {
         view.debug_bounds("sheet-cell-A1").unwrap().size.width,
         width
     );
-    cx.update(|cx| assert!(editor.read(cx).sheets.tab_drag.settle.is_none()));
+    cx.update(|cx| assert!(editor.read(cx).sheets.tab_drag.settle().is_none()));
     let dropped = view.debug_bounds("worksheet-tab-3").unwrap().center();
     let outside = point(dropped.x, dropped.y - px(45.));
     view.simulate_mouse_down(dropped, MouseButton::Left, modifiers);
@@ -214,7 +214,7 @@ fn worksheet_tab_drag_reorders_and_preserves_selection() -> anyhow::Result<()> {
     frame(&mut cx)?;
     cx.update_window(window, |_, w, cx| {
         editor.update(cx, |view, cx| {
-            assert!(view.sheets.tab_drag.pickup.is_none());
+            assert!(view.sheets.tab_drag.pickup().is_none());
             assert_eq!(view.workbook_session().unwrap().sheet_names()[3], "Sheet1");
             view.step_history(false, w, cx);
         });
@@ -260,7 +260,7 @@ fn worksheet_tab_drag_reorders_and_preserves_selection() -> anyhow::Result<()> {
     frame(&mut cx)?;
     cx.update(|cx| {
         let view = editor.read(cx);
-        assert!(view.sheets.tab_drag.settle.is_none());
+        assert!(view.sheets.tab_drag.settle().is_none());
         assert!(view.index > 0);
         assert_eq!(
             view.workbook_session().unwrap().sheet_names()[view.index],

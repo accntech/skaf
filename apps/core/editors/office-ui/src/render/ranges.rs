@@ -403,7 +403,7 @@ impl OfficeView {
 
     pub(super) fn recent_autofill_options(&self, cx: &App) -> Option<AutofillOptions> {
         let options = self.sheets.grid.autofill_options()?;
-        (!self.busy
+        (!self.busy()
             && !self.draft_changed(cx)
             && !self.browsing_formula_sheet()
             && !self.sheets.grid.inline_active()

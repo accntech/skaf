@@ -29,13 +29,64 @@ enum CommentHoverArea {
 }
 
 #[derive(Clone)]
-pub(crate) struct SheetCommentCard {
+struct CommentCardData {
     pub(super) target: Target,
     focus: FocusHandle,
     input: Entity<TextareaState>,
     messages_scroll: ScrollHandle,
-    editing: bool,
-    hover: Option<CommentHover>,
+}
+
+pub(crate) struct ActiveSheetComment {
+    data: CommentCardData,
+    mode: CommentMode,
+}
+
+enum CommentMode {
+    Hovering(CommentHover),
+    Closing { _timer: Task<()> },
+    Pinned(CommentEditor),
+}
+
+#[derive(Clone, Copy)]
+enum CommentEditor {
+    Reply,
+    Edit,
+}
+
+#[derive(Clone)]
+pub(crate) struct SheetCommentCard {
+    data: CommentCardData,
+    editor: Option<CommentEditor>,
+}
+
+impl ActiveSheetComment {
+    pub(super) fn snapshot(&self) -> SheetCommentCard {
+        SheetCommentCard {
+            data: self.data.clone(),
+            editor: match self.mode {
+                CommentMode::Pinned(editor) => Some(editor),
+                _ => None,
+            },
+        }
+    }
+
+    pub(super) fn target(&self) -> Target {
+        self.data.target
+    }
+
+    pub(super) fn is_preview(&self) -> bool {
+        !matches!(self.mode, CommentMode::Pinned(_))
+    }
+
+    fn is_editing(&self) -> bool {
+        matches!(self.mode, CommentMode::Pinned(CommentEditor::Edit))
+    }
+
+    fn pin(&mut self) {
+        if self.is_preview() {
+            self.mode = CommentMode::Pinned(CommentEditor::Reply);
+        }
+    }
 }
 
 impl OfficeView {
@@ -48,15 +99,14 @@ impl OfficeView {
         if !self
             .sheet_comment
             .as_ref()
-            .is_some_and(|card| card.target == target)
+            .is_some_and(|card| card.data.target == target)
         {
             self.create_sheet_comment(target, None, w, cx);
         }
         if let Some(card) = &mut self.sheet_comment {
-            card.hover = None;
-            w.focus(&card.focus, cx);
+            card.pin();
+            w.focus(&card.data.focus, cx);
         }
-        self.sheet_comment_close = None;
         cx.notify();
     }
 
@@ -71,9 +121,9 @@ impl OfficeView {
             && !self
                 .sheet_comment
                 .as_ref()
-                .is_some_and(|card| card.target == target)
+                .is_some_and(|card| card.data.target == target)
         {
-            if self.busy
+            if self.busy()
                 || self.sheets.grid.inline_active()
                 || self.sheets.grid.border_draw_mode().is_some()
                 || self.browsing_formula_sheet()
@@ -107,35 +157,40 @@ impl OfficeView {
         let Some(card) = self
             .sheet_comment
             .as_mut()
-            .filter(|card| card.target == target)
+            .filter(|card| card.data.target == target)
         else {
             return;
         };
-        let Some(hover) = &mut card.hover else {
-            return;
+        let mut hover = match &card.mode {
+            CommentMode::Hovering(hover) => *hover,
+            CommentMode::Closing { .. } => CommentHover {
+                cell: false,
+                card: false,
+            },
+            CommentMode::Pinned(_) => return,
         };
         match area {
             CommentHoverArea::Cell => hover.cell = hovered,
             CommentHoverArea::Card => hover.card = hovered,
         }
         if hover.cell || hover.card {
-            self.sheet_comment_close = None;
-        } else if self.sheet_comment_close.is_none() {
-            let input = card.input.downgrade();
-            self.sheet_comment_close = Some(cx.spawn_in(w, async move |editor, cx| {
+            card.mode = CommentMode::Hovering(hover);
+        } else if !matches!(card.mode, CommentMode::Closing { .. }) {
+            let input = card.data.input.downgrade();
+            let timer = cx.spawn_in(w, async move |editor, cx| {
                 cx.background_executor().timer(COMMENT_HOVER_GRACE).await;
                 let _ = cx.update(|w, cx| {
                     let _ = editor.update(cx, |view, cx| {
-                        view.sheet_comment_close = None;
                         if view.sheet_comment.as_ref().is_some_and(|card| {
-                            input.upgrade().as_ref() == Some(&card.input)
-                                && card.hover.is_some_and(|hover| !hover.cell && !hover.card)
+                            input.upgrade().as_ref() == Some(&card.data.input)
+                                && matches!(card.mode, CommentMode::Closing { .. })
                         }) {
                             view.dismiss_sheet_comment(w, cx);
                         }
                     });
                 });
-            }));
+            });
+            card.mode = CommentMode::Closing { _timer: timer };
         }
     }
 
@@ -146,7 +201,6 @@ impl OfficeView {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.sheet_comment_close = None;
         let input = cx.new(|cx| {
             TextareaState::new(w, cx)
                 .placeholder("Reply")
@@ -159,22 +213,25 @@ impl OfficeView {
         })
         .detach();
         let focus = cx.focus_handle();
-        self.sheet_comment = Some(SheetCommentCard {
-            target,
-            focus,
-            input,
-            messages_scroll: ScrollHandle::new(),
-            editing: false,
-            hover,
+        self.sheet_comment = Some(ActiveSheetComment {
+            data: CommentCardData {
+                target,
+                focus,
+                input,
+                messages_scroll: ScrollHandle::new(),
+            },
+            mode: hover.map_or(
+                CommentMode::Pinned(CommentEditor::Reply),
+                CommentMode::Hovering,
+            ),
         });
     }
 
     pub(super) fn dismiss_sheet_comment(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
-        self.sheet_comment_close = None;
         let Some(card) = self.sheet_comment.take() else {
             return false;
         };
-        if card.focus.contains_focused(w, cx) {
+        if card.data.focus.contains_focused(w, cx) {
             self.sheets.grid.focus(w, cx);
         }
         cx.notify();
@@ -182,7 +239,7 @@ impl OfficeView {
     }
 
     pub(super) fn escape_sheet_comment(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.sheet_comment.as_ref().is_some_and(|card| card.editing) {
+        if self.sheet_comment.as_ref().is_some_and(|card| card.is_editing()) {
             self.end_sheet_comment_edit(w, cx);
             true
         } else {
@@ -191,11 +248,11 @@ impl OfficeView {
     }
 
     fn edit_sheet_comment(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.busy() {
             return;
         }
         let Some(Target::Cell(sheet, row, column)) =
-            self.sheet_comment.as_ref().map(|card| card.target)
+            self.sheet_comment.as_ref().map(|card| card.data.target)
         else {
             return;
         };
@@ -210,8 +267,8 @@ impl OfficeView {
         let Some(card) = &mut self.sheet_comment else {
             return;
         };
-        card.editing = true;
-        card.input.update(cx, |input, cx| {
+        card.mode = CommentMode::Pinned(CommentEditor::Edit);
+        card.data.input.update(cx, |input, cx| {
             input.set_placeholder("Edit comment", w, cx);
             input.set_value(text, w, cx);
             input.focus(w, cx);
@@ -221,31 +278,36 @@ impl OfficeView {
 
     fn end_sheet_comment_edit(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(card) = &mut self.sheet_comment {
-            card.editing = false;
-            card.input.update(cx, |input, cx| {
+            card.mode = CommentMode::Pinned(CommentEditor::Reply);
+            card.data.input.update(cx, |input, cx| {
                 input.set_placeholder("Reply", w, cx);
                 input.set_value("", w, cx);
             });
-            w.focus(&card.focus, cx);
+            w.focus(&card.data.focus, cx);
             cx.notify();
         }
     }
 
     fn submit_sheet_comment(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(card) = self.sheet_comment.clone().filter(|_| !self.busy) else {
+        let Some(card) = self
+            .sheet_comment
+            .as_ref()
+            .filter(|_| !self.busy())
+            .map(ActiveSheetComment::snapshot)
+        else {
             return;
         };
-        let Target::Cell(sheet, row, column) = card.target else {
+        let Target::Cell(sheet, row, column) = card.data.target else {
             return;
         };
-        let text = card.input.read(cx).value().trim().to_owned();
+        let text = card.data.input.read(cx).value().trim().to_owned();
         if text.is_empty() {
             return;
         }
         let Some(mut book) = self.workbook_session().cloned() else {
             return;
         };
-        let editing = card.editing;
+        let editing = card.is_editing();
         self.run(
             w,
             cx,
@@ -266,13 +328,13 @@ impl OfficeView {
                 if view
                     .sheet_comment
                     .as_ref()
-                    .is_some_and(|open| open.input == card.input)
+                    .is_some_and(|open| open.data.input == card.data.input)
                 {
                     if editing {
                         view.end_sheet_comment_edit(w, cx);
                     } else {
-                        card.messages_scroll.scroll_to_bottom();
-                        card.input.update(cx, |input, cx| {
+                        card.data.messages_scroll.scroll_to_bottom();
+                        card.data.input.update(cx, |input, cx| {
                             input.set_value("", w, cx);
                             input.focus(w, cx);
                         });
@@ -284,8 +346,16 @@ impl OfficeView {
 }
 
 impl SheetCommentCard {
-    pub(super) fn is_preview(&self) -> bool {
-        self.hover.is_some()
+    pub(super) fn target(&self) -> Target {
+        self.data.target
+    }
+
+    fn is_preview(&self) -> bool {
+        self.editor.is_none()
+    }
+
+    fn is_editing(&self) -> bool {
+        matches!(self.editor, Some(CommentEditor::Edit))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -310,8 +380,8 @@ impl SheetCommentCard {
         let width = px(332.).min(viewport.size.width - margin * 2.);
         let top = viewport.top() + margin;
         let bottom = viewport.bottom() - margin;
-        let has_draft = !self.input.read(cx).value().trim().is_empty();
-        let needed_height = if self.editing {
+        let has_draft = !self.data.input.read(cx).value().trim().is_empty();
+        let needed_height = if self.is_editing() {
             px(158.)
         } else {
             let controls = if has_draft {
@@ -349,7 +419,7 @@ impl SheetCommentCard {
         };
         let y = preferred_y.clamp(top, limit - needed_height);
         let max_height = (limit - y).min(px(320.));
-        let Target::Cell(_, r, c) = self.target else {
+        let Target::Cell(_, r, c) = self.data.target else {
             return None;
         };
         let address = format!("{}{}", column_label(c), r + 1);
@@ -386,7 +456,7 @@ impl SheetCommentCard {
                     )
             });
         let root = &comment.root;
-        let target = self.target;
+        let target = self.data.target;
         let hover_editor = editor.clone();
         let pin_editor = editor.clone();
         let mut card = col()
@@ -394,7 +464,7 @@ impl SheetCommentCard {
             .debug_selector(|| "sheet-comment-card".into())
             .role(Role::Group)
             .aria_label(format!("Comment on {address}"))
-            .track_focus(&self.focus)
+            .track_focus(&self.data.focus)
             .absolute()
             .left(x)
             .top(y)
@@ -426,10 +496,9 @@ impl SheetCommentCard {
                         if let Some(card) = view
                             .sheet_comment
                             .as_mut()
-                            .filter(|card| card.target == target)
+                            .filter(|card| card.data.target == target)
                         {
-                            card.hover = None;
-                            view.sheet_comment_close = None;
+                            card.pin();
                             cx.notify();
                         }
                     });
@@ -443,7 +512,7 @@ impl SheetCommentCard {
                     .child(avatar(root, px(25.), colors))
                     .child(author(root).flex_1())
                     .child(div().text_xs().text_color(colors.muted).child(address))
-                    .when(comment.can_edit() && !self.editing, |header| {
+                    .when(comment.can_edit() && !self.is_editing(), |header| {
                         header.child(
                             action_button("sheet-comment-edit", "Edit comment", move |_, w, cx| {
                                 let _ = edit.update(cx, |view, cx| view.edit_sheet_comment(w, cx));
@@ -459,12 +528,12 @@ impl SheetCommentCard {
             .when(comment.is_resolved(), |card| {
                 card.child(div().text_xs().text_color(colors.muted).child("Resolved"))
             });
-        if !self.editing {
+        if !self.is_editing() {
             card = card.child(
                 col()
                     .id("sheet-comment-messages")
                     .debug_selector(|| "sheet-comment-messages".into())
-                    .track_scroll(&self.messages_scroll)
+                    .track_scroll(&self.data.messages_scroll)
                     .pl(px(33.))
                     .gap_2()
                     .min_h_0()
@@ -491,15 +560,15 @@ impl SheetCommentCard {
                     })),
             );
         }
-        if self.editing || can_reply {
-            let label = if self.editing {
+        if self.is_editing() || can_reply {
+            let label = if self.is_editing() {
                 "Edit comment"
             } else {
                 "Reply"
             };
-            let submit_label = if self.editing { "Save" } else { "Reply" };
+            let submit_label = if self.is_editing() { "Save" } else { "Reply" };
             let line_height = px(20.);
-            let input_height = if self.editing || has_draft {
+            let input_height = if self.is_editing() || has_draft {
                 px(64.)
             } else {
                 line_height + gpui_component::Size::default().input_py() * 2. + px(2.)
@@ -513,20 +582,20 @@ impl SheetCommentCard {
                         .debug_selector(|| "sheet-comment-input".into())
                         .flex_none()
                         .child(
-                            Textarea::new(&self.input)
+                            Textarea::new(&self.data.input)
                                 .aria_label(label)
                                 .line_height(line_height)
                                 .h(input_height)
                                 .disabled(busy),
                         ),
                 )
-                .when(self.editing || has_draft, |card| {
+                .when(self.is_editing() || has_draft, |card| {
                     card.child(
                         row()
                             .gap_2()
                             .justify_end()
                             .flex_none()
-                            .when(self.editing, |actions| {
+                            .when(self.is_editing(), |actions| {
                                 actions.child(
                                     action_button(
                                         "sheet-comment-cancel",

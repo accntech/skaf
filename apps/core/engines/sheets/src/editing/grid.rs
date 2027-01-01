@@ -448,6 +448,24 @@ fn append_row(
     }
 }
 
+enum CellContentEdit<'a> {
+    Keep,
+    Replace(&'a StoredValue),
+    RefreshCache(&'a El),
+}
+
+impl<'a> CellContentEdit<'a> {
+    fn select(source: &'a El, staged: Option<&'a SavedCell>, refresh_formulas: bool) -> Self {
+        if let Some(value) = staged.and_then(|edit| edit.value.as_ref()) {
+            Self::Replace(value)
+        } else if refresh_formulas && let Some(formula) = source.child("x:f") {
+            Self::RefreshCache(formula)
+        } else {
+            Self::Keep
+        }
+    }
+}
+
 fn rewrite_row(
     row: &mut El,
     canonical: &El,
@@ -492,33 +510,37 @@ fn rewrite_row(
             cell.set_attr("s", style);
             state.changed = true;
         }
-        if let Some(value) = edit.and_then(|edit| edit.value.as_ref()) {
-            check_cell(source)?;
-            state.changed = true;
-            state.removed_shared_reference |= source.attr("t") == Some("s");
-            clear_value(&mut cell, source, true);
-            let formula_changed =
-                source.child("x:f").is_some() || matches!(value, StoredValue::Formula(_));
-            state.formulas |= formula_changed;
-            state.formula_changed |= formula_changed;
-            write_cell(&mut cell, value, || result((index, column)));
-        } else if refresh_formulas && let Some(formula) = source.child("x:f") {
-            if !matches!(formula.attr("t"), None | Some("normal" | "shared")) {
-                return Err(Error::Edit(
-                    "Array formulas and data tables require a spreadsheet application.",
-                ));
-            }
-            state.formulas = true;
-            if let Some(computed) = result((index, column)) {
+        match CellContentEdit::select(source, edit, refresh_formulas) {
+            CellContentEdit::Keep => {}
+            CellContentEdit::Replace(value) => {
+                check_cell(source)?;
                 state.changed = true;
                 state.removed_shared_reference |= source.attr("t") == Some("s");
-                let pos = source
-                    .children
-                    .iter()
-                    .take_while(|n| !matches!(n, Node::El(e) if e.is("x:f")))
-                    .count();
-                clear_value(&mut cell, source, false);
-                write_formula_cache(&mut cell, (pos + 1).min(source.children.len()), computed);
+                clear_value(&mut cell, source, true);
+                let formula_changed =
+                    source.child("x:f").is_some() || matches!(value, StoredValue::Formula(_));
+                state.formulas |= formula_changed;
+                state.formula_changed |= formula_changed;
+                write_cell(&mut cell, value, || result((index, column)));
+            }
+            CellContentEdit::RefreshCache(formula) => {
+                if !matches!(formula.attr("t"), None | Some("normal" | "shared")) {
+                    return Err(Error::Edit(
+                        "Array formulas and data tables require a spreadsheet application.",
+                    ));
+                }
+                state.formulas = true;
+                if let Some(computed) = result((index, column)) {
+                    state.changed = true;
+                    state.removed_shared_reference |= source.attr("t") == Some("s");
+                    let pos = source
+                        .children
+                        .iter()
+                        .take_while(|n| !matches!(n, Node::El(e) if e.is("x:f")))
+                        .count();
+                    clear_value(&mut cell, source, false);
+                    write_formula_cache(&mut cell, (pos + 1).min(source.children.len()), computed);
+                }
             }
         }
         output.push(cell.into());

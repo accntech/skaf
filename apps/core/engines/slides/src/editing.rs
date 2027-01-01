@@ -45,8 +45,57 @@ struct SlideEdit {
     hidden: Option<bool>,
     positions: BTreeMap<u32, ShapeBounds>,
     inserted: BTreeMap<u32, InsertedObject>,
-    layers: Option<Vec<u32>>,
+    layers: LayerOrder,
     styles: BTreeMap<u32, style::TextStyles>,
+}
+
+#[derive(Clone, Default, Debug)]
+enum LayerOrder {
+    #[default]
+    Source,
+    Staged(Vec<u32>),
+}
+
+impl LayerOrder {
+    fn is_staged(&self) -> bool {
+        matches!(self, Self::Staged(_))
+    }
+}
+
+#[derive(Default)]
+struct PartEdits {
+    replacements: BTreeMap<String, Vec<u8>>,
+    additions: BTreeMap<String, Vec<u8>>,
+}
+
+#[derive(Default)]
+struct SlideOutputDraft {
+    parts: PartEdits,
+    media: Vec<(String, PictureFormat)>,
+}
+
+impl SlideOutputDraft {
+    fn prepare(mut self, package: &mut LazyPackage<'_>) -> Result<PreparedSlideOutput, Error> {
+        objects::stage_picture_types(package, self.media, &mut self.parts.replacements)?;
+        Ok(PreparedSlideOutput(self.parts))
+    }
+}
+
+struct PreparedSlideOutput(PartEdits);
+
+impl PreparedSlideOutput {
+    fn write(self, source: &[u8]) -> Result<Vec<u8>, Error> {
+        let bytes = opc::rewrite_parts_with_additions(
+            source,
+            &PACKAGE_LIMITS,
+            self.0.replacements,
+            self.0.additions,
+        )?;
+        if bytes.len() > MAX_PACKAGE_BYTES {
+            return Err(Error::TooLarge);
+        }
+        Ok(bytes)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -368,7 +417,7 @@ impl<'a> PresentationEditor<'a> {
     fn insert_object(&mut self, slide: usize, id: u32, bounds: ShapeBounds, kind: InsertedKind) {
         let edit = self.edit_mut(slide);
         edit.inserted.insert(id, InsertedObject { bounds, kind });
-        if let Some(order) = &mut edit.layers {
+        if let LayerOrder::Staged(order) = &mut edit.layers {
             order.push(id);
         }
         self.shape_edits += 1;
@@ -417,35 +466,26 @@ impl<'a> PresentationEditor<'a> {
 
     pub fn save_bytes(&self) -> Result<Vec<u8>, Error> {
         let mut package = LazyPackage::open(self.source.as_ref(), &PACKAGE_LIMITS)?;
-        let mut replacements = BTreeMap::new();
-        let mut additions = BTreeMap::new();
-        let mut media = Vec::new();
+        let mut draft = SlideOutputDraft::default();
         for (&slide, edit) in self.slides.iter() {
             if !edit.is_empty() {
                 let part = self.part(slide)?;
                 let updated = self.rewrite_slide(&mut package, slide, part, edit)?;
-                replacements.insert(opc::normalize(part), updated);
+                draft
+                    .parts
+                    .replacements
+                    .insert(opc::normalize(part), updated);
                 objects::stage_picture_parts(
                     &mut package,
                     part,
                     edit,
-                    &mut replacements,
-                    &mut additions,
-                    &mut media,
+                    &mut draft.parts.replacements,
+                    &mut draft.parts.additions,
+                    &mut draft.media,
                 )?;
             }
         }
-        objects::stage_picture_types(&mut package, media, &mut replacements)?;
-        let bytes = opc::rewrite_parts_with_additions(
-            self.source.as_ref(),
-            &PACKAGE_LIMITS,
-            replacements,
-            additions,
-        )?;
-        if bytes.len() > MAX_PACKAGE_BYTES {
-            return Err(Error::TooLarge);
-        }
-        Ok(bytes)
+        draft.prepare(&mut package)?.write(self.source.as_ref())
     }
 
     fn read_slide(package: &mut LazyPackage<'_>, slide: usize, part: &str) -> Result<El, Error> {
@@ -489,7 +529,7 @@ impl<'a> PresentationEditor<'a> {
         // branches retain their original namespace prefixes and extensions.
         if !edit.positions.is_empty()
             || !edit.inserted.is_empty()
-            || edit.layers.is_some()
+            || edit.layers.is_staged()
             || !edit.styles.is_empty()
         {
             edit_shapes(&mut original, &canonical, edit)?;
@@ -525,7 +565,7 @@ impl SlideEdit {
             && self.paragraphs.is_empty()
             && self.positions.is_empty()
             && self.inserted.is_empty()
-            && self.layers.is_none()
+            && !self.layers.is_staged()
             && self.styles.is_empty()
     }
 }
@@ -620,7 +660,7 @@ fn edit_shapes(original: &mut El, canonical: &El, edit: &SlideEdit) -> Result<()
             Node::El(element)
         }),
     );
-    if let Some(order) = &edit.layers {
+    if let LayerOrder::Staged(order) = &edit.layers {
         objects::apply_layer_order(&mut original.children, &indices, order)?;
     }
     Ok(())

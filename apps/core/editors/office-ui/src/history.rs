@@ -15,10 +15,27 @@ struct Revision<T, V> {
     value: Entry<T, V>,
 }
 
+#[derive(PartialEq, Eq)]
+enum SavePoint {
+    Missing,
+    Revision(u64),
+}
+
+enum Direction {
+    Undo,
+    Redo,
+}
+
+impl Direction {
+    fn from_redo(redo: bool) -> Self {
+        if redo { Self::Redo } else { Self::Undo }
+    }
+}
+
 pub(crate) struct History<T, V> {
     current: u64,
     next: u64,
-    saved: Option<u64>,
+    saved: SavePoint,
     bytes: usize,
     undo: VecDeque<Revision<T, V>>,
     redo: Vec<Revision<T, V>>,
@@ -29,7 +46,7 @@ impl<T, V> Default for History<T, V> {
         Self {
             current: 0,
             next: 1,
-            saved: Some(0),
+            saved: SavePoint::Revision(0),
             bytes: 0,
             undo: VecDeque::new(),
             redo: Vec::new(),
@@ -39,15 +56,15 @@ impl<T, V> Default for History<T, V> {
 
 impl<T: Clone, V: Clone> History<T, V> {
     pub(crate) fn dirty(&self) -> bool {
-        self.saved != Some(self.current)
+        self.saved != SavePoint::Revision(self.current)
     }
 
     pub(crate) fn mark_unsaved(&mut self) {
-        self.saved = None;
+        self.saved = SavePoint::Missing;
     }
 
     pub(crate) fn mark_saved(&mut self) {
-        self.saved = Some(self.current);
+        self.saved = SavePoint::Revision(self.current);
     }
 
     pub(crate) fn revision(&self) -> u64 {
@@ -79,27 +96,25 @@ impl<T: Clone, V: Clone> History<T, V> {
     }
 
     pub(crate) fn peek(&self, redo: bool) -> Option<Entry<T, V>> {
-        if redo {
-            self.redo.last()
-        } else {
-            self.undo.back()
+        match Direction::from_redo(redo) {
+            Direction::Redo => self.redo.last(),
+            Direction::Undo => self.undo.back(),
         }
         .map(|revision| revision.value.clone())
     }
 
     pub(crate) fn step(&mut self, old: T, weight: usize, redo: bool) {
-        self.move_entry(Entry::Document(old), weight, redo);
+        self.move_entry(Entry::Document(old), weight, Direction::from_redo(redo));
     }
 
     pub(crate) fn step_view(&mut self, old: V, redo: bool) {
-        self.move_entry(Entry::View(old), size_of::<V>(), redo);
+        self.move_entry(Entry::View(old), size_of::<V>(), Direction::from_redo(redo));
     }
 
-    fn move_entry(&mut self, value: Entry<T, V>, weight: usize, redo: bool) {
-        let Some(revision) = (if redo {
-            self.redo.pop()
-        } else {
-            self.undo.pop_back()
+    fn move_entry(&mut self, value: Entry<T, V>, weight: usize, direction: Direction) {
+        let Some(revision) = (match direction {
+            Direction::Redo => self.redo.pop(),
+            Direction::Undo => self.undo.pop_back(),
         }) else {
             return;
         };
@@ -112,10 +127,9 @@ impl<T: Clone, V: Clone> History<T, V> {
             weight,
             value,
         };
-        if redo {
-            self.undo.push_back(moved);
-        } else {
-            self.redo.push(moved);
+        match direction {
+            Direction::Redo => self.undo.push_back(moved),
+            Direction::Undo => self.redo.push(moved),
         }
         self.trim();
     }
@@ -135,10 +149,9 @@ impl<T: Clone, V: Clone> History<T, V> {
     }
 
     pub(crate) fn can_step(&self, redo: bool) -> bool {
-        if redo {
-            !self.redo.is_empty()
-        } else {
-            !self.undo.is_empty()
+        match Direction::from_redo(redo) {
+            Direction::Redo => !self.redo.is_empty(),
+            Direction::Undo => !self.undo.is_empty(),
         }
     }
 }

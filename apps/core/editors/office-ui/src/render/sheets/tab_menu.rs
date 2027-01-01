@@ -34,7 +34,7 @@ pub(super) struct SheetRename {
 
 impl OfficeView {
     pub(super) fn can_edit_sheet_tabs(&self, cx: &App) -> bool {
-        !self.busy
+        !self.busy()
             && !self.draft_changed(cx)
             && !self.browsing_formula_sheet()
             && !self.sheets.grid.inline_active()

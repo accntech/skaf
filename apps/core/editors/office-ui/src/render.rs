@@ -1,5 +1,5 @@
 mod comments;
-pub(crate) use comments::SheetCommentCard;
+pub(crate) use comments::ActiveSheetComment;
 mod grid;
 mod ranges;
 mod references;
@@ -169,7 +169,7 @@ impl Render for OfficeView {
                         .items_center()
                         .p_6()
                         .text_color(colors.muted)
-                        .child(if self.busy {
+                        .child(if self.busy() {
                             "Opening Office file…"
                         } else {
                             "The Office file could not be opened."
@@ -194,7 +194,7 @@ impl Render for OfficeView {
                 },
             )
             .when(
-                self.busy && matches!(contents, Some(Contents::Slides { .. })),
+                self.busy() && matches!(contents, Some(Contents::Slides { .. })),
                 |view| {
                     view.child(
                         div()
@@ -222,7 +222,7 @@ impl OfficeView {
             cx.listener(move |view, _, window, cx| view.step_history(redo, window, cx)),
         )
         .tool_icon(icon, label)
-        .enabled(!self.busy && !self.draft_changed(cx) && self.history.can_step(redo))
+        .enabled(!self.busy() && !self.draft_changed(cx) && self.history.can_step(redo))
     }
 
     fn formula_bar(&self, info: skaf_sheets_engine::CellInfo, colors: Colors) -> Div {
@@ -313,13 +313,13 @@ impl OfficeView {
                                         id,
                                         label,
                                         cx.listener(move |view, _, _, cx| {
-                                            view.cell_kind = kind;
+                                            view.draft.kind = kind;
                                             cx.notify();
                                         }),
                                     )
                                     .labeled("", label)
-                                    .selected(self.cell_kind == kind)
-                                    .enabled(!self.busy)
+                                    .selected(self.draft.kind == kind)
+                                    .enabled(!self.busy())
                                 }),
                         )
                     }),
@@ -328,7 +328,7 @@ impl OfficeView {
                 Textarea::new(&self.input)
                     .aria_label(label)
                     .h(px(82.))
-                    .disabled(self.busy),
+                    .disabled(self.busy()),
             )
             .child(
                 row()
@@ -341,7 +341,7 @@ impl OfficeView {
                         )
                         .labeled("", "Apply")
                         .primary()
-                        .enabled(!self.busy && self.draft_changed(cx)),
+                        .enabled(!self.busy() && self.draft_changed(cx)),
                     )
                     .child(
                         action_button(
@@ -353,7 +353,7 @@ impl OfficeView {
                         )
                         .labeled("", "Revert")
                         .outline()
-                        .enabled(!self.busy && self.draft_changed(cx)),
+                        .enabled(!self.busy() && self.draft_changed(cx)),
                     ),
             )
     }

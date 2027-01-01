@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     io::Write,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
 };
 use tempfile::{NamedTempFile, TempPath};
@@ -31,8 +32,110 @@ pub fn configure(minutes: u8, folder: Option<PathBuf>, cx: &mut App) {
 
 #[derive(Default)]
 pub(crate) struct Recovery {
-    pub(crate) timer: Option<Task<()>>,
-    pub(crate) last: Option<(Stamp, TempPath)>,
+    worker: RecoveryWorker,
+    copy: RecoveryCopy,
+}
+
+#[derive(Default)]
+enum RecoveryWorker {
+    #[default]
+    Disabled,
+    Waiting(Runner),
+    Writing {
+        runner: Runner,
+        stamp: Stamp,
+    },
+}
+
+struct Runner {
+    identity: Rc<()>,
+    _task: Task<()>,
+}
+
+#[derive(Default)]
+enum RecoveryCopy {
+    #[default]
+    Missing,
+    Published {
+        stamp: Stamp,
+        path: TempPath,
+    },
+}
+
+impl Recovery {
+    pub(crate) fn disable_worker(&mut self) {
+        self.worker = RecoveryWorker::Disabled;
+    }
+
+    pub(crate) fn start_worker(&mut self, identity: Rc<()>, task: Task<()>) {
+        self.worker = RecoveryWorker::Waiting(Runner {
+            identity,
+            _task: task,
+        });
+    }
+
+    pub(crate) fn waiting(&self, identity: &Rc<()>) -> bool {
+        matches!(&self.worker, RecoveryWorker::Waiting(worker) if Rc::ptr_eq(&worker.identity, identity))
+    }
+
+    pub(crate) fn begin_write(&mut self, identity: &Rc<()>, stamp: Stamp) {
+        if self.waiting(identity)
+            && let RecoveryWorker::Waiting(runner) = std::mem::take(&mut self.worker)
+        {
+            self.worker = RecoveryWorker::Writing { runner, stamp };
+        }
+    }
+
+    pub(crate) fn finish_write(
+        &mut self,
+        identity: &Rc<()>,
+        pending: Result<Pending>,
+        current: Option<Stamp>,
+    ) -> Result<()> {
+        if matches!(&self.worker, RecoveryWorker::Writing { runner, .. } if Rc::ptr_eq(&runner.identity, identity))
+            && let RecoveryWorker::Writing { runner, stamp } = std::mem::take(&mut self.worker)
+        {
+            self.worker = RecoveryWorker::Waiting(runner);
+            self.publish(stamp, pending, current)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn published_path(&self) -> Option<&Path> {
+        match &self.copy {
+            RecoveryCopy::Missing => None,
+            RecoveryCopy::Published { path, .. } => Some(path.as_ref()),
+        }
+    }
+
+
+    pub(crate) fn clear(&mut self) {
+        self.copy = RecoveryCopy::Missing;
+    }
+
+    pub(crate) fn has_copy(&self, requested: &Stamp, folder: &Path) -> bool {
+        matches!(
+            &self.copy,
+            RecoveryCopy::Published { stamp, path }
+                if stamp == requested && path.parent() == Some(folder)
+        )
+    }
+
+    pub(crate) fn publish(
+        &mut self,
+        stamp: Stamp,
+        pending: Result<Pending>,
+        current: Option<Stamp>,
+    ) -> Result<()> {
+        if current.as_ref() == Some(&stamp) {
+            self.copy = RecoveryCopy::Published {
+                stamp,
+                path: pending?.publish()?,
+            };
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -155,6 +258,46 @@ impl Pending {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replaced_recovery_worker_cannot_publish_its_pending_copy() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let view = ViewState {
+            index: 0,
+            origin: (0, 0),
+            selection: None,
+            draft: None,
+            notes_draft: None,
+            inline_shape: None,
+        };
+        let stamp = Stamp {
+            revision: 7,
+            view: view.clone(),
+        };
+        let manifest = Manifest {
+            kind: Kind::Workbook,
+            extension: "xlsx".to_owned(),
+            view,
+            edits: Vec::new(),
+        };
+        let previous = Rc::new(());
+        let active = Rc::new(());
+        let mut recovery = Recovery::default();
+        recovery.start_worker(previous.clone(), Task::ready(()));
+        recovery.begin_write(&previous, stamp.clone());
+        let outdated = Pending::write(folder.path(), b"outdated snapshot", &manifest)?;
+        recovery.disable_worker();
+        recovery.start_worker(active.clone(), Task::ready(()));
+        recovery.begin_write(&active, stamp.clone());
+        recovery.finish_write(&previous, Ok(outdated), Some(stamp.clone()))?;
+        assert!(recovery.published_path().is_none());
+        let current = Pending::write(folder.path(), b"current snapshot", &manifest)?;
+        recovery.finish_write(&active, Ok(current), Some(stamp))?;
+        assert!(recovery.waiting(&active));
+        let (_, source) = open(recovery.published_path().unwrap())?;
+        assert_eq!(&*source, b"current snapshot");
+        Ok(())
+    }
 
     #[test]
     fn publishes_complete_recovery_and_cleans_up_when_the_editor_releases_it() -> Result<()> {

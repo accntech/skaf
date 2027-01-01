@@ -118,7 +118,7 @@ impl OfficeView {
             "Save a Copy",
             cx.listener(|view, _, window, cx| view.save(window, cx)),
         )
-        .enabled(!self.busy && self.opened.is_some());
+        .enabled(!self.busy() && self.opened.is_some());
         if compact {
             button.tool_icon("save", "Save a Copy")
         } else {

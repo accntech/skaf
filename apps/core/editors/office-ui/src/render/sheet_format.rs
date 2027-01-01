@@ -977,7 +977,7 @@ impl OfficeView {
     }
 
     fn can_format_sheet(&self, w: &Window, cx: &App) -> bool {
-        !self.busy
+        !self.busy()
             && !self.browsing_formula_sheet()
             && !self.editing_formula(w, cx)
             && matches!(self.selection, Some(Target::Cell(sheet, row, column))
