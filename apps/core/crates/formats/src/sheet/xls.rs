@@ -60,6 +60,32 @@ struct Text<'a, 'b> {
     block: &'a [u8],
     stream: &'b mut Stream<'a>,
 }
+#[derive(Clone, Copy)]
+enum CharacterWidth {
+    Compressed,
+    Utf16,
+}
+
+impl CharacterWidth {
+    fn from_flags(flags: u8) -> Self {
+        if flags & 1 == 0 { Self::Compressed } else { Self::Utf16 }
+    }
+
+    fn stride(self) -> usize {
+        match self {
+            Self::Compressed => 1,
+            Self::Utf16 => 2,
+        }
+    }
+
+    fn append(self, units: &[u8], output: &mut Vec<u16>) {
+        match self {
+            Self::Compressed => output.extend(units.iter().copied().map(u16::from)),
+            Self::Utf16 => output.extend(units.as_chunks::<2>().0.iter().copied().map(u16::from_le_bytes)),
+        }
+    }
+}
+
 impl Text<'_, '_> {
     fn more(&mut self) -> Result<()> {
         let (tag, payload) = self.stream.record()?;
@@ -99,24 +125,20 @@ impl Text<'_, '_> {
         let flags = self.byte()?;
         let runs = if flags & 8 != 0 { self.word()? as usize } else { 0 };
         let extra = if flags & 4 != 0 { u32::from_le_bytes([self.byte()?, self.byte()?, self.byte()?, self.byte()?]) as usize } else { 0 };
-        let mut wide = flags & 1 != 0;
+        let mut width = CharacterWidth::from_flags(flags);
         let mut utf16 = Vec::with_capacity(count.min(self.block.len()));
         while utf16.len() < count {
             if self.block.is_empty() {
                 self.more()?;
-                wide = self.byte()? & 1 != 0;
+                width = CharacterWidth::from_flags(self.byte()?);
             }
-            let stride = if wide { 2 } else { 1 };
+            let stride = width.stride();
             let units = (self.block.len() / stride).min(count - utf16.len());
             if units == 0 {
                 return Err(BAD.into());
             }
             let (data, remaining) = self.block.split_at(units * stride);
-            if wide {
-                utf16.extend(data.as_chunks::<2>().0.iter().copied().map(u16::from_le_bytes));
-            } else {
-                utf16.extend(data.iter().copied().map(u16::from));
-            }
+            width.append(data, &mut utf16);
             self.block = remaining;
         }
         self.skip(runs * 4)?;
@@ -164,32 +186,70 @@ pub(super) fn special(value: u8, error: bool) -> String {
     .to_owned()
 }
 
+#[derive(Clone, Copy)]
+enum FormulaResult {
+    None,
+    AwaitingString { row: u32, column: u32 },
+}
+
+enum SheetRecords {
+    Cells(FormulaResult),
+    Substream { depth: usize, saved: FormulaResult },
+}
+
+impl SheetRecords {
+    fn enter_substream(&mut self) {
+        match self {
+            Self::Cells(saved) => *self = Self::Substream { depth: 1, saved: *saved },
+            Self::Substream { depth, .. } => *depth += 1,
+        }
+    }
+
+    /// A worksheet EOF ends the scan, while a nested EOF resumes its parent.
+    fn leave_substream(&mut self) -> bool {
+        match self {
+            Self::Cells(_) => true,
+            Self::Substream { depth: 1, saved } => {
+                *self = Self::Cells(*saved);
+                false
+            }
+            Self::Substream { depth, .. } => {
+                *depth -= 1;
+                false
+            }
+        }
+    }
+}
+
 fn sheet(data: &[u8], pool: &[String]) -> Result<crate::sheet::NumberedRows> {
     let mut input = Stream(data);
     if input.begin()? != 0x10 {
         return Err(BAD.into());
     }
     let mut rows = SparseRows::default();
-    let mut awaiting = None;
-    let mut depth = 0usize;
+    let mut state = SheetRecords::Cells(FormulaResult::None);
     let mut count = 0usize;
     loop {
         let (kind, body) = input.record()?;
         match kind {
             0x0809 => {
-                depth += 1;
+                state.enter_substream();
                 continue;
             }
-            0x000a if depth == 0 => break,
             0x000a => {
-                depth -= 1;
+                if state.leave_substream() {
+                    break;
+                }
                 continue;
             }
-            _ if depth != 0 => continue,
+            _ => {}
+        }
+        let SheetRecords::Cells(formula) = &mut state else { continue };
+        match kind {
             0x0207 => {
-                if let Some((r, c)) = awaiting.take() {
+                if let FormulaResult::AwaitingString { row, column } = std::mem::replace(formula, FormulaResult::None) {
                     let value = Text { block: body, stream: &mut input }.string()?;
-                    rows.push(r, c, || value)?;
+                    rows.push(row, column, || value)?;
                 }
                 continue;
             }
@@ -205,7 +265,7 @@ fn sheet(data: &[u8], pool: &[String]) -> Result<crate::sheet::NumberedRows> {
         if c > 255 {
             return Err(BAD.into());
         }
-        awaiting = None;
+        *formula = FormulaResult::None;
         let value = match kind {
             0x00fd => {
                 let s = pool.get(long(body, 6)? as usize).ok_or(BAD)?;
@@ -238,7 +298,7 @@ fn sheet(data: &[u8], pool: &[String]) -> Result<crate::sheet::NumberedRows> {
                 } else {
                     match result[0] {
                         0 => {
-                            awaiting = Some((r, c));
+                            *formula = FormulaResult::AwaitingString { row: r, column: c };
                             continue;
                         }
                         1 | 2 => special(result[2], result[0] == 2),

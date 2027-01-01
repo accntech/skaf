@@ -94,6 +94,12 @@ impl<'a> Params<'a> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum QuotedText {
+    Ordinary,
+    Escaped,
+}
+
 impl<'a> Iterator for Params<'a> {
     type Item = (&'a str, String);
 
@@ -109,20 +115,20 @@ impl<'a> Iterator for Params<'a> {
             let value = self.rest.trim_start();
             if let Some(quoted) = value.strip_prefix('"') {
                 let mut decoded = String::new();
-                let mut escaped = false;
+                let mut mode = QuotedText::Ordinary;
                 let mut end = quoted.len();
                 for (at, ch) in quoted.char_indices() {
-                    match (escaped, ch) {
-                        (true, ch) => {
+                    match (mode, ch) {
+                        (QuotedText::Escaped, ch) => {
                             decoded.push(ch);
-                            escaped = false;
+                            mode = QuotedText::Ordinary;
                         }
-                        (false, '\\') => escaped = true,
-                        (false, '"') => {
+                        (QuotedText::Ordinary, '\\') => mode = QuotedText::Escaped,
+                        (QuotedText::Ordinary, '"') => {
                             end = at + 1;
                             break;
                         }
-                        (false, ch) => decoded.push(ch),
+                        (QuotedText::Ordinary, ch) => decoded.push(ch),
                     }
                 }
                 self.rest = quoted[end..].split_once(';').map_or("", |(_, tail)| tail);
@@ -182,6 +188,31 @@ impl<'a> Archive<'a> {
     }
 }
 
+enum HeaderRead {
+    BeforeFirstField,
+    IgnoringField,
+    Folding { field: Field, bytes: Vec<u8> },
+}
+
+impl HeaderRead {
+    fn finish(&mut self, headers: &mut Headers) {
+        if let Self::Folding { field, bytes } = std::mem::replace(self, Self::IgnoringField) {
+            headers.field(field, &bytes);
+        }
+    }
+}
+
+enum BoundaryKind {
+    Part,
+    Closing,
+}
+
+struct BoundaryMatch {
+    depth: usize,
+    next: usize,
+    kind: BoundaryKind,
+}
+
 struct Scanner<'a> {
     input: &'a [u8],
     at: usize,
@@ -210,18 +241,17 @@ impl<'a> Scanner<'a> {
     fn headers(&mut self) -> Headers {
         let beginning = self.at;
         let mut headers = Headers::default();
-        let mut pending = None::<(Field, Vec<u8>)>;
-        let mut saw_fields = false;
+        let mut field_read = HeaderRead::BeforeFirstField;
         while let Some(line) = self.line() {
-            if self.marker(line.text).is_some() {
+            if self.marker(&line).is_some() {
                 break;
             }
             if line.text.trim_ascii().is_empty() {
                 self.at = line.next;
                 break;
             }
-            if matches!(line.text.first(), Some(b' ' | b'\t')) && saw_fields {
-                if let Some((_, value)) = &mut pending {
+            if matches!(line.text.first(), Some(b' ' | b'\t')) && !matches!(field_read, HeaderRead::BeforeFirstField) {
+                if let HeaderRead::Folding { bytes: value, .. } = &mut field_read {
                     let rest = line.text.trim_ascii();
                     if value.len() + 1 + rest.len() <= FIELD_LIMIT && line.next - beginning <= HEADER_LIMIT {
                         value.push(b' ');
@@ -229,56 +259,54 @@ impl<'a> Scanner<'a> {
                     }
                 }
             } else {
-                if let Some((field, bytes)) = pending.take() {
-                    headers.field(field, &bytes);
-                }
+                field_read.finish(&mut headers);
                 let Some(colon) = line.text.iter().position(|&b| b == b':') else { break };
                 let key = line.text[..colon].trim_ascii();
                 if key.is_empty() || !key.iter().all(|&b| b.is_ascii_graphic() && b != b':') {
                     break;
                 }
-                saw_fields = true;
                 if line.next - beginning <= HEADER_LIMIT
                     && let Some(field) = Field::named(key)
                 {
                     let value = line.text[colon + 1..].trim_ascii();
                     if value.len() <= FIELD_LIMIT {
-                        pending = Some((field, value.to_vec()));
+                        field_read = HeaderRead::Folding { field, bytes: value.to_vec() };
                     }
                 }
             }
             self.at = line.next;
         }
-        if let Some((field, bytes)) = pending {
-            headers.field(field, &bytes);
-        }
+        field_read.finish(&mut headers);
         if headers.media_type.is_empty() {
             headers.media_type = "text/plain".to_owned();
         }
         headers
     }
 
-    fn marker(&self, line: &[u8]) -> Option<(usize, bool)> {
-        let suffix = line.strip_prefix(b"--")?.trim_ascii_end();
+    fn marker(&self, line: &Line<'_>) -> Option<BoundaryMatch> {
+        let suffix = line.text.strip_prefix(b"--")?.trim_ascii_end();
         self.boundaries.iter().enumerate().rev().find_map(|(depth, boundary)| {
-            if suffix == boundary.as_slice() {
-                Some((depth, false))
+            let kind = if suffix == boundary.as_slice() {
+                BoundaryKind::Part
+            } else if suffix.strip_suffix(b"--") == Some(boundary.as_slice()) {
+                BoundaryKind::Closing
             } else {
-                (suffix.strip_suffix(b"--") == Some(boundary.as_slice())).then_some((depth, true))
-            }
+                return None;
+            };
+            Some(BoundaryMatch { depth, next: line.next, kind })
         })
     }
 
     /// Stop before a boundary in any open ancestor. This also recovers at the
     /// enclosing separator when a nested multipart was never closed.
-    fn boundary(&mut self) -> Option<(usize, bool, usize)> {
+    fn boundary(&mut self) -> Option<BoundaryMatch> {
         if self.boundaries.is_empty() {
             self.at = self.input.len();
             return None;
         }
         while let Some(line) = self.line() {
-            if let Some((depth, closing)) = self.marker(line.text) {
-                return Some((depth, closing, line.next));
+            if let Some(marker) = self.marker(&line) {
+                return Some(marker);
             }
             self.at = line.next;
         }
@@ -299,16 +327,16 @@ impl<'a> Scanner<'a> {
             let own = self.boundaries.len();
             self.boundaries.push(boundary);
             while self.parts < PART_LIMIT {
-                let Some((depth, closing, next)) = self.boundary() else { break };
+                let Some(BoundaryMatch { depth, next, kind }) = self.boundary() else { break };
                 if depth < own {
                     break;
                 }
                 self.at = next;
-                if closing {
+                if matches!(kind, BoundaryKind::Closing) {
                     break;
                 }
                 let part = self.headers();
-                if self.at != next || self.line().is_some_and(|line| self.marker(line.text).is_none()) {
+                if self.at != next || self.line().is_some_and(|line| self.marker(&line).is_none()) {
                     self.entity(part);
                 }
             }

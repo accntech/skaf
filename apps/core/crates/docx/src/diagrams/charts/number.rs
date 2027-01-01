@@ -46,15 +46,29 @@ impl Format {
     }
 }
 
+enum PatternPhase {
+    Prefix,
+    Fields,
+    Suffix,
+}
+
+impl PatternPhase {
+    fn finish_fields(&mut self) {
+        if matches!(self, Self::Fields) {
+            *self = Self::Suffix;
+        }
+    }
+}
+
 impl Pattern {
     fn new(code: &str) -> Self {
         let mut style = Self::default();
         let mut scan = code.chars().peekable();
         let mut quoted = false;
         let mut fields = String::new();
-        let mut done = false;
+        let mut phase = PatternPhase::Prefix;
         while let Some(ch) = scan.next() {
-            let literal = if style.numeric { &mut style.suffix } else { &mut style.prefix };
+            let literal = if matches!(phase, PatternPhase::Prefix) { &mut style.prefix } else { &mut style.suffix };
             if ch == '"' {
                 quoted = !quoted;
             } else if quoted {
@@ -76,32 +90,33 @@ impl Pattern {
                             }
                         }
                     }
-                    '#' | '0' | '?' if !done => {
-                        style.numeric = true;
+                    '#' | '0' | '?' if !matches!(phase, PatternPhase::Suffix) => {
+                        phase = PatternPhase::Fields;
                         fields.push(ch);
                     }
-                    '.' | ',' if !done && style.numeric => fields.push(ch),
-                    'E' | 'e' if !done && style.numeric && scan.peek().is_some_and(|ch| matches!(ch, '+' | '-' | '0')) => {
+                    '.' | ',' if matches!(phase, PatternPhase::Fields) => fields.push(ch),
+                    'E' | 'e' if matches!(phase, PatternPhase::Fields) && scan.peek().is_some_and(|ch| matches!(ch, '+' | '-' | '0')) => {
                         let plus = scan.next_if(|ch| matches!(ch, '+' | '-')) == Some('+');
                         let mut leading_zeros = 0;
                         while scan.next_if_eq(&'0').is_some() {
                             leading_zeros += 1;
                         }
                         style.scientific = Some(Exponent { plus, leading_zeros: leading_zeros.clamp(1, 8) });
-                        done = true;
+                        phase.finish_fields();
                     }
                     '%' => {
                         style.percent = true;
                         literal.push(ch);
-                        done |= style.numeric;
+                        phase.finish_fields();
                     }
                     _ => {
                         literal.push(ch);
-                        done |= style.numeric;
+                        phase.finish_fields();
                     }
                 }
             }
         }
+        style.numeric = !matches!(phase, PatternPhase::Prefix);
         let (integer, fraction) = fields.split_once('.').unwrap_or((&fields, ""));
         style.grouping = integer.contains(',');
         style.digits = integer.bytes().filter(|&b| b == b'0').count().min(16);
@@ -162,17 +177,19 @@ impl Pattern {
 }
 
 fn sections(code: &str) -> impl Iterator<Item = &str> {
-    let mut quote = false;
-    let mut consume = false;
+    enum SectionScan {
+        Plain,
+        Quoted,
+        ConsumeNext,
+    }
+    let mut state = SectionScan::Plain;
     code.split(move |ch| {
-        if consume {
-            consume = false;
-        } else if ch == '"' {
-            quote = !quote;
-        } else if !quote {
-            consume = matches!(ch, '\\' | '_' | '*');
-            return ch == ';';
-        }
+        state = match (&state, ch) {
+            (SectionScan::ConsumeNext, _) | (SectionScan::Quoted, '"') => SectionScan::Plain,
+            (SectionScan::Plain, '"') | (SectionScan::Quoted, _) => SectionScan::Quoted,
+            (SectionScan::Plain, '\\' | '_' | '*') => SectionScan::ConsumeNext,
+            (SectionScan::Plain, _) => return ch == ';',
+        };
         false
     })
 }

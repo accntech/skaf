@@ -21,6 +21,13 @@ pub(super) enum Token<'a> {
     End(Cow<'a, str>),
 }
 
+enum Markup {
+    Opening,
+    Closing,
+    Comment,
+    Declaration,
+}
+
 #[derive(Clone)]
 pub(super) struct Lexer<'a> {
     input: &'a str,
@@ -94,14 +101,27 @@ impl<'a> Lexer<'a> {
     }
     fn value(&mut self) -> &'a str {
         self.blanks();
-        if self.consume("\"") {
-            return self.through("\"");
+        match self.rest().as_bytes().first() {
+            Some(b'\"' | b'\'') => {
+                let quote = self.advance(1);
+                self.through(quote)
+            }
+            _ => {
+                let n = self.rest().bytes().take_while(|b| !b.is_ascii_whitespace() && !matches!(b, b'>' | b'<')).count();
+                self.advance(n)
+            }
         }
-        if self.consume("'") {
-            return self.through("'");
+    }
+    fn markup(&mut self) -> Markup {
+        if self.consume("!--") {
+            Markup::Comment
+        } else if self.consume("!") || self.consume("?") {
+            Markup::Declaration
+        } else if self.consume("/") {
+            Markup::Closing
+        } else {
+            Markup::Opening
         }
-        let n = self.rest().bytes().take_while(|b| !b.is_ascii_whitespace() && !matches!(b, b'>' | b'<')).count();
-        self.advance(n)
     }
     fn start_tag(&mut self, name: Cow<'a, str>) -> Tag<'a> {
         let mut tag = Tag { name, attrs: Vec::new(), self_close: false };
@@ -139,17 +159,21 @@ impl<'a> Iterator for Lexer<'a> {
             if !self.consume("<") {
                 return Some(Token::Text(self.advance(tail.find('<').unwrap_or(tail.len()))));
             }
-            if self.consume("!--") {
-                self.comment();
-                continue;
-            }
-            if self.consume("!") || self.consume("?") {
-                self.through(">");
-                continue;
-            }
-            let end = self.consume("/");
+            let markup = self.markup();
+            let prefix = match markup {
+                Markup::Comment => {
+                    self.comment();
+                    continue;
+                }
+                Markup::Declaration => {
+                    self.through(">");
+                    continue;
+                }
+                Markup::Opening => 1,
+                Markup::Closing => 2,
+            };
             if !self.rest().as_bytes().first().is_some_and(u8::is_ascii_alphabetic) {
-                return Some(Token::Text(&tail[..if end { 2 } else { 1 }]));
+                return Some(Token::Text(&tail[..prefix]));
             }
             let len = self.rest().bytes().take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'-' | b'_')).count();
             let raw = self.advance(len);
@@ -160,7 +184,7 @@ impl<'a> Iterator for Lexer<'a> {
             } else {
                 Cow::Borrowed(raw)
             };
-            if end {
+            if matches!(markup, Markup::Closing) {
                 self.through(">");
                 return Some(Token::End(name));
             }

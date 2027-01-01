@@ -479,8 +479,20 @@ impl Mark {
 }
 
 #[derive(Default)]
-pub(crate) struct Tables(Vec<Level>, Option<Box<Pending>>, Option<Arc<document::StyleSheet>>);
-struct Pending {
+pub(crate) struct Tables {
+    levels: Vec<Level>,
+    lookahead: Lookahead,
+    styles: Option<Arc<document::StyleSheet>>,
+}
+
+#[derive(Default)]
+enum Lookahead {
+    #[default]
+    Empty,
+    Paragraph(Box<PendingParagraph>),
+}
+
+struct PendingParagraph {
     paragraph: Paragraph,
     mark: Mark,
     cell_end: bool,
@@ -488,25 +500,51 @@ struct Pending {
 
 #[derive(Default)]
 struct Level {
-    cell_numbered: bool,
     previous_row: Membership,
     current: Option<Table>,
-    cells: Vec<Cell>,
-    content: Blocks,
+    pending: PendingRow,
     colors: row_formats::Overrides,
     grids: Vec<(usize, Vec<f32>)>,
 }
 
+#[derive(Default)]
+enum PendingRow {
+    #[default]
+    BetweenRows,
+    Reading(RowDraft),
+}
+
+#[derive(Default)]
+struct RowDraft {
+    cells: Vec<Cell>,
+    content: Blocks,
+    cell_numbered: bool,
+}
+
+impl PendingRow {
+    fn read(&mut self) -> &mut RowDraft {
+        if matches!(self, Self::BetweenRows) {
+            *self = Self::Reading(RowDraft::default());
+        }
+        let Self::Reading(row) = self else { unreachable!() };
+        row
+    }
+
+    fn can_end_inner_row(&self) -> bool {
+        matches!(self, Self::Reading(row) if !row.cells.is_empty() && row.content.is_empty())
+    }
+}
+
 impl Tables {
     pub fn with_styles(sheet: Arc<document::StyleSheet>) -> Self {
-        Self(Vec::new(), None, Some(sheet))
+        Self { styles: Some(sheet), ..Self::default() }
     }
 
     // Only visual groups need one paragraph of lookahead. A cell boundary
     // ends a visual group even when the next cell reuses its identifier.
     pub fn paragraph(&mut self, mut paragraph: Paragraph, mark: Mark, cell_end: bool, output: &mut Blocks) -> Option<()> {
         let empty = Membership::default();
-        if let Some(mut previous) = self.1.take() {
+        if let Lookahead::Paragraph(mut previous) = std::mem::take(&mut self.lookahead) {
             let adjacent = !previous.cell_end && !previous.mark.inner_cell && !previous.mark.inner_row && previous.mark.level() == mark.level();
             let prior = &previous.mark.group;
             prior.end(&mut previous.paragraph.props, if adjacent { &mark.group } else { &empty })?;
@@ -518,7 +556,7 @@ impl Tables {
         if mark.group.empty() {
             return self.emit(paragraph, mark, cell_end, output);
         }
-        self.1 = Some(Box::new(Pending { paragraph, mark, cell_end }));
+        self.lookahead = Lookahead::Paragraph(Box::new(PendingParagraph { paragraph, mark, cell_end }));
         Some(())
     }
 
@@ -534,13 +572,13 @@ impl Tables {
             output.push(para_block(paragraph));
             return Some(());
         }
-        self.0.resize_with(level, Level::default);
-        let row = self.0.last_mut()?;
+        self.levels.resize_with(level, Level::default);
+        let row = self.levels.last_mut()?;
         let ends_cell = if level > 1 {
             if cell_end || mark.row_end {
                 return None;
             }
-            if mark.inner_row && (!paragraph.is_empty() || row.cells.is_empty() || !row.content.is_empty()) {
+            if mark.inner_row && (!paragraph.is_empty() || !row.pending.can_end_inner_row()) {
                 return None;
             }
             mark.row_end = mark.inner_row;
@@ -568,36 +606,34 @@ impl Tables {
             if mark.grid.is_empty() {
                 mark.grid.clone_from(row.grids.last().map_or(&prior.grid, |(_, widths)| widths));
             }
-            let next = Level {
-                cells: std::mem::take(&mut row.cells),
-                content: std::mem::take(&mut row.content),
-                cell_numbered: row.cell_numbered,
-                ..Level::default()
-            };
+            let next = Level { pending: std::mem::take(&mut row.pending), ..Level::default() };
             self.close_to(level - 1, output)?;
-            self.0.push(next);
+            self.levels.push(next);
         }
-        self.0.last_mut()?.append(paragraph, mark, ends_cell)
+        self.levels.last_mut()?.append(paragraph, mark, ends_cell)
     }
 
     fn close_to(&mut self, depth: usize, output: &mut Blocks) -> Option<()> {
-        while self.0.len() > depth {
-            let mut closed = self.0.pop()?;
+        while self.levels.len() > depth {
+            let closed = self.levels.pop()?;
             let mut table = closed.current?;
-            // Some old producers mark complete cells but omit the row
-            // descriptors. Preserve their order without guessing edges or
-            // consuming trailing body paragraphs as another cell.
-            if self.0.is_empty()
-                && table.rows.is_empty()
-                && table.grid.is_empty()
-                && closed.cells.len() >= 2
-                && !closed.content.is_empty()
-                && closed.content.iter().all(|block| block.as_para().is_some())
-            {
-                table.rows.push(Row { cells: std::mem::take(&mut closed.cells), ..Default::default() });
-            } else if table.rows.is_empty() || !closed.cells.is_empty() || !closed.content.is_empty() {
-                return None;
-            }
+            let trailing = match closed.pending {
+                PendingRow::BetweenRows if !table.rows.is_empty() => Vec::new(),
+                // Some old producers mark complete cells but omit the row descriptors.
+                // Keep those cells as a table and reattach the trailing body paragraphs.
+                PendingRow::Reading(row)
+                    if self.levels.is_empty()
+                        && table.rows.is_empty()
+                        && table.grid.is_empty()
+                        && row.cells.len() >= 2
+                        && !row.content.is_empty()
+                        && row.content.iter().all(|block| block.as_para().is_some()) =>
+                {
+                    table.rows.push(Row { cells: row.cells, ..Default::default() });
+                    row.content
+                }
+                _ => return None,
+            };
             if !closed.previous_row.empty() {
                 let defaults = table.props.cell_margins.unwrap_or([0., 5.4, 0., 5.4]);
                 closed.previous_row.decorate_row(table.rows.last_mut()?, defaults, &Membership::default(), false)?;
@@ -605,20 +641,20 @@ impl Tables {
             if !closed.grids.is_empty() {
                 align_columns(&mut table, &closed.grids)?;
             }
-            row_formats::finish(&mut table, closed.colors, self.2.as_deref())?;
+            row_formats::finish(&mut table, closed.colors, self.styles.as_deref())?;
             let block = Arc::new(Block::Grid(table));
-            if let Some(parent) = self.0.last_mut() {
-                parent.content.push(block);
+            if let Some(parent) = self.levels.last_mut() {
+                parent.pending.read().content.push(block);
             } else {
                 output.push(block);
-                output.append(&mut closed.content);
+                output.extend(trailing);
             }
         }
         Some(())
     }
 
     pub fn end(&mut self, output: &mut Blocks) -> Option<()> {
-        if let Some(mut last) = self.1.take() {
+        if let Lookahead::Paragraph(mut last) = std::mem::take(&mut self.lookahead) {
             last.mark.group.end(&mut last.paragraph.props, &Membership::default())?;
             self.emit(last.paragraph, last.mark, last.cell_end, output)?;
         }
@@ -632,6 +668,7 @@ impl Level {
             return None;
         }
         let table = self.current.get_or_insert_with(Table::default);
+        let draft = self.pending.read();
         if table.grid.is_empty() {
             table.grid.clone_from(&mark.grid);
         }
@@ -652,7 +689,7 @@ impl Level {
             let padding = if mark.row_padding.iter().all(Option::is_some) { Some(mark.row_padding.map(Option::unwrap_or_default)) } else { None };
             let inherit_padding = padding.is_some() && (table.rows.is_empty() || table.props.cell_margins == padding);
             if !inherit_padding && mark.row_padding.iter().any(Option::is_some) {
-                let count = mark.grid.len().max(self.cells.len());
+                let count = mark.grid.len().max(draft.cells.len());
                 if count > 63 {
                     return None;
                 }
@@ -689,34 +726,34 @@ impl Level {
         if let Some(number) = paragraph.props.numbering.as_mut()
             && number.num() != 0
         {
-            if mark.single_label && self.cell_numbered {
+            if mark.single_label && draft.cell_numbered {
                 // Explicitly cancel numbering that may also come from a style.
                 number.set_definition(0);
                 number.set_level(0);
             }
-            self.cell_numbered = true;
+            draft.cell_numbered = true;
         }
         if !cell_end {
-            self.content.push(para_block(paragraph));
+            draft.content.push(para_block(paragraph));
             return Some(());
         }
-        self.cell_numbered = false;
+        draft.cell_numbered = false;
         let bare_terminator = mark.row_end
             && paragraph.is_empty()
-            && self.content.is_empty()
-            && !self.cells.is_empty()
-            && (mark.inner_row || (!mark.grid.is_empty() && self.cells.len() >= mark.grid.len()));
+            && draft.content.is_empty()
+            && !draft.cells.is_empty()
+            && (mark.inner_row || (!mark.grid.is_empty() && draft.cells.len() >= mark.grid.len()));
         if !bare_terminator {
             // Even an empty cell can have borders and spacing on its paragraph mark.
-            if self.content.is_empty() || !paragraph.is_empty() || self.content.last().is_some_and(|b| b.as_table().is_some()) {
-                self.content.push(para_block(paragraph));
+            if draft.content.is_empty() || !paragraph.is_empty() || draft.content.last().is_some_and(|b| b.as_table().is_some()) {
+                draft.content.push(para_block(paragraph));
             }
-            if self.cells.len() >= 63 {
+            if draft.cells.len() >= 63 {
                 return None;
             }
-            self.cells.push(Cell {
+            draft.cells.push(Cell {
                 props: CellProps { span: 1, ..Default::default() },
-                blocks: std::mem::take(&mut self.content),
+                blocks: std::mem::take(&mut draft.content),
                 ..Default::default()
             });
         }
@@ -724,16 +761,16 @@ impl Level {
             if !mark.grid.is_empty() && self.grids.last().map_or(&table.grid, |pair| &pair.1) != &mark.grid {
                 self.grids.push((table.rows.len(), mark.grid.clone()));
             }
-            if !mark.grid.is_empty() && self.cells.len() != mark.grid.len() {
+            if !mark.grid.is_empty() && draft.cells.len() != mark.grid.len() {
                 return None;
             }
             if table.rows.len() >= document::table::MAX_ROWS {
                 return None;
             }
-            if mark.cell_overrides.len() > self.cells.len() {
+            if mark.cell_overrides.len() > draft.cells.len() {
                 return None;
             }
-            for (cell, mut formatting) in self.cells.iter_mut().zip(mark.cell_overrides) {
+            for (cell, mut formatting) in draft.cells.iter_mut().zip(mark.cell_overrides) {
                 formatting.span = 1;
                 if let Some(values) = formatting.partial_margins {
                     if values.iter().all(Option::is_some) {
@@ -746,14 +783,14 @@ impl Level {
                 cell.props = formatting;
             }
             if mark.continuations != 0 {
-                if self.cells.len() > 63 {
+                if draft.cells.len() > 63 {
                     return None;
                 }
-                let mut merged = Vec::<Cell>::with_capacity(self.cells.len());
+                let mut merged = Vec::<Cell>::with_capacity(draft.cells.len());
                 if !mark.colors.is_empty() {
-                    mark.colors.resize(self.cells.len(), [None; 4]);
+                    mark.colors.resize(draft.cells.len(), [None; 4]);
                 }
-                for (i, mut cell) in self.cells.drain(..).enumerate() {
+                for (i, mut cell) in draft.cells.drain(..).enumerate() {
                     if mark.continuations & (1 << i) == 0 {
                         if !mark.colors.is_empty() {
                             mark.colors[merged.len()] = mark.colors[i];
@@ -778,12 +815,12 @@ impl Level {
                     }
                 }
                 mark.colors.truncate(merged.len());
-                self.cells = merged;
+                draft.cells = merged;
             }
             if mark.colors.iter().flatten().any(Option::is_some) {
                 self.colors.push((table.rows.len(), mark.colors));
             }
-            let mut next = Row { props: mark.row, cells: std::mem::take(&mut self.cells), ..Default::default() };
+            let mut next = Row { props: mark.row, cells: std::mem::take(&mut draft.cells), ..Default::default() };
             if !self.previous_row.empty() || !mark.row_group.empty() {
                 let defaults = table.props.cell_margins.unwrap_or([0., 5.4, 0., 5.4]);
                 if !self.previous_row.empty() {
@@ -793,6 +830,7 @@ impl Level {
                 self.previous_row = mark.row_group;
             }
             table.rows.push(next);
+            self.pending = PendingRow::BetweenRows;
         }
         Some(())
     }
@@ -938,6 +976,28 @@ mod tests {
             let bytes = docx::write(&doc).unwrap();
             doc = docx::read(&bytes).unwrap();
         }
+    }
+
+    #[test]
+    fn legacy_row_without_a_descriptor_preserves_trailing_paragraphs() {
+        let mut tables = Tables::default();
+        let mut blocks = Vec::new();
+        for label in ["left", "right"] {
+            let mark = Mark { inside: true, ..Mark::default() };
+            tables.paragraph(Paragraph::with_text(label, Default::default()), mark, true, &mut blocks).unwrap();
+        }
+        let trailing = Mark { inside: true, ..Mark::default() };
+        tables.paragraph(Paragraph::with_text("trailing", Default::default()), trailing, false, &mut blocks).unwrap();
+        tables.end(&mut blocks).unwrap();
+
+        assert_eq!(blocks.len(), 2);
+        let table = blocks[0].as_table().unwrap();
+        assert_eq!(table.rows.len(), 1);
+        let cells = &table.rows[0].cells;
+        assert_eq!(cells.len(), 2);
+        assert_eq!(cells[0].blocks[0].as_para().unwrap().text, "left");
+        assert_eq!(cells[1].blocks[0].as_para().unwrap().text, "right");
+        assert_eq!(blocks[1].as_para().unwrap().text, "trailing");
     }
 
     #[test]

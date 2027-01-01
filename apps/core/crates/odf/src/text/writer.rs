@@ -843,47 +843,61 @@ impl Encoder<'_> {
             .iter()
             .find_map(|block| if let FBlock::Paragraph(para) = block { para.list.map(|item| item.level.min(8)) } else { None })
             .unwrap_or(0);
-        let mut level = 0u8;
-        let mut opened_item = false;
+        #[derive(Clone, Copy)]
+        enum Position {
+            BetweenItems(u8),
+            InItem(u8),
+        }
+
+        impl Position {
+            fn depth(self) -> u8 {
+                match self {
+                    Self::BetweenItems(depth) | Self::InItem(depth) => depth,
+                }
+            }
+
+            fn close_item(&mut self, out: &mut Writer) {
+                if let Self::InItem(depth) = *self {
+                    out.close();
+                    *self = Self::BetweenItems(depth);
+                }
+            }
+
+            fn open_item(&mut self, out: &mut Writer) {
+                if let Self::BetweenItems(depth) = *self {
+                    out.open("text:list-item", &[]);
+                    *self = Self::InItem(depth);
+                }
+            }
+        }
+
+        let mut position = Position::BetweenItems(0);
         out.tag("text:list").attr("text:style-name", &list_style).attr("xml:id", current).attr_opt("text:continue-list", prior.as_deref()).open();
         for block in blocks {
             let FBlock::Paragraph(para) = block else {
                 continue;
             };
             let target = para.list.map(|score| score.level).or(para.item).unwrap_or(0).min(8).saturating_sub(offset);
-            while target < level {
-                if opened_item {
-                    out.close();
-                }
+            while target < position.depth() {
+                position.close_item(out);
                 out.close();
-                level -= 1;
-                opened_item = true;
+                position = Position::InItem(position.depth() - 1);
             }
-            while target > level {
-                if !opened_item {
-                    out.open("text:list-item", &[]);
-                }
+            while target > position.depth() {
+                position.open_item(out);
                 out.open("text:list", &[("text:style-name", &list_style)]);
-                level += 1;
-                opened_item = false;
+                position = Position::BetweenItems(position.depth() + 1);
             }
-            if para.list.is_some() && opened_item {
-                out.close();
-                opened_item = false;
+            if para.list.is_some() {
+                position.close_item(out);
             }
-            if !opened_item {
-                out.open("text:list-item", &[]);
-                opened_item = true;
-            }
+            position.open_item(out);
             self.paragraph(out, para, depth)?;
         }
-        if opened_item {
-            out.close();
-        }
-        while level > 0 {
+        position.close_item(out);
+        for _ in 0..position.depth() {
             out.close();
             out.close();
-            level -= 1;
         }
         out.close();
         Ok(())

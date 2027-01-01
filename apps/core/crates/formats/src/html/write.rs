@@ -244,22 +244,59 @@ fn paragraph_group(html: &mut String, source: &[FBlock], first: &Para) -> usize 
     consumed
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ListKind {
+    Ordered,
+    Unordered,
+}
+
 #[derive(Clone, Copy)]
+enum ItemSlot {
+    AwaitingItem,
+    InItem,
+}
+
 struct ListLevel {
-    ordered: bool,
-    has_item: bool,
+    kind: ListKind,
+    item: ItemSlot,
 }
 
 impl ListLevel {
-    fn start(&self) -> &'static str {
-        if self.ordered { "<ol>" } else { "<ul>" }
+    fn start(kind: ListKind, html: &mut String) -> Self {
+        html.push_str(match kind {
+            ListKind::Ordered => "<ol>",
+            ListKind::Unordered => "<ul>",
+        });
+        Self { kind, item: ItemSlot::AwaitingItem }
     }
 
-    fn close(&self, html: &mut String) {
-        if self.has_item {
+    fn in_item(&self) -> bool {
+        matches!(self.item, ItemSlot::InItem)
+    }
+
+    fn open_parent_item(&mut self, html: &mut String) {
+        if !self.in_item() {
+            html.push_str("<li>");
+            self.item = ItemSlot::InItem;
+        }
+    }
+
+    fn start_next_item(&mut self, html: &mut String) {
+        if self.in_item() {
+            html.push_str("</li>\n");
+        }
+        self.item = ItemSlot::InItem;
+        html.push_str("<li");
+    }
+
+    fn close(self, html: &mut String) {
+        if self.in_item() {
             html.push_str("</li>");
         }
-        html.push_str(if self.ordered { "</ol>" } else { "</ul>" });
+        html.push_str(match self.kind {
+            ListKind::Ordered => "</ol>",
+            ListKind::Unordered => "</ul>",
+        });
     }
 }
 
@@ -267,7 +304,7 @@ fn list(html: &mut String, source: &[FBlock], start: usize) -> usize {
     let mut parents: Vec<ListLevel> = Vec::new();
     let mut index = start;
     while let Some(FBlock::Paragraph(para)) = source.get(index) {
-        let order = para.list.map(|entry| entry.ordered);
+        let order = para.list.map(|entry| if entry.ordered { ListKind::Ordered } else { ListKind::Unordered });
         let Some(level) = para.list.map(|entry| entry.level).or_else(|| model::continues_list(source, index)) else { break };
         let depth = usize::from(level.min(8)) + 1;
         while parents.len() > depth {
@@ -277,34 +314,26 @@ fn list(html: &mut String, source: &[FBlock], start: usize) -> usize {
         }
 
         match order {
-            Some(ordered) => {
+            Some(kind) => {
                 if parents.len() == depth
-                    && parents.last().is_some_and(|entry| entry.ordered != ordered)
+                    && parents.last().is_some_and(|entry| entry.kind != kind)
                     && let Some(level) = parents.pop()
                 {
                     level.close(html);
                 }
                 while parents.len() < depth {
-                    if let Some(parent) = parents.last_mut().filter(|entry| !entry.has_item) {
-                        html.push_str("<li>");
-                        parent.has_item = true;
+                    if let Some(parent) = parents.last_mut() {
+                        parent.open_parent_item(html);
                     }
-                    let level = ListLevel { ordered, has_item: false };
-                    html.push_str(level.start());
-                    parents.push(level);
+                    parents.push(ListLevel::start(kind, html));
                 }
-                if let Some(level) = parents.last_mut() {
-                    if level.has_item {
-                        html.push_str("</li>\n");
-                    }
-                    level.has_item = true;
-                }
-                html.push_str("<li");
+                let Some(level) = parents.last_mut() else { break };
+                level.start_next_item(html);
                 ParagraphStyle::new(para).write(html, para, false);
                 html.push('>');
                 inline::append(html, &para.inlines, false);
             }
-            None if parents.len() == depth && parents.last().is_some_and(|entry| entry.has_item) => paragraph(html, para, false),
+            None if parents.len() == depth && parents.last().is_some_and(ListLevel::in_item) => paragraph(html, para, false),
             None => break,
         }
         index += 1;

@@ -195,12 +195,19 @@ fn numeric(raw: Option<&str>) -> Option<String> {
 }
 
 #[derive(Default)]
+enum CellSpacing {
+    #[default]
+    Leading,
+    AfterContent,
+    PendingSpace,
+}
+
+#[derive(Default)]
 struct CellText {
     value: String,
     chars: usize,
     paragraphs: u32,
-    started: bool,
-    pending_space: bool,
+    spacing: CellSpacing,
 }
 
 impl CellText {
@@ -209,8 +216,7 @@ impl CellText {
             self.push('\n');
         }
         self.paragraphs = self.paragraphs.saturating_add(1);
-        self.started = false;
-        self.pending_space = false;
+        self.spacing = CellSpacing::Leading;
     }
 
     fn push(&mut self, ch: char) {
@@ -224,14 +230,18 @@ impl CellText {
         if repeat == 0 {
             return;
         }
-        if self.pending_space {
-            self.push(' ');
-            self.pending_space = false;
-        }
+        self.flush_space();
         let clipped = (repeat as usize).min(MAX_CELL_CHARS - self.chars);
         self.value.extend(std::iter::repeat_n(ch, clipped));
         self.chars += clipped;
-        self.started = true;
+        self.spacing = CellSpacing::AfterContent;
+    }
+
+    fn flush_space(&mut self) {
+        if matches!(self.spacing, CellSpacing::PendingSpace) {
+            self.push(' ');
+            self.spacing = CellSpacing::AfterContent;
+        }
     }
 
     fn ordinary(&mut self, text: &str) {
@@ -240,14 +250,13 @@ impl CellText {
                 return;
             }
             if matches!(ch, ' ' | '\t' | '\r' | '\n') {
-                self.pending_space = self.started;
-            } else {
-                if self.pending_space {
-                    self.push(' ');
-                    self.pending_space = false;
+                if !matches!(self.spacing, CellSpacing::Leading) {
+                    self.spacing = CellSpacing::PendingSpace;
                 }
+            } else {
+                self.flush_space();
                 self.push(ch);
-                self.started = true;
+                self.spacing = CellSpacing::AfterContent;
             }
         }
     }
@@ -345,28 +354,34 @@ impl Row {
     }
 }
 
+struct OpenRow {
+    values: Row,
+    cell: Option<Cell>,
+}
+
+enum SheetState {
+    Between,
+    Ignored,
+    Selected { current_row: u32, row: Option<OpenRow> },
+}
+
 struct Workbook {
     names: Vec<String>,
     chosen_index: Option<usize>,
-    chosen: bool,
-    current_row: u32,
+    sheet: SheetState,
     populated_cells: u64,
-    row: Option<Row>,
-    cell: Option<Cell>,
     output: SparseRows,
 }
 
 impl Workbook {
     fn new(chosen_index: Option<usize>) -> Self {
-        Self {
-            names: Vec::new(),
-            chosen_index,
-            chosen: false,
-            current_row: 0,
-            populated_cells: 0,
-            row: None,
-            cell: None,
-            output: SparseRows::default(),
+        Self { names: Vec::new(), chosen_index, sheet: SheetState::Between, populated_cells: 0, output: SparseRows::default() }
+    }
+
+    fn cell(&mut self) -> Option<&mut Cell> {
+        match &mut self.sheet {
+            SheetState::Selected { row: Some(row), .. } => row.cell.as_mut(),
+            _ => None,
         }
     }
 
@@ -376,19 +391,30 @@ impl Workbook {
                 if self.names.len() >= MAX_SHEETS {
                     return Err("ODS worksheet count exceeds the limit".into());
                 }
-                self.current_row = 0;
-                self.chosen = self.chosen_index == Some(self.names.len());
+                self.sheet = if self.chosen_index == Some(self.names.len()) {
+                    SheetState::Selected { current_row: 0, row: None }
+                } else {
+                    SheetState::Ignored
+                };
                 self.names.push(bounded_string(attrs.name.as_deref().unwrap_or_default()));
             }
-            Tag::Row if self.chosen => self.row = Some(Row::new(positive_count(attrs.repeat.as_deref())?)),
-            Tag::Cell | Tag::Covered if self.row.is_some() => self.cell = Some(Cell::new(attrs, tag == Tag::Covered)?),
+            Tag::Row => {
+                if let SheetState::Selected { row, .. } = &mut self.sheet {
+                    *row = Some(OpenRow { values: Row::new(positive_count(attrs.repeat.as_deref())?), cell: None });
+                }
+            }
+            Tag::Cell | Tag::Covered => {
+                if let SheetState::Selected { row: Some(row), .. } = &mut self.sheet {
+                    row.cell = Some(Cell::new(attrs, tag == Tag::Covered)?);
+                }
+            }
             Tag::Paragraph => {
-                if let Some(cell) = &mut self.cell {
+                if let Some(cell) = self.cell() {
                     cell.text.paragraph();
                 }
             }
             Tag::Spaces | Tag::Tab | Tag::LineBreak => {
-                if let Some(cell) = &mut self.cell {
+                if let Some(cell) = self.cell() {
                     match tag {
                         Tag::Spaces => {
                             let count = count(attrs.repeat.as_deref())?;
@@ -410,21 +436,25 @@ impl Workbook {
 
     fn end(&mut self, tag: Tag) -> Result<(), String> {
         match tag {
-            Tag::Sheet => self.chosen = false,
+            Tag::Sheet => self.sheet = SheetState::Between,
             Tag::Cell | Tag::Covered => {
-                if let Some((row, cell)) = self.row.as_mut().zip(self.cell.take()) {
-                    row.add(cell, self.current_row)?;
+                if let SheetState::Selected { current_row, row: Some(row) } = &mut self.sheet
+                    && let Some(cell) = row.cell.take()
+                {
+                    row.values.add(cell, *current_row)?;
                 }
             }
             Tag::Row => {
-                if let Some(row) = self.row.take() {
-                    let end = self.current_row.saturating_add(row.repeat);
+                if let SheetState::Selected { current_row, row } = &mut self.sheet
+                    && let Some(OpenRow { values: row, .. }) = row.take()
+                {
+                    let end = current_row.saturating_add(row.repeat);
                     self.populated_cells += u64::from(row.repeat) * row.native_cells;
                     if self.populated_cells > MAX_POPULATED_CELLS {
                         return Err("ODS populated cells exceed the limit".into());
                     }
                     if !row.values.is_empty() {
-                        for at in self.current_row..end.min(MAX_ROWS as u32) {
+                        for at in *current_row..end.min(MAX_ROWS as u32) {
                             for entry in &row.values {
                                 for col in entry.columns.clone() {
                                     self.output.push(at, col, || entry.text.clone())?;
@@ -432,7 +462,7 @@ impl Workbook {
                             }
                         }
                     }
-                    self.current_row = end.min(GRID_ROWS);
+                    *current_row = end.min(GRID_ROWS);
                 }
             }
             _ => {}
@@ -444,7 +474,7 @@ impl Workbook {
         match current {
             None if !text.trim_matches([' ', '\t', '\r', '\n']).is_empty() => return Err("text outside the root of ODS content".into()),
             Some(Tag::Paragraph | Tag::Span) => {
-                if let Some(cell) = &mut self.cell {
+                if let Some(cell) = self.cell() {
                     cell.text.ordinary(text);
                 }
             }
@@ -460,9 +490,23 @@ fn scan(xml: &str, selected: Option<usize>) -> Result<Workbook, String> {
     reader.resolver_mut().set_max_namespace_bindings(256);
     let mut result = Workbook::new(selected);
     let mut stack = Vec::new();
-    let mut root = false;
-    let mut declaration = false;
-    let mut version = XmlVersion::Implicit1_0;
+    #[derive(Clone, Copy)]
+    enum Envelope {
+        Prologue(Option<XmlVersion>),
+        Body(XmlVersion),
+        Closed(XmlVersion),
+    }
+
+    impl Envelope {
+        fn version(self) -> XmlVersion {
+            match self {
+                Self::Prologue(None) => XmlVersion::Implicit1_0,
+                Self::Prologue(Some(version)) | Self::Body(version) | Self::Closed(version) => version,
+            }
+        }
+    }
+
+    let mut envelope = Envelope::Prologue(None);
     loop {
         match reader.read_event().map_err(|error| format!("invalid ODS content: {error}"))? {
             event @ (Event::Start(_) | Event::Empty(_)) => {
@@ -477,32 +521,39 @@ fn scan(xml: &str, selected: Option<usize>) -> Result<Workbook, String> {
                 let (uri, name) = reader.resolver().resolve_element(element.name());
                 let tag = Tag::classify(namespace(uri)?, name.as_ref(), stack.last().copied());
                 if stack.is_empty() {
-                    if root || tag != Tag::Root {
+                    if !matches!(envelope, Envelope::Prologue(_)) || tag != Tag::Root {
                         return Err("expected one OpenDocument content element".into());
                     }
-                    root = true;
+                    envelope = Envelope::Body(envelope.version());
                 }
-                result.start(tag, attributes(&element, reader.resolver(), version)?)?;
+                result.start(tag, attributes(&element, reader.resolver(), envelope.version())?)?;
                 if empty {
                     result.end(tag)?;
+                    if stack.is_empty() {
+                        envelope = Envelope::Closed(envelope.version());
+                    }
                 } else {
                     stack.push(tag);
                 }
             }
-            Event::End(_) => result.end(stack.pop().ok_or_else(|| "unexpected closing tag in ODS content".to_owned())?)?,
+            Event::End(_) => {
+                result.end(stack.pop().ok_or_else(|| "unexpected closing tag in ODS content".to_owned())?)?;
+                if stack.is_empty() {
+                    envelope = Envelope::Closed(envelope.version());
+                }
+            }
             Event::Text(text) => {
                 if text.as_ref().contains("]]>") {
                     return Err("unexpected CDATA terminator in ODS content".into());
                 }
-                result.text(stack.last().copied(), &text.xml_content(version))?;
+                result.text(stack.last().copied(), &text.xml_content(envelope.version()))?;
             }
-            Event::CData(text) if !stack.is_empty() => result.text(stack.last().copied(), &text.xml_content(version))?,
+            Event::CData(text) if !stack.is_empty() => result.text(stack.last().copied(), &text.xml_content(envelope.version()))?,
             Event::GeneralRef(reference) if !stack.is_empty() => {
                 result.text(stack.last().copied(), xml_reference(&reference)?.encode_utf8(&mut [0; 4]))?
             }
-            Event::Decl(header) if !declaration && !root => {
-                version = header.xml_version().map_err(|error| error.to_string())?;
-                declaration = true;
+            Event::Decl(header) if matches!(envelope, Envelope::Prologue(None)) => {
+                envelope = Envelope::Prologue(Some(header.xml_version().map_err(|error| error.to_string())?));
             }
             Event::DocType(_) | Event::Decl(_) | Event::GeneralRef(_) | Event::CData(_) => {
                 return Err("unexpected declaration or reference in ODS XML".into());
@@ -511,7 +562,7 @@ fn scan(xml: &str, selected: Option<usize>) -> Result<Workbook, String> {
             Event::PI(_) | Event::Comment(_) => {}
         }
     }
-    if !stack.is_empty() || result.names.is_empty() {
+    if !matches!(envelope, Envelope::Closed(_)) || result.names.is_empty() {
         return Err("ODS content does not contain a complete spreadsheet".into());
     }
     Ok(result)

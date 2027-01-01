@@ -548,7 +548,7 @@ fn shared_strings(input: &str) -> Result<Vec<Box<str>>, String> {
     let mut xml = Xml::new(input);
     xml.root(&[Tag::StringTable])?;
     let mut all = Vec::new();
-    let mut text = TextBuffer::default();
+    let mut entry = None;
     let mut bytes = 0;
     loop {
         match xml.next()? {
@@ -556,17 +556,26 @@ fn shared_strings(input: &str) -> Result<Vec<Box<str>>, String> {
                 if all.len() == MAX_SHARED_ITEMS {
                     return Err("spreadsheet shared-string count exceeds the limit".into());
                 }
+                entry = Some(TextBuffer::default());
             }
             Node::Close(Tag::StringItem) if xml.path == [Tag::StringTable] => {
-                let value = std::mem::take(&mut text).decoded();
+                let value = entry.take().unwrap_or_default().decoded();
                 bytes += value.len();
                 if bytes > MAX_TEXT_BYTES {
                     return Err("spreadsheet shared strings exceed the text limit".into());
                 }
                 all.push(value.into_boxed_str());
             }
-            Node::Text(value) if item_text(&xml.path) => text.push(&value),
-            Node::Character(ch) if item_text(&xml.path) => text.character(ch),
+            Node::Text(value) if item_text(&xml.path) => {
+                if let Some(text) = &mut entry {
+                    text.push(&value);
+                }
+            }
+            Node::Character(ch) if item_text(&xml.path) => {
+                if let Some(text) = &mut entry {
+                    text.character(ch);
+                }
+            }
             Node::End => return Ok(all),
             _ => {}
         }
@@ -665,41 +674,65 @@ impl CellType {
     }
 }
 
+#[derive(Default)]
+enum CellContent {
+    #[default]
+    Absent,
+    Capturing(TextBuffer),
+    Saved(TextBuffer),
+}
+
+impl CellContent {
+    fn open(&mut self) {
+        *self = match std::mem::take(self) {
+            Self::Absent => Self::Capturing(TextBuffer::default()),
+            Self::Capturing(text) | Self::Saved(text) => Self::Saved(text),
+        };
+    }
+
+    fn close(&mut self) {
+        if let Self::Capturing(text) = self {
+            *self = Self::Saved(std::mem::take(text));
+        }
+    }
+
+    fn text(&mut self) -> Option<&mut TextBuffer> {
+        match self {
+            Self::Capturing(text) => Some(text),
+            Self::Absent | Self::Saved(_) => None,
+        }
+    }
+
+    fn buffer(self) -> Option<TextBuffer> {
+        match self {
+            Self::Capturing(text) | Self::Saved(text) => Some(text),
+            Self::Absent => None,
+        }
+    }
+}
+
 struct Cell {
     column: u32,
     kind: CellType,
-    value: TextBuffer,
-    inline: TextBuffer,
-    started_value: bool,
-    started_inline: bool,
-    capture_value: bool,
-    capture_inline: bool,
+    value: CellContent,
+    inline: CellContent,
 }
 
 impl Cell {
     fn new(column: u32, kind: CellType) -> Self {
-        Self {
-            column,
-            kind,
-            value: TextBuffer::default(),
-            inline: TextBuffer::default(),
-            started_value: false,
-            started_inline: false,
-            capture_value: false,
-            capture_inline: false,
-        }
+        Self { column, kind, value: CellContent::Absent, inline: CellContent::Absent }
     }
 
     fn display(self, strings: &[Box<str>], date_1904: bool) -> String {
-        if matches!(self.kind, CellType::Inline) && self.started_inline {
-            return self.inline.decoded();
+        if matches!(self.kind, CellType::Inline)
+            && let Some(inline) = self.inline.buffer()
+        {
+            return inline.decoded();
         }
-        if !self.started_value {
-            return String::new();
-        }
-        let raw = self.value.raw();
+        let Some(value) = self.value.buffer() else { return String::new() };
+        let raw = value.raw();
         match self.kind {
-            CellType::Text | CellType::Inline => self.value.decoded(),
+            CellType::Text | CellType::Inline => value.decoded(),
             CellType::Shared => raw
                 .and_then(|value| value.parse::<usize>().ok())
                 .and_then(|index| strings.get(index))
@@ -716,10 +749,10 @@ impl Cell {
     fn text(&mut self, path: &[Tag]) -> Option<&mut TextBuffer> {
         const VALUE: &[Tag] = &[Tag::Worksheet, Tag::SheetData, Tag::Row, Tag::Cell, Tag::Value];
         const INLINE: &[Tag] = &[Tag::Worksheet, Tag::SheetData, Tag::Row, Tag::Cell, Tag::Inline];
-        if self.capture_value && path == VALUE {
-            Some(&mut self.value)
-        } else if self.capture_inline && matches!(path.strip_prefix(INLINE), Some([Tag::Text] | [Tag::Run, Tag::Text])) {
-            Some(&mut self.inline)
+        if path == VALUE {
+            self.value.text()
+        } else if matches!(path.strip_prefix(INLINE), Some([Tag::Text] | [Tag::Run, Tag::Text])) {
+            self.inline.text()
         } else {
             None
         }
@@ -822,12 +855,22 @@ fn read_sheet(input: &str, strings: &[Box<str>], date_1904: bool) -> Result<supe
             }
             Node::Open(Tag::Value, _) if xml.path.strip_suffix(&[Tag::Value]) == Some(CELL) => {
                 if let Some(cell) = cell.as_mut() {
-                    cell.capture_value = !std::mem::replace(&mut cell.started_value, true);
+                    cell.value.open();
                 }
             }
             Node::Open(Tag::Inline, _) if xml.path.strip_suffix(&[Tag::Inline]) == Some(CELL) => {
                 if let Some(cell) = cell.as_mut() {
-                    cell.capture_inline = !std::mem::replace(&mut cell.started_inline, true);
+                    cell.inline.open();
+                }
+            }
+            Node::Close(Tag::Value) if xml.path == CELL => {
+                if let Some(cell) = cell.as_mut() {
+                    cell.value.close();
+                }
+            }
+            Node::Close(Tag::Inline) if xml.path == CELL => {
+                if let Some(cell) = cell.as_mut() {
+                    cell.inline.close();
                 }
             }
             Node::Text(text) => {

@@ -479,7 +479,7 @@ fn decode_package(pkg: &mut LazyPackage<'_>, mode: Mode) -> Option<DecodedPackag
     if let Some(props) = pkg.read_limited(CORE, 256 << 10).ok()? {
         page::properties(&props, &mut doc)?;
     }
-    if review.level_only {
+    if matches!(review.numbering, review::Numbering::NeedsResolution) {
         styles::resolve_numbers(&mut doc);
     }
     cache.finish_charts(&mut doc)?;

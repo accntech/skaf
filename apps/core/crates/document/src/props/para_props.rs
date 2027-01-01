@@ -693,12 +693,28 @@ pub struct NumRef {
 }
 
 impl NumRef {
+    const INHERITED_DEFINITION: u64 = 1 << 63;
+
     pub const fn new(definition: u32, depth: u8) -> Self {
         Self { packed: (definition as u64) << 8 | depth as u64 }
     }
 
+    /// An imported level that still needs a list definition from the paragraph style.
+    pub const fn inherited_definition(depth: u8) -> Self {
+        Self { packed: Self::INHERITED_DEFINITION | depth as u64 }
+    }
+
+    pub const fn awaits_inherited_definition(self) -> bool {
+        self.packed & Self::INHERITED_DEFINITION != 0
+    }
+
     pub const fn num(self) -> u32 {
-        (self.packed >> 8) as u32
+        if self.awaits_inherited_definition() {
+            // Keep the legacy wire value for references retained in stored imported content.
+            u32::MAX
+        } else {
+            (self.packed >> 8) as u32
+        }
     }
 
     pub const fn level(self) -> u8 {
@@ -710,7 +726,7 @@ impl NumRef {
     }
 
     pub fn set_level(&mut self, depth: u8) {
-        *self = Self::new(self.num(), depth);
+        self.packed = (self.packed & !u64::from(u8::MAX)) | u64::from(depth);
     }
 }
 
@@ -1057,6 +1073,25 @@ impl ParaProps {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inherited_numbering_can_be_resolved_without_changing_the_numref_wire_shape() {
+        let mut pending = NumRef::inherited_definition(2);
+        assert_eq!(std::mem::size_of::<NumRef>(), 8);
+        pending.set_level(3);
+        assert!(pending.awaits_inherited_definition());
+        assert_eq!(pending.level(), 3);
+
+        let legacy: NumRef = serde_json::from_str(r#"{"num":4294967295,"level":3}"#).unwrap();
+        assert!(!legacy.awaits_inherited_definition());
+        assert_ne!(legacy, pending);
+
+        pending.set_definition(17);
+        assert!(!pending.awaits_inherited_definition());
+        let encoded = serde_json::to_value(pending).unwrap();
+        assert_eq!(encoded, serde_json::json!({"num": 17, "level": 3}));
+        assert_eq!(serde_json::from_value::<NumRef>(encoded).unwrap(), pending);
+    }
 
     #[test]
     fn formatting_preserves_continuation_and_ignores_revision_history() {

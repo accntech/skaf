@@ -47,18 +47,54 @@ impl Budget<'_> {
 }
 
 #[derive(Default)]
+enum FieldRead {
+    #[default]
+    Body,
+    Instruction {
+        start: usize,
+        code: String,
+    },
+    Scalar {
+        code: String,
+        result: String,
+    },
+    Hyperlink {
+        code: String,
+        target: String,
+    },
+}
+
+impl FieldRead {
+    fn is_open(&self) -> bool {
+        !matches!(self, Self::Body)
+    }
+
+    fn has_result(&self) -> bool {
+        matches!(self, Self::Scalar { .. } | Self::Hyperlink { .. })
+    }
+
+    fn code(&self) -> Option<&str> {
+        match self {
+            Self::Body => None,
+            Self::Instruction { code, .. } | Self::Scalar { code, .. } | Self::Hyperlink { code, .. } => Some(code),
+        }
+    }
+
+    fn link(&self) -> Option<&String> {
+        if let Self::Hyperlink { target, .. } = self { Some(target) } else { None }
+    }
+}
+
+#[derive(Default)]
 struct Story<'a> {
     blocks: Blocks,
     tables: Tables,
     para: Paragraph,
     pending: String,
-    instruction: Option<String>,
-    field_start: usize,
+    field: FieldRead,
     form: String,
     toc_end: Option<usize>,
-    result: Option<String>,
     lead: Option<u16>,
-    hyperlink: Option<String>,
     link_range: Option<(usize, String)>,
     shape_preview: Option<usize>,
     storage_id: Option<i32>,
@@ -97,19 +133,15 @@ impl<'a> Story<'a> {
     }
 
     fn append(&mut self, ch: char) {
-        if self.hyperlink.is_some() {
-            self.pending.push(ch);
-        } else if let Some(cached) = &mut self.result {
-            cached.push(ch);
-        } else if let Some(code) = &mut self.instruction {
-            code.push(ch);
-        } else {
-            self.pending.push(ch);
+        match &mut self.field {
+            FieldRead::Body | FieldRead::Hyperlink { .. } => self.pending.push(ch),
+            FieldRead::Instruction { code, .. } => code.push(ch),
+            FieldRead::Scalar { result, .. } => result.push(ch),
         }
     }
 
     fn active_link(&self) -> Option<&String> {
-        self.hyperlink.as_ref().or_else(|| self.link_range.as_ref().map(|pair| &pair.1))
+        self.field.link().or_else(|| self.link_range.as_ref().map(|pair| &pair.1))
     }
 
     fn flush(&mut self) {
@@ -196,7 +228,7 @@ impl<'a> Story<'a> {
             && let Some((font, code)) = formats.symbol_at(fc, attrs.overlay.bytes())
         {
             let scalar = char::from_u32(u32::from(code)).unwrap_or(char::REPLACEMENT_CHARACTER);
-            if self.instruction.is_some() && self.hyperlink.is_none() {
+            if self.field.is_open() && self.field.link().is_none() {
                 self.append(scalar);
             } else {
                 self.flush();
@@ -212,23 +244,23 @@ impl<'a> Story<'a> {
         match unit {
             // Old Word can pad a hidden run with NUL, which has no
             // representation in XML. Keep rejecting visible control bytes.
-            0 if self.instruction.is_none() && self.formatting.hidden == Some(true) => (),
+            0 if !self.field.is_open() && self.formatting.hidden == Some(true) => (),
             0xd800..=0xdbff => self.lead = Some(unit),
-            0x13 if self.instruction.is_none() => {
+            0x13 if !self.field.is_open() => {
                 if budget.fields == MAX_FIELDS {
                     return Err(Error::Limit("Too many Word fields".into()));
                 }
                 budget.fields += 1;
                 self.flush();
-                self.instruction = Some(String::new());
-                self.field_start = cp;
+                self.field = FieldRead::Instruction { start: cp, code: String::new() };
             }
-            0x14 if self.result.is_none() => {
-                let Some(code) = &mut self.instruction else {
+            0x14 if !self.field.has_result() => {
+                let FieldRead::Instruction { start, code } = &mut self.field else {
                     self.invalid = true;
                     return Ok(());
                 };
-                if let Some(keyword) = context.fields.keyword(self.field_start)
+                let field_start = *start;
+                if let Some(keyword) = context.fields.keyword(field_start)
                     && let Some(local) = code.split_whitespace().next()
                     && !local.eq_ignore_ascii_case(keyword)
                 {
@@ -237,8 +269,7 @@ impl<'a> Story<'a> {
                 }
                 let is_toc = code.split_whitespace().next().is_some_and(|command| command.eq_ignore_ascii_case("TOC"));
                 if is_toc && self.toc_end.is_none() {
-                    let Some((end, flags)) = context.fields.matching_end(self.field_start, self.toc_end.is_some() || self.link_range.is_some())
-                    else {
+                    let Some((end, flags)) = context.fields.matching_end(field_start, self.toc_end.is_some() || self.link_range.is_some()) else {
                         self.invalid = true;
                         return Ok(());
                     };
@@ -247,14 +278,15 @@ impl<'a> Story<'a> {
                         return Ok(());
                     }
                     self.toc_end = Some(end);
-                    let instr = self.instruction.take().unwrap_or_default().trim().to_owned();
+                    let instr = code.trim().to_owned();
+                    self.field = FieldRead::Body;
                     self.para.push_object(
                         InlineObject::FieldStart { form: String::new(), instr, locked: flags.locked, dirty: flags.dirty },
                         &CharProps::default(),
                     );
                     return Ok(());
                 }
-                let extent = context.fields.matching_end(self.field_start, self.toc_end.is_some() || self.link_range.is_some());
+                let extent = context.fields.matching_end(field_start, self.toc_end.is_some() || self.link_range.is_some());
                 let private = extent.is_some_and(|(_, flags)| flags.private_result);
                 if code.split_whitespace().next().is_some_and(|name| name.eq_ignore_ascii_case("EMBED")) {
                     self.storage_id = self.run.and_then(|run| crate::pictures::object_storage_id(run.2));
@@ -274,35 +306,39 @@ impl<'a> Story<'a> {
                     && end > cp
                 {
                     self.link_range = Some((end, target.clone()));
-                    self.instruction = None;
+                    self.field = FieldRead::Body;
                     return Ok(());
                 }
-                self.hyperlink = target;
-                self.result = Some(String::new());
+                let code = std::mem::take(code);
+                self.field =
+                    if let Some(target) = target { FieldRead::Hyperlink { code, target } } else { FieldRead::Scalar { code, result: String::new() } };
             }
-            0x15 if self.link_range.as_ref().is_some_and(|(end, _)| *end == cp) && self.instruction.is_none() => {
+            0x15 if self.link_range.as_ref().is_some_and(|(end, _)| *end == cp) && !self.field.is_open() => {
                 self.flush();
                 self.link_range = None;
             }
-            0x15 if self.toc_end == Some(cp) && self.instruction.is_none() => {
+            0x15 if self.toc_end == Some(cp) && !self.field.is_open() => {
                 self.toc_end = None;
                 self.flush();
                 self.para.push_object(InlineObject::FieldEnd, &CharProps::default());
             }
-            0x15 if self.instruction.is_some() => {
-                let instr = self.instruction.take().unwrap_or_default();
+            0x15 if self.field.is_open() => {
                 self.shape_preview = None;
                 self.storage_id = None;
                 if std::mem::take(&mut self.displayed_object) {
-                    self.result = None;
+                    self.field = FieldRead::Body;
                     return Ok(());
                 }
-                if self.hyperlink.is_some() {
+                if matches!(self.field, FieldRead::Hyperlink { .. }) {
                     self.flush();
-                    self.hyperlink = None;
-                    self.result = None;
+                    self.field = FieldRead::Body;
                     return Ok(());
                 }
+                let (instr, mut result) = match std::mem::take(&mut self.field) {
+                    FieldRead::Instruction { code, .. } => (code, String::new()),
+                    FieldRead::Scalar { code, result } => (code, result),
+                    FieldRead::Body | FieldRead::Hyperlink { .. } => return Ok(()),
+                };
                 let first = instr.split_whitespace().next().unwrap_or_default();
                 if ["TOC", "ADDIN"].iter().any(|key| first.eq_ignore_ascii_case(key)) {
                     self.invalid = true;
@@ -311,7 +347,6 @@ impl<'a> Story<'a> {
                         self.invalid = true;
                         return Ok(());
                     };
-                    let mut result = self.result.take().unwrap_or_default();
                     // Private field data can include non-display strings.
                     // Use the decoded form state, never expose that cache.
                     if flags.private_result {
@@ -336,14 +371,14 @@ impl<'a> Story<'a> {
                     self.para.push_object(field, &CharProps { link: self.active_link().cloned(), ..Default::default() });
                 }
             }
-            0x08 if self.instruction.is_none() || (self.result.is_some() && self.instruction.as_deref().is_some_and(is_shape_instruction)) => {
+            0x08 if !self.field.is_open() || (self.field.has_result() && self.field.code().is_some_and(is_shape_instruction)) => {
                 let (before, after) = budget.pictures.take_object_markers(cp);
                 let Some(image) = budget.pictures.floating_at(cp, doc) else {
                     self.invalid = true;
                     return Ok(());
                 };
                 let plain = CharProps::default();
-                let in_field = self.instruction.is_some();
+                let in_field = self.field.is_open();
                 if in_field {
                     self.shape_preview = Some(cp + 1);
                 } else {
@@ -362,8 +397,8 @@ impl<'a> Story<'a> {
             }
             // Word stores an inline preview immediately after an editable
             // OfficeArt anchor in the result of the SHAPE field.
-            0x01 if self.result.is_none() && self.instruction.is_some() && self.run.is_some_and(|run| crate::pictures::is_field_data(run.2)) => {
-                let name = self.instruction.as_deref().and_then(|code| code.split_whitespace().next()).unwrap_or_default();
+            0x01 if !self.field.has_result() && self.field.is_open() && self.run.is_some_and(|run| crate::pictures::is_field_data(run.2)) => {
+                let name = self.field.code().and_then(|code| code.split_whitespace().next()).unwrap_or_default();
                 if ["FORMDROPDOWN", "FORMTEXT", "FORMCHECKBOX"].iter().any(|n| name.eq_ignore_ascii_case(n)) {
                     let form = self.run.and_then(|run| crate::forms::read(run.2, budget.pictures.data()?, name));
                     if let Some(xml) = form {
@@ -377,10 +412,10 @@ impl<'a> Story<'a> {
                 // Never turn it into an image, execute it or follow a link.
                 // Keep the public instruction and result in the field model.
             }
-            0x01 if self.result.is_some() && self.instruction.as_deref().is_some_and(is_preview_instruction) => {
+            0x01 if self.field.has_result() && self.field.code().is_some_and(is_preview_instruction) => {
                 // Read only the local result. An EMBED separator can identify
                 // a storage in this same container. LINK paths stay inert.
-                let mut tokens = self.instruction.as_deref().unwrap_or_default().split_whitespace();
+                let mut tokens = self.field.code().unwrap_or_default().split_whitespace();
                 let name = tokens.next().unwrap_or_default();
                 let Some(mut image) = self.run.and_then(|run| budget.pictures.read_object_preview(run.2, doc)) else {
                     if name.eq_ignore_ascii_case("INCLUDEPICTURE") && self.run.is_some_and(|run| budget.pictures.has_uncached_picture_link(run.2)) {
@@ -403,7 +438,7 @@ impl<'a> Story<'a> {
                 self.displayed_object = true;
             }
             0x01 if self.shape_preview == Some(cp) => self.shape_preview = None,
-            0x01 if self.instruction.is_none() && attrs.key == 0 => {
+            0x01 if !self.field.is_open() && attrs.key == 0 => {
                 let Some(image) = self.run.and_then(|run| budget.pictures.read(run.2, doc)) else {
                     self.invalid = true;
                     return Ok(());
@@ -412,13 +447,13 @@ impl<'a> Story<'a> {
                 let props = CharProps { no_proof: None, ..self.formatting.clone() };
                 self.para.push_object(image, &props);
             }
-            0x02 if self.instruction.is_none() => {
+            0x02 if !self.field.is_open() => {
                 if let Some(&(kind, id)) = context.notes.get(&cp) {
                     self.flush();
                     self.para.push_object(InlineObject::NoteRef { kind, id, custom: String::new() }, &CharProps::default());
                 }
             }
-            0x07 | 0x0d | 0x0c if self.instruction.is_none() && (unit != 0x0c || context.closes.is_some_and(|s| s.contains_key(&(cp + 1)))) => {
+            0x07 | 0x0d | 0x0c if !self.field.is_open() && (unit != 0x0c || context.closes.is_some_and(|s| s.contains_key(&(cp + 1)))) => {
                 let overlay = attrs.overlay.bytes();
                 budget.overlay(overlay.len())?;
                 let data = if formats.paragraph_needs_data(fc, overlay) { budget.pictures.data() } else { None };
@@ -441,7 +476,7 @@ impl<'a> Story<'a> {
             0x1f => self.append('\u{ad}'),
             // Some header streams contain a stale end marker after the
             // closing paragraph. Never close an unrelated or listed field.
-            0x15 if context.closes.is_none() && self.instruction.is_none() && self.toc_end.is_none() && !context.fields.listed(cp) => {}
+            0x15 if context.closes.is_none() && !self.field.is_open() && self.toc_end.is_none() && !context.fields.listed(cp) => {}
             0x05 => {} // Annotation anchors have no inline object in the model.
             9 | 12 | 14 | 32.. => self.append(char::from_u32(u32::from(unit)).unwrap_or(char::REPLACEMENT_CHARACTER)),
             _ => self.invalid = true,
@@ -465,7 +500,7 @@ impl<'a> Story<'a> {
             return Ok(None);
         }
         if out.invalid
-            || out.instruction.is_some()
+            || out.field.is_open()
             || out.link_range.is_some()
             || out.toc_end.is_some()
             || context.closes.is_some_and(|s| s.len() != out.section_marks)

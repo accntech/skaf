@@ -154,8 +154,8 @@ pub(super) fn emit<'a>(render: &mut Body<'a>, document: &'a Document) -> Option<
                 return None;
             }
             // Unreferenced notes are retained as-is. They have no number.
-            render.first_note_paragraph = render.referenced_notes.get(&id).is_some_and(|s| s.is_empty());
-            render.note = Some((note_kind, id));
+            let mark = if render.referenced_notes.get(&id).is_some_and(|s| s.is_empty()) { super::NoteMark::Pending } else { super::NoteMark::Body };
+            render.note = Some(super::NoteExport { kind: note_kind, id, mark });
             if !render.blocks(&mut xml, &part.blocks, 1) {
                 return None;
             }

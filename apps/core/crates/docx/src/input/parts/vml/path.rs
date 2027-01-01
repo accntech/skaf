@@ -9,6 +9,11 @@ pub(super) enum Failure {
     Unsupported,
 }
 
+enum PathSupport {
+    Polyline,
+    ContainsCurve,
+}
+
 /// VML's omitted coordinates are zero. Every nonempty numeric token advances
 /// the cursor, and every command consumes a bounded number of points.
 fn coordinates(input: &[u8], values: &mut Vec<f64>) -> Result<(), Failure> {
@@ -70,7 +75,7 @@ pub(super) fn decode(raw: &str, origin: (f32, f32), space: (f32, f32)) -> Result
     let mut cursor = [0., 0.];
     let (mut fill, mut stroke) = (true, true);
     let mut remaining = MAX_POINTS;
-    let mut pending_curve = false;
+    let mut support = PathSupport::Polyline;
     let mut pos = 0;
     let mut points = Vec::new();
     let mut flush = |path: &mut FreePath| {
@@ -147,21 +152,21 @@ pub(super) fn decode(raw: &str, origin: (f32, f32), space: (f32, f32)) -> Result
                     ]);
                 }
             }
-            (b'c' | b'v', None) | (b'a', Some(b'e' | b'l')) if !points.is_empty() && points.len() % 6 == 0 => pending_curve = true,
-            (b'a', Some(b'r' | b't')) | (b'w', Some(b'a' | b'r')) if !points.is_empty() && points.len() % 8 == 0 => pending_curve = true,
-            (b'q', Some(b'b')) if !points.is_empty() && points.len() % 4 == 0 => pending_curve = true,
-            (b'q', Some(b'x' | b'y')) if !points.is_empty() && points.len() % 2 == 0 => pending_curve = true,
+            (b'c' | b'v', None) | (b'a', Some(b'e' | b'l')) if !points.is_empty() && points.len() % 6 == 0 => support = PathSupport::ContainsCurve,
+            (b'a', Some(b'r' | b't')) | (b'w', Some(b'a' | b'r')) if !points.is_empty() && points.len() % 8 == 0 => {
+                support = PathSupport::ContainsCurve
+            }
+            (b'q', Some(b'b')) if !points.is_empty() && points.len() % 4 == 0 => support = PathSupport::ContainsCurve,
+            (b'q', Some(b'x' | b'y')) if !points.is_empty() && points.len() % 2 == 0 => support = PathSupport::ContainsCurve,
             _ => return Err(Failure::Invalid),
         }
     }
     flush(&mut current)?;
-    if pending_curve {
-        return Err(Failure::Unsupported);
+    match support {
+        PathSupport::ContainsCurve => Err(Failure::Unsupported),
+        PathSupport::Polyline if output.paths.is_empty() => Err(Failure::Invalid),
+        PathSupport::Polyline => Ok(ShapePath { path: output, fill, stroke }),
     }
-    if output.paths.is_empty() {
-        return Err(Failure::Invalid);
-    }
-    Ok(ShapePath { path: output, fill, stroke })
 }
 
 #[cfg(test)]

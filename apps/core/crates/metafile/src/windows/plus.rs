@@ -4,7 +4,7 @@ use kurbo::{Affine, BezPath, Point, Rect, Shape, Vec2};
 
 use crate::{
     Color, Font, TruncationReason,
-    graphics::{Canvas, Face, Paint, Pen, radius_shape},
+    graphics::{Canvas, Face, Paint, PathBracket, Pen, radius_shape},
 };
 
 use super::{Record, append_poly, arc, bitmap::Pixels, region, wide};
@@ -35,23 +35,50 @@ impl Default for State {
 }
 
 #[derive(Default)]
+enum PlaybackMode {
+    #[default]
+    BeforeHeader,
+    Dual,
+    Exclusive,
+    /// GetDC temporarily lets ordinary GDI records run in an otherwise exclusive stream.
+    ExclusiveGdi,
+}
+
+impl PlaybackMode {
+    fn begin_record(&mut self) {
+        if matches!(self, Self::ExclusiveGdi) {
+            *self = Self::Exclusive;
+        }
+    }
+
+    fn get_dc(&mut self) {
+        if matches!(self, Self::Exclusive) {
+            *self = Self::ExclusiveGdi;
+        }
+    }
+}
+
+struct ObjectFragment {
+    identity: u16,
+    bytes: Vec<u8>,
+}
+
+#[derive(Default)]
 pub(super) struct Session {
     objects: HashMap<u8, Resource>,
     saved: Vec<(u32, State)>,
     state: State,
-    opened: bool,
-    dual: bool,
-    gdi: bool,
+    mode: PlaybackMode,
     dpi: f64,
     records: usize,
     clip_work: usize,
     object_bytes: usize,
-    fragment: Option<(u16, Vec<u8>)>,
+    fragment: Option<ObjectFragment>,
 }
 
 impl Session {
     pub(super) fn exclusive(&self) -> bool {
-        self.opened && !self.dual && !self.gdi
+        matches!(self.mode, PlaybackMode::Exclusive)
     }
 
     pub(super) fn read(&mut self, cv: &mut Canvas, data: &[u8]) {
@@ -73,7 +100,7 @@ impl Session {
                 cv.stop(TruncationReason::OpcodeLimitExceeded);
                 return;
             }
-            self.gdi = false;
+            self.mode.begin_record();
             if self.apply(cv, tag, flags, Record(&pending[12..12 + content])).is_none() {
                 cv.skip();
             }
@@ -92,11 +119,10 @@ impl Session {
         let rect_stride = point_stride * 2;
         match tag {
             0x4001 => {
-                self.opened = true;
-                self.dual = flags & 1 != 0;
+                self.mode = if flags & 1 != 0 { PlaybackMode::Dual } else { PlaybackMode::Exclusive };
                 self.dpi = f64::from(r.unsigned(8)?).clamp(1., 10_000.);
             }
-            0x4004 => self.gdi = true,
+            0x4004 => self.mode.get_dc(),
             0x4008 => self.object(cv, flags, r)?,
             0x4009 => {
                 let bounds = cv.surface?;
@@ -307,7 +333,7 @@ impl Session {
                 }
                 self.clip_work += len;
                 let projected = (cv.mapping() * self.transform()) * path.as_ref();
-                let saved = cv.path.replace((projected, true));
+                let saved = std::mem::replace(&mut cv.path, PathBracket::Recording(projected));
                 std::mem::swap(&mut cv.dc.paths, &mut self.state.paths);
                 std::mem::swap(&mut cv.dc.clip, &mut self.state.clip);
                 cv.choose_clip(if mode == 0 { 5 } else { 1 });
@@ -417,10 +443,10 @@ impl Session {
                 return None;
             }
             let data = r.0.get(4..)?;
-            if self.fragment.as_ref().is_none_or(|(key, _)| key != &identity) {
-                self.fragment = Some((identity, Vec::new()));
+            if self.fragment.as_ref().is_none_or(|fragment| fragment.identity != identity) {
+                self.fragment = Some(ObjectFragment { identity, bytes: Vec::new() });
             }
-            let (_, buf) = self.fragment.as_mut()?;
+            let buf = &mut self.fragment.as_mut()?.bytes;
             if buf.len().checked_add(data.len())? > total {
                 self.fragment = None;
                 return None;
@@ -429,9 +455,9 @@ impl Session {
             buf.extend(data);
             return Some(());
         }
-        let pending = self.fragment.take().filter(|(key, _)| *key == identity);
+        let pending = self.fragment.take().filter(|fragment| fragment.identity == identity);
         let mut buffer;
-        let r = if let Some((_, bytes)) = pending {
+        let r = if let Some(ObjectFragment { bytes, .. }) = pending {
             buffer = bytes;
             if buffer.len().saturating_add(r.0.len()) > 64 * 1024 * 1024 {
                 return None;

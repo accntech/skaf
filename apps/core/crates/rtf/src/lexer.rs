@@ -58,18 +58,36 @@ pub fn is_rtf(bytes: &[u8]) -> bool {
 pub struct Tokens<'a> {
     original: &'a [u8],
     rest: &'a [u8],
-    binary: Option<usize>,
+    next: NextToken,
+}
+
+#[derive(Clone, Copy)]
+enum NextToken {
+    Syntax,
+    Binary(usize),
 }
 
 impl std::fmt::Debug for Tokens<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Tokens").field("offset", &self.offset()).field("remaining", &self.rest.len()).field("binary", &self.binary).finish()
+        let binary = match self.next {
+            NextToken::Syntax => None,
+            NextToken::Binary(bytes) => Some(bytes),
+        };
+        f.debug_struct("Tokens")
+            .field("offset", &self.offset())
+            .field("remaining", &self.rest.len())
+            .field("binary", &binary)
+            .finish()
     }
 }
 
 impl<'a> Tokens<'a> {
     pub fn new(input: &'a [u8]) -> Self {
-        Self { original: input, rest: input, binary: None }
+        Self {
+            original: input,
+            rest: input,
+            next: NextToken::Syntax,
+        }
     }
 
     pub fn offset(&self) -> usize {
@@ -113,7 +131,9 @@ impl<'a> Tokens<'a> {
             self.take(1);
         }
         if name == "bin" {
-            self.binary = param.and_then(|n| usize::try_from(n).ok());
+            self.next = param
+                .and_then(|n| usize::try_from(n).ok())
+                .map_or(NextToken::Syntax, NextToken::Binary);
         }
         Token::Word { name, param }
     }
@@ -128,25 +148,35 @@ fn nibble(byte: u8) -> Option<u8> {
     }
 }
 
-pub(crate) fn append_hex(data: &[u8], pending: &mut Option<u8>, out: &mut Vec<u8>, limit: usize) -> bool {
-    for byte in data.iter().copied().filter_map(nibble) {
-        if let Some(high) = pending.take() {
-            if out.len() >= limit {
-                return false;
+#[derive(Default)]
+pub(crate) enum HexPair {
+    #[default]
+    Empty,
+    High(u8),
+}
+
+impl HexPair {
+    pub(crate) fn append(&mut self, data: &[u8], out: &mut Vec<u8>, limit: usize) -> bool {
+        for nibble in data.iter().copied().filter_map(nibble) {
+            match std::mem::take(self) {
+                Self::Empty => *self = Self::High(nibble),
+                Self::High(high) => {
+                    if out.len() >= limit {
+                        return false;
+                    }
+                    out.push((high << 4) | nibble);
+                }
             }
-            out.push((high << 4) | byte);
-        } else {
-            *pending = Some(byte);
         }
+        true
     }
-    true
 }
 
 impl<'a> Iterator for Tokens<'a> {
     type Item = Token<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if let Some(size) = self.binary.take() {
+        if let NextToken::Binary(size) = std::mem::replace(&mut self.next, NextToken::Syntax) {
             return Some(Token::Bin(self.take(size)));
         }
         loop {

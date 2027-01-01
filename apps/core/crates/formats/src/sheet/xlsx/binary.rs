@@ -45,19 +45,47 @@ fn wide(data: &mut &[u8], max: usize) -> Result<String> {
     let units = take(data, n)?.as_chunks::<2>().0.iter().copied().map(u16::from_le_bytes);
     Ok(char::decode_utf16(units).take(max).map(|ch| ch.unwrap_or(char::REPLACEMENT_CHARACTER)).collect())
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BookRecords {
+    Outside,
+    Workbook,
+    Bundle,
+    /// Recover the existing stream position if another workbook begins before the bundle closes.
+    BundleOutsideWorkbook,
+}
+
+impl BookRecords {
+    fn begin_workbook(self) -> Self {
+        match self {
+            Self::Outside | Self::Workbook => Self::Workbook,
+            Self::Bundle | Self::BundleOutsideWorkbook => Self::Bundle,
+        }
+    }
+
+    fn end_workbook(self) -> Self {
+        match self {
+            Self::Outside | Self::Workbook => Self::Outside,
+            Self::Bundle | Self::BundleOutsideWorkbook => Self::BundleOutsideWorkbook,
+        }
+    }
+
+    fn in_workbook(self) -> bool {
+        matches!(self, Self::Workbook | Self::Bundle)
+    }
+}
+
 pub(super) fn workbook(input: &[u8]) -> Result<(bool, Vec<Tab>)> {
     let mut date_1904 = false;
     let mut tabs = Vec::new();
-    let mut in_book = false;
-    let mut in_bundle = false;
+    let mut state = BookRecords::Outside;
     records(input, |tag, mut data| {
         match tag {
-            131 => in_book = true,
-            132 => in_book = false,
-            143 if in_book => in_bundle = true,
-            144 => in_bundle = false,
-            153 if in_book => date_1904 = word(&mut data)? & 1 != 0,
-            156 if in_book && in_bundle => {
+            131 => state = state.begin_workbook(),
+            132 => state = state.end_workbook(),
+            143 if state.in_workbook() => state = BookRecords::Bundle,
+            144 => state = if state.in_workbook() { BookRecords::Workbook } else { BookRecords::Outside },
+            153 if state.in_workbook() => date_1904 = word(&mut data)? & 1 != 0,
+            156 if state == BookRecords::Bundle => {
                 if tabs.len() >= MAX_TABS {
                     return Err("Too many binary sheets".into());
                 }
@@ -70,7 +98,7 @@ pub(super) fn workbook(input: &[u8]) -> Result<(bool, Vec<Tab>)> {
         }
         Ok(())
     })?;
-    if in_book || in_bundle || tabs.is_empty() {
+    if state != BookRecords::Outside || tabs.is_empty() {
         return Err(INVALID.into());
     }
     Ok((date_1904, tabs))
@@ -94,27 +122,26 @@ pub(super) fn shared_strings(input: &[u8]) -> Result<Vec<Box<str>>> {
     Ok(items)
 }
 
+enum GridRecords {
+    Outside,
+    AwaitingRow,
+    Row { index: u32, next_column: u32 },
+}
+
 pub(super) fn read_sheet(input: &[u8], strings: &[Box<str>]) -> Result<crate::sheet::NumberedRows> {
     let mut rows = SparseRows::default();
-    let mut current = None;
-    let mut grid = false;
-    let mut next = 0;
+    let mut grid = GridRecords::Outside;
     records(input, |tag, mut data| {
         match tag {
-            145 => {
-                grid = true;
-                current = None;
-            }
-            146 => grid = false,
-            0 if grid => {
-                current = Some(word(&mut data)?);
-                next = 0;
-            }
-            1..=18 | 62 if grid => {
-                let row = current.ok_or(INVALID)?;
+            145 => grid = GridRecords::AwaitingRow,
+            146 => grid = GridRecords::Outside,
+            0 if !matches!(grid, GridRecords::Outside) => grid = GridRecords::Row { index: word(&mut data)?, next_column: 0 },
+            1..=18 | 62 if !matches!(grid, GridRecords::Outside) => {
+                let GridRecords::Row { index: row, next_column } = &mut grid else { return Err(INVALID.into()) };
+                let row = *row;
                 let implicit = (12..=18).contains(&tag);
-                let col = if implicit { next } else { word(&mut data)? };
-                next = col.checked_add(1).ok_or(INVALID)?;
+                let col = if implicit { *next_column } else { word(&mut data)? };
+                *next_column = col.checked_add(1).ok_or(INVALID)?;
                 take(&mut data, 4)?;
                 let kind = if implicit { tag - 11 } else { tag };
                 let text = match kind {
@@ -140,7 +167,7 @@ pub(super) fn read_sheet(input: &[u8], strings: &[Box<str>]) -> Result<crate::sh
         }
         Ok(())
     })?;
-    if grid {
+    if !matches!(grid, GridRecords::Outside) {
         return Err(INVALID.into());
     }
     Ok(rows.data)

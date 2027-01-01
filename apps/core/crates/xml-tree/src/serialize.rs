@@ -1,6 +1,9 @@
 //! Encode document trees and incremental output into one UTF-8 buffer.
 use crate::{El, Node};
-use std::fmt::{self, Display, Write};
+use std::{
+    fmt::{self, Display, Write},
+    num::NonZeroUsize,
+};
 
 pub const DECL_STANDALONE: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
 pub const DECL: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
@@ -197,22 +200,55 @@ pub struct Writer {
     buf: String,
     indent: Option<String>,
     stack: Vec<String>,
-    suppressed: usize,
+    scope: WriteScope,
 }
+
+#[derive(Default, Debug)]
+enum WriteScope {
+    #[default]
+    Emitting,
+    Suppressed(NonZeroUsize),
+}
+
+impl WriteScope {
+    fn emitting(&self) -> bool {
+        matches!(self, Self::Emitting)
+    }
+
+    fn suppress_child(&mut self) {
+        *self = Self::Suppressed(match self {
+            Self::Emitting => NonZeroUsize::MIN,
+            Self::Suppressed(depth) => depth.checked_add(1).expect("XML nesting overflow"),
+        });
+    }
+
+    fn close_suppressed(&mut self) -> bool {
+        let Self::Suppressed(depth) = *self else {
+            return false;
+        };
+        *self = NonZeroUsize::new(depth.get() - 1).map_or(Self::Emitting, Self::Suppressed);
+        true
+    }
+}
+
+enum OpeningTag<'w> {
+    Pending(&'w str),
+    Suppressed,
+}
+
 pub struct Tag<'w> {
     owner: &'w mut Writer,
-    key: &'w str,
-    active: bool,
+    opening: OpeningTag<'w>,
 }
 impl Tag<'_> {
     pub fn attr(self, key: &str, value: impl Display) -> Self {
-        if self.active {
+        if matches!(self.opening, OpeningTag::Pending(_)) {
             attribute(&mut self.owner.buf, key, value);
         }
         self
     }
     pub fn attrs(self, items: &[(&str, &str)]) -> Self {
-        if self.active {
+        if matches!(self.opening, OpeningTag::Pending(_)) {
             for &(name, value) in items {
                 if is_name(name) {
                     let output = &mut self.owner.buf;
@@ -233,25 +269,26 @@ impl Tag<'_> {
         }
     }
     pub fn empty(self) {
-        if self.active {
+        if matches!(self.opening, OpeningTag::Pending(_)) {
             self.owner.buf.push_str("/>");
             self.owner.newline();
         }
     }
     pub fn open(self) {
-        if self.active {
-            self.owner.buf.push('>');
-            self.owner.newline();
-            self.owner.stack.push(self.key.to_owned());
-        } else {
-            self.owner.suppressed += 1;
+        match self.opening {
+            OpeningTag::Pending(name) => {
+                self.owner.buf.push('>');
+                self.owner.newline();
+                self.owner.stack.push(name.to_owned());
+            }
+            OpeningTag::Suppressed => self.owner.scope.suppress_child(),
         }
     }
     pub fn text(self, text: &str) {
-        if self.active {
+        if let OpeningTag::Pending(name) = self.opening {
             self.owner.buf.push('>');
             self.owner.text(text);
-            let _ = write!(self.owner.buf, "</{}>", self.key);
+            let _ = write!(self.owner.buf, "</{name}>");
             self.owner.newline();
         }
     }
@@ -277,12 +314,12 @@ impl Writer {
         }
     }
     pub fn doctype(&mut self, name: &str) {
-        if is_name(name) && self.suppressed == 0 {
+        if is_name(name) && self.scope.emitting() {
             let _ = writeln!(self.buf, "<!DOCTYPE {name}>");
         }
     }
     pub fn pi(&mut self, target: &str, data: &str) {
-        if self.suppressed != 0 {
+        if !self.scope.emitting() {
             return;
         }
         let len = self.buf.len();
@@ -292,13 +329,18 @@ impl Writer {
         }
     }
     pub fn tag<'w>(&'w mut self, name: &'w str) -> Tag<'w> {
-        let active = self.suppressed == 0 && is_name(name);
-        if active {
+        let opening = if self.scope.emitting() && is_name(name) {
             pad(&mut self.buf, self.indent.as_deref(), self.stack.len());
             self.buf.push('<');
             self.buf.push_str(name);
+            OpeningTag::Pending(name)
+        } else {
+            OpeningTag::Suppressed
+        };
+        Tag {
+            owner: self,
+            opening,
         }
-        Tag { owner: self, key: name, active }
     }
     fn start<'w>(&'w mut self, name: &'w str, attrs: &[(&str, &str)]) -> Tag<'w> {
         let tag = self.tag(name);
@@ -315,8 +357,7 @@ impl Writer {
         self.start(name, attrs).open();
     }
     pub fn close(&mut self) {
-        if self.suppressed > 0 {
-            self.suppressed -= 1;
+        if self.scope.close_suppressed() {
             return;
         }
         if let Some(key) = self.stack.pop() {
@@ -326,23 +367,23 @@ impl Writer {
         }
     }
     pub fn text(&mut self, text: &str) {
-        if self.suppressed == 0 {
+        if self.scope.emitting() {
             push_esc(&mut self.buf, text);
         }
     }
     pub fn cdata(&mut self, text: &str) {
-        if self.suppressed == 0 {
+        if self.scope.emitting() {
             cdata(&mut self.buf, text);
         }
     }
     /// Append trusted XML only. Use text() for user input.
     pub fn raw(&mut self, xml: &str) {
-        if self.suppressed == 0 {
+        if self.scope.emitting() {
             self.buf.push_str(xml);
         }
     }
     pub fn tree(&mut self, tree: &El) {
-        if self.suppressed == 0 {
+        if self.scope.emitting() {
             render(&mut self.buf, tree, self.indent.as_deref(), self.stack.len());
         }
     }
@@ -350,7 +391,7 @@ impl Writer {
         &self.buf
     }
     pub fn finish(mut self) -> String {
-        self.suppressed = 0;
+        self.scope = WriteScope::Emitting;
         while !self.stack.is_empty() {
             self.close();
         }

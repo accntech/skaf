@@ -1,6 +1,6 @@
 //! Simple selectors in tag/class matching order. Comma-separated selectors
 //! reference one declaration block, even when a sheet has a long selector list.
-use super::Style;
+use super::{Quote, Style};
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
@@ -141,23 +141,16 @@ fn declarations(input: &str) -> Vec<Declaration> {
 fn next_delimiter(s: &str, delimiters: &[u8]) -> Option<(usize, u8)> {
     let bytes = s.as_bytes();
     let mut index = 0;
-    let mut quote = 0;
+    let mut quote = Quote::Unquoted;
     let mut parens = 0usize;
     while let Some(&c) = bytes.get(index) {
-        if quote != 0 {
-            if c == b'\\' {
-                index += 1;
-            } else if c == quote {
-                quote = 0;
-            }
-        } else {
-            match c {
-                b'\'' | b'"' => quote = c,
-                b'(' => parens = parens.saturating_add(1),
-                b')' => parens = parens.saturating_sub(1),
-                _ if parens == 0 && delimiters.contains(&c) => return Some((index, c)),
-                _ => {}
-            }
+        match (quote, c) {
+            (Quote::Quoted(_), b'\\') => index += 1,
+            (Quote::Unquoted, b'(') => parens = parens.saturating_add(1),
+            (Quote::Unquoted, b')') => parens = parens.saturating_sub(1),
+            (Quote::Unquoted, b'\'' | b'"') | (Quote::Quoted(_), _) => quote = quote.after(c),
+            (Quote::Unquoted, _) if parens == 0 && delimiters.contains(&c) => return Some((index, c)),
+            (Quote::Unquoted, _) => {}
         }
         index += 1;
     }
@@ -172,20 +165,14 @@ fn remove_comments(input: &str) -> std::borrow::Cow<'_, str> {
     let bytes = input.as_bytes();
     let mut i = 0;
     let mut start = 0;
-    let mut quote = 0;
+    let mut quote = Quote::Unquoted;
     while i < bytes.len() {
         let b = bytes[i];
         if b == b'\\' {
             i = i.saturating_add(2);
             continue;
         }
-        if quote != 0 {
-            if b == quote {
-                quote = 0;
-            }
-        } else if matches!(b, b'\'' | b'"') {
-            quote = b;
-        } else if bytes[i..].starts_with(b"/*") {
+        if matches!(quote, Quote::Unquoted) && bytes[i..].starts_with(b"/*") {
             out.push_str(&input[start..i]);
             let Some(end) = input[i + 2..].find("*/") else {
                 return out.into();
@@ -195,6 +182,7 @@ fn remove_comments(input: &str) -> std::borrow::Cow<'_, str> {
             out.push(' ');
             continue;
         }
+        quote = quote.after(b);
         i += 1;
     }
     out.push_str(&input[start..]);

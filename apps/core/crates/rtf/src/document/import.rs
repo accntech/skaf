@@ -34,8 +34,7 @@ struct Scope {
     uc: usize,
     encoding: u16,
     font_page: Option<u16>,
-    in_table: bool,
-    table_level: usize,
+    table: TableScope,
     line_twips: Option<i32>,
     line_multiple: bool,
     edge: Option<Edge>,
@@ -49,6 +48,39 @@ struct Scope {
     delete_author: i32,
     stamp: u32,
     delete_stamp: u32,
+}
+
+#[derive(Clone, Copy)]
+enum TableScope {
+    Body { level: usize },
+    Cell { level: usize },
+}
+
+impl Default for TableScope {
+    fn default() -> Self {
+        Self::Body { level: 0 }
+    }
+}
+
+impl TableScope {
+    fn level(self) -> usize {
+        match self {
+            Self::Body { level } | Self::Cell { level } => level,
+        }
+    }
+
+    fn in_table(self) -> bool {
+        matches!(self, Self::Cell { .. })
+    }
+
+    fn set_level(&mut self, level: usize) {
+        *self = if self.in_table() { Self::Cell { level } } else { Self::Body { level } };
+    }
+
+    fn set_membership(&mut self, in_table: bool) {
+        let level = self.level();
+        *self = if in_table { Self::Cell { level } } else { Self::Body { level } };
+    }
 }
 
 #[derive(Clone)]
@@ -103,12 +135,13 @@ impl Story {
         self.finish_para(state, false);
         while self.nested.len() > wanted {
             if let Some(mut child) = self.nested.pop() {
-                self.active_grid().row_open = true;
-                child.flush(&mut self.active_grid().cell);
+                let parent = self.active_grid();
+                parent.open();
+                child.flush(parent.cell_content());
             }
         }
         while self.nested.len() < wanted {
-            self.active_grid().row_open = true;
+            self.active_grid().open();
             let mut child = Grid::default();
             child.neutral = self.grid.neutral;
             child.begin();
@@ -125,10 +158,10 @@ impl Story {
         if text.is_empty() {
             return;
         }
-        if self.para.is_empty() && !state.in_table {
+        if self.para.is_empty() && !state.table.in_table() {
             self.select_level(state, 1);
         }
-        if self.para.is_empty() && !state.in_table && !self.grid.row_open {
+        if self.para.is_empty() && !state.table.in_table() && !self.grid.is_open() {
             self.grid.flush(&mut self.body);
         }
         self.para.push_text(text, chr);
@@ -141,8 +174,8 @@ impl Story {
         }
         self.para.props = state.para.clone();
         let para = para_block(std::mem::take(&mut self.para));
-        if (state.in_table || self.active_grid().row_open) && matches!(self.mode, Mode::Body | Mode::Other) {
-            self.active_grid().cell.push(para);
+        if (state.table.in_table() || self.active_grid().is_open()) && matches!(self.mode, Mode::Body | Mode::Other) {
+            self.active_grid().cell_content().push(para);
         } else {
             self.grid.flush(&mut self.body);
             self.body.push(para);
@@ -152,7 +185,7 @@ impl Story {
     fn break_section(&mut self, state: &Scope) {
         // A section mark terminates a paragraph even if the previous word
         // already ended one. The empty boundary is distinct when pasted.
-        self.finish_para(state, !state.in_table && self.mode == Mode::Body);
+        self.finish_para(state, !state.table.in_table() && self.mode == Mode::Body);
         self.flush_tables(state);
         if self.mode != Mode::Body || self.section_count >= MAX_SECTIONS - 1 {
             return;
@@ -522,8 +555,7 @@ impl Reader {
             }
             "pard" => {
                 state.para = ParaProps::default();
-                state.in_table = false;
-                state.table_level = 0;
+                state.table = TableScope::default();
                 state.line_twips = None;
                 state.edge = None;
                 state.para_author = 0;
@@ -532,7 +564,7 @@ impl Reader {
             "s" => state.para.style = self.styles.get(&value).cloned(),
             "cs" => state.chr.style = self.char_styles.get(&value).cloned(),
             "outlinelevel" => state.para.outline_level = Some(value.clamp(0, 9) as u8),
-            "intbl" => state.in_table = on,
+            "intbl" => state.table.set_membership(on),
             "b" => state.chr.bold = Some(on),
             "i" => state.chr.italic = Some(on),
             "fs" if value > 0 => state.chr.size = Some(value.min(3276) as f32 / 2.0),
@@ -703,9 +735,8 @@ impl Reader {
             "itap" if matches!(story.mode, Mode::Body | Mode::Other) => {
                 let level = value.clamp(0, MAX_TABLE_DEPTH as i32) as usize;
                 story.select_level(state, level);
-                state.table_level = level;
-                state.in_table = level > 0;
-                if level > 1 && !story.active_grid().row_open {
+                state.table = if level > 0 { TableScope::Cell { level } } else { TableScope::default() };
+                if level > 1 && !story.active_grid().is_open() {
                     story.active_grid().begin();
                 }
             }
@@ -713,20 +744,20 @@ impl Reader {
                 story.select_level(state, 1);
                 story.finish_para(state, false);
                 story.grid.begin();
-                state.table_level = 1;
+                state.table.set_level(1);
             }
             "cell" | "row" | "nestcell" | "nestrow" if matches!(story.mode, Mode::Body | Mode::Other) => {
                 let nested = name.starts_with("nest");
-                let level = if nested { state.table_level.max(story.nested.len() + 1).max(2) } else { 1 };
+                let level = if nested { state.table.level().max(story.nested.len() + 1).max(2) } else { 1 };
                 story.select_level(state, level);
-                if story.active_grid().row_open {
-                    state.in_table = true;
+                if story.active_grid().is_open() {
+                    state.table.set_membership(true);
                     story.finish_para(state, false);
                     if name.ends_with("cell") {
                         story.active_grid().finish_cell();
                     } else {
                         story.active_grid().finish_row();
-                        state.in_table = nested;
+                        state.table.set_membership(nested);
                     }
                 } else {
                     story.finish_para(state, false);
@@ -963,8 +994,7 @@ impl Reader {
         let mut story = Story::new(mode, self.sections.clone());
         let mut local = state.clone();
         local.para = ParaProps::default();
-        local.in_table = false;
-        local.table_level = 0;
+        local.table = TableScope::default();
         local.chr.link = None;
         self.visit(group, &mut local, &mut story, &mut TextDecoder::new(), depth);
         story.finish_para(&local, false);

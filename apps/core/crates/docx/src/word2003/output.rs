@@ -7,6 +7,32 @@ use xml_tree::Node;
 
 const BUDGET: usize = 64 << 20;
 
+#[derive(Default)]
+enum SectionOutput {
+    #[default]
+    Empty,
+    Pending(El),
+}
+
+impl SectionOutput {
+    fn append(&mut self, child: impl Into<Node>) {
+        match self {
+            Self::Empty => {
+                let mut section = El::new("wx:sect");
+                section.push(child);
+                *self = Self::Pending(section);
+            }
+            Self::Pending(section) => section.push(child),
+        }
+    }
+
+    fn finish(&mut self, body: &mut El) {
+        if let Self::Pending(section) = std::mem::take(self) {
+            body.push(section);
+        }
+    }
+}
+
 struct Bridge<'a> {
     package: LazyPackage<'a>,
     assets: HashMap<String, String>,
@@ -56,10 +82,10 @@ pub(crate) fn write(doc: &Document) -> Result<Vec<u8>> {
     bridge.metadata(&mut target)?;
     bridge.extras(&mut target, &rels)?;
     let mut body = El::new("w:body");
-    let mut section = El::new("wx:sect");
+    let mut section = SectionOutput::Empty;
     for block in source.elements() {
         if block.is("w:sectPr") {
-            section.push(bridge.section(block, &rels)?);
+            section.append(bridge.section(block, &rels)?);
             continue;
         }
         let Some(mut converted) = bridge.element(block, &rels)? else { continue };
@@ -67,15 +93,13 @@ pub(crate) fn write(doc: &Document) -> Result<Vec<u8>> {
             let at = pr.children.iter().position(|child| matches!(child, Node::El(el) if el.is("w:sectPr")))?;
             Some(pr.children.remove(at))
         });
-        section.push(converted);
+        section.append(converted);
         if let Some(end) = end {
-            section.push(end);
-            body.push(std::mem::replace(&mut section, El::new("wx:sect")));
+            section.append(end);
+            section.finish(&mut body);
         }
     }
-    if !section.children.is_empty() {
-        body.push(section);
-    }
+    section.finish(&mut body);
     target.children.extend(bridge.data.into_iter().map(Node::El));
     target.push(body);
     let mut writer = Writer::document();

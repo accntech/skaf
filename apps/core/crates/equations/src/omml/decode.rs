@@ -91,13 +91,25 @@ pub(super) fn inherited_color(root: &El) -> Option<Rgb> {
 }
 
 fn shared_color(nodes: &mut [MNode]) -> Option<Rgb> {
-    let mut seen: Option<Option<Rgb>> = None;
-    let mut matches = true;
+    #[derive(Clone, Copy)]
+    enum RunColor {
+        Unseen,
+        Shared(Rgb),
+        KeepIndividual,
+    }
+
+    let mut color = RunColor::Unseen;
     on_runs(nodes, 0, &mut |run| {
-        let color = seen.get_or_insert(run.color);
-        matches &= *color == run.color;
+        color = match (color, run.color) {
+            (RunColor::Unseen, Some(color)) => RunColor::Shared(color),
+            (RunColor::Shared(shared), Some(color)) if shared == color => RunColor::Shared(shared),
+            _ => RunColor::KeepIndividual,
+        };
     });
-    seen.flatten().filter(|_| matches)
+    match color {
+        RunColor::Shared(color) => Some(color),
+        RunColor::Unseen | RunColor::KeepIndividual => None,
+    }
 }
 
 pub fn lift_color(math: &mut Math) -> Option<Rgb> {

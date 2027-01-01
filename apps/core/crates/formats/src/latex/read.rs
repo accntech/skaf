@@ -65,13 +65,92 @@ struct Style {
     list: Option<(u8, bool, bool)>,
 }
 #[derive(Default)]
+enum EnvironmentDepth {
+    #[default]
+    Tracking,
+    Skipping(std::num::NonZeroUsize),
+}
+
+#[derive(Default)]
+struct Environments {
+    stack: Vec<Style>,
+    depth: EnvironmentDepth,
+}
+
+impl Environments {
+    fn enter(&mut self, current: &mut Style, next: Style) {
+        if self.stack.len() < DEPTH {
+            self.stack.push(std::mem::replace(current, next));
+        } else {
+            let skipped = match self.depth {
+                EnvironmentDepth::Tracking => std::num::NonZeroUsize::MIN,
+                EnvironmentDepth::Skipping(count) => count.saturating_add(1),
+            };
+            self.depth = EnvironmentDepth::Skipping(skipped);
+        }
+    }
+
+    fn leave(&mut self, current: &mut Style) {
+        match self.depth {
+            EnvironmentDepth::Skipping(count) => {
+                self.depth = std::num::NonZeroUsize::new(count.get() - 1).map_or(EnvironmentDepth::Tracking, EnvironmentDepth::Skipping);
+            }
+            EnvironmentDepth::Tracking => {
+                if let Some(outer) = self.stack.pop() {
+                    *current = outer;
+                }
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+enum BookmarkSpace {
+    #[default]
+    Clear,
+    Pending(Fmt),
+    BeforeBookmark,
+    BeforeBookmarkAndPending(Fmt),
+}
+
+impl BookmarkSpace {
+    fn ordinary(&mut self, fmt: &Fmt) {
+        if matches!(self, Self::Clear | Self::Pending(_)) {
+            *self = Self::Pending(fmt.clone());
+        }
+    }
+
+    fn explicit(&mut self, fmt: Fmt) {
+        *self = match self {
+            Self::Clear | Self::Pending(_) => Self::Pending(fmt),
+            Self::BeforeBookmark | Self::BeforeBookmarkAndPending(_) => Self::BeforeBookmarkAndPending(fmt),
+        };
+    }
+
+    fn take(&mut self) -> Option<Fmt> {
+        match std::mem::take(self) {
+            Self::Pending(fmt) | Self::BeforeBookmarkAndPending(fmt) => Some(fmt),
+            Self::Clear | Self::BeforeBookmark => None,
+        }
+    }
+
+    fn at_bookmark(&mut self) -> Option<Fmt> {
+        if !matches!(self, Self::Pending(_) | Self::BeforeBookmarkAndPending(_)) {
+            return None;
+        }
+        let fmt = self.take();
+        *self = Self::BeforeBookmark;
+        fmt
+    }
+}
+
+#[derive(Default)]
 struct Reader {
     output: Flow,
     paragraph: Para,
     seen: bool,
     labels_here: usize,
-    space_at_label: bool,
-    space: Option<Fmt>,
+    space: BookmarkSpace,
     budget: Rc<Budget>,
     new_page: bool,
     headings: u8,
@@ -85,8 +164,7 @@ impl Reader {
     }
     fn flush(&mut self) {
         self.labels_here = 0;
-        self.space_at_label = false;
-        self.space = None;
+        self.space = BookmarkSpace::Clear;
         let mut p = std::mem::take(&mut self.paragraph);
         if self.seen || !p.inlines.is_empty() || p.kind == Kind::Rule {
             p.page_break = std::mem::take(&mut self.new_page);
@@ -101,7 +179,6 @@ impl Reader {
     }
     fn prepare(&mut self, style: &Style) {
         self.labels_here = 0;
-        self.space_at_label = false;
         if !self.seen {
             self.paragraph.align = style.align;
             if style.quote && self.paragraph.kind == Kind::Normal {
@@ -126,9 +203,8 @@ impl Reader {
         }
         // A space can occur on either side of the bookmark. Preserve its
         // order without looking back through preceding anchors.
-        if let Some(fmt) = self.space.take() {
+        if let Some(fmt) = self.space.at_bookmark() {
             self.paragraph.push_text(" ", &fmt);
-            self.space_at_label = true;
         }
         self.paragraph.inlines.push(Inline::Anchor(name.to_owned()));
         self.labels_here += 1;
@@ -159,8 +235,7 @@ impl Reader {
             return;
         }
         let mut input = Source(src);
-        let mut envs = Vec::new();
-        let mut overflow = 0usize;
+        let mut envs = Environments::default();
         while !input.0.is_empty() && !self.ended && !self.budget.exhausted() {
             if self.paragraph.inlines.len() >= MAX_PARAGRAPH_RUNS {
                 self.budget.charge(Budget::LIMIT + 1);
@@ -178,8 +253,8 @@ impl Reader {
                     }
                     if lines > 1 {
                         self.flush();
-                    } else if self.seen && !self.space_at_label {
-                        self.space = Some(current.fmt.clone());
+                    } else if self.seen {
+                        self.space.ordinary(&current.fmt);
                     }
                 }
                 '%' => {
@@ -231,24 +306,17 @@ impl Reader {
                             if env == "document" {
                                 self.output.blocks.clear();
                                 self.labels_here = 0;
-                                self.space_at_label = false;
                                 self.paragraph = Para::default();
-                                self.space = None;
+                                self.space = BookmarkSpace::Clear;
                                 self.seen = false;
                                 current = Style::default();
-                                envs.clear();
-                                overflow = 0;
+                                envs = Environments::default();
                                 self.new_page = false;
                                 continue;
                             }
                             self.flush();
                             if let Some(style) = self.begin(env, &mut input, &current) {
-                                if envs.len() < DEPTH {
-                                    envs.push(current);
-                                    current = style;
-                                } else {
-                                    overflow += 1;
-                                }
+                                envs.enter(&mut current, style);
                             }
                         }
                         "end" => {
@@ -256,11 +324,7 @@ impl Reader {
                             if input.group() == Some("document") {
                                 self.ended = true;
                             }
-                            if overflow > 0 {
-                                overflow -= 1;
-                            } else if let Some(outer) = envs.pop() {
-                                current = outer;
-                            }
+                            envs.leave(&mut current);
                         }
                         _ => self.instruction(cmd, &mut input, &mut current, depth),
                     }
@@ -437,7 +501,7 @@ impl Reader {
                     let mut label = style.clone();
                     label.fmt.bold |= description;
                     self.scan(tag, label.clone(), depth + 1);
-                    self.space = Some(label.fmt);
+                    self.space.explicit(label.fmt);
                     s.horizontal();
                 }
             }
@@ -447,12 +511,12 @@ impl Reader {
                 s.horizontal();
                 s.eat("\n");
                 s.horizontal();
-                self.space = None;
+                self.space = BookmarkSpace::Clear;
                 self.emit("\n", style);
             }
             " " | "\n" | "\t" | "and" => {
                 if self.seen {
-                    self.space = Some(style.fmt.clone());
+                    self.space.explicit(style.fmt.clone());
                 }
             }
             "hrule" | "hrulefill" => {

@@ -84,6 +84,21 @@ struct Frame {
     name: String,
     style: Style,
 }
+#[derive(Default)]
+enum InlineSpacing {
+    #[default]
+    Adjacent,
+    AfterBreak,
+    Pending(Fmt),
+}
+
+#[derive(Default)]
+enum PreformattedStart {
+    #[default]
+    Continue,
+    StripFirstBreak,
+}
+
 struct Reader<'a> {
     images: Option<ImageLoader<'a>>,
     page: bool,
@@ -96,11 +111,10 @@ struct Reader<'a> {
     cells: usize,
     used: usize,
     current: Option<Para>,
-    pending: Option<Fmt>,
+    spacing: InlineSpacing,
     page_break: bool,
-    start_pre: bool,
+    preformatted_start: PreformattedStart,
     item: Option<ListInfo>,
-    new_line: bool,
 }
 
 fn block(name: &str) -> bool {
@@ -149,11 +163,10 @@ impl<'a> Reader<'a> {
             cells: 0,
             used: 0,
             current: None,
-            pending: None,
+            spacing: InlineSpacing::Adjacent,
             page_break: false,
-            start_pre: false,
+            preformatted_start: PreformattedStart::Continue,
             item: None,
-            new_line: false,
         }
     }
     fn limited(&self) -> bool {
@@ -219,8 +232,7 @@ impl<'a> Reader<'a> {
         })
     }
     fn finish(&mut self) {
-        self.pending = None;
-        self.new_line = false;
+        self.spacing = InlineSpacing::Adjacent;
         let Some(mut para) = self.current.take() else {
             return;
         };
@@ -245,14 +257,16 @@ impl<'a> Reader<'a> {
         self.route(FBlock::paragraph(para));
     }
     fn pending_space(&mut self) {
-        if let Some(fmt) = self.pending.take() {
+        if matches!(self.spacing, InlineSpacing::Pending(_))
+            && let InlineSpacing::Pending(fmt) = std::mem::take(&mut self.spacing)
+        {
             self.paragraph().push_text(" ", &fmt);
         }
     }
     fn inline(&mut self, run: Inline) {
         self.pending_space();
         self.paragraph().inlines.push(run);
-        self.new_line = false;
+        self.spacing = InlineSpacing::Adjacent;
     }
     fn text(&mut self, value: &str) {
         if value.is_empty() {
@@ -265,7 +279,7 @@ impl<'a> Reader<'a> {
             fmt.background = fmt.background.or(self.style().paragraph_shading());
         }
         if self.style().pre {
-            let first = std::mem::take(&mut self.start_pre);
+            let first = matches!(std::mem::take(&mut self.preformatted_start), PreformattedStart::StripFirstBreak);
             let content = if first { value.strip_prefix('\n').unwrap_or(value) } else { value };
             if self.inside("pre") {
                 for line in content.split_inclusive('\n') {
@@ -289,13 +303,13 @@ impl<'a> Reader<'a> {
         let whitespace = |ch: char| matches!(ch, ' ' | '\t' | '\n' | '\x0c' | '\r');
         let body = value.trim_matches(whitespace);
         if body.is_empty() {
-            if self.current.is_some() && !self.new_line && self.pending.is_none() {
-                self.pending = Some(fmt);
+            if self.current.is_some() && matches!(self.spacing, InlineSpacing::Adjacent) {
+                self.spacing = InlineSpacing::Pending(fmt);
             }
             return;
         }
-        if value.starts_with(whitespace) && self.current.is_some() && !self.new_line && self.pending.is_none() {
-            self.pending = Some(fmt.clone());
+        if value.starts_with(whitespace) && self.current.is_some() && matches!(self.spacing, InlineSpacing::Adjacent) {
+            self.spacing = InlineSpacing::Pending(fmt.clone());
         }
         self.pending_space();
         let compact = if body.contains(['\n', '\t', '\r', '\x0c']) || body.contains("  ") {
@@ -317,9 +331,9 @@ impl<'a> Reader<'a> {
             Cow::Borrowed(body)
         };
         self.paragraph().push_text(&compact, &fmt);
-        self.new_line = false;
+        self.spacing = InlineSpacing::Adjacent;
         if value.ends_with(whitespace) {
-            self.pending = Some(fmt);
+            self.spacing = InlineSpacing::Pending(fmt);
         }
     }
     fn line_break(&mut self) {
@@ -329,7 +343,7 @@ impl<'a> Reader<'a> {
         self.pending_space();
         let fmt = self.style().fmt.clone();
         self.paragraph().push_text("\n", &fmt);
-        self.new_line = true;
+        self.spacing = InlineSpacing::AfterBreak;
     }
     fn pop(&mut self) {
         let Some(frame) = self.frames.pop() else {
@@ -541,7 +555,7 @@ impl<'a> Reader<'a> {
             self.page_break = true;
         }
         if block(name) && style.pre {
-            self.start_pre = true;
+            self.preformatted_start = PreformattedStart::StripFirstBreak;
         }
         match name {
             "table" => self.grids.push(Grid::new(&tag, &style)),
@@ -597,9 +611,27 @@ impl<'a> Reader<'a> {
     }
 
     fn guide(&mut self, lexer: &mut Lexer<'_>) {
+        #[derive(Clone, Copy)]
+        enum RubyText {
+            Base,
+            Annotation,
+        }
+
+        enum Lane {
+            Visible(RubyText),
+            Fallback(RubyText),
+        }
+
+        impl Lane {
+            fn destination(&mut self) -> &mut RubyText {
+                match self {
+                    Self::Visible(text) | Self::Fallback(text) => text,
+                }
+            }
+        }
+
         let mut depth = 1usize;
-        let mut annotation = false;
-        let mut fallback = false;
+        let mut lane = Lane::Visible(RubyText::Base);
         let mut base = String::new();
         let mut ruby = String::new();
         loop {
@@ -614,8 +646,8 @@ impl<'a> Reader<'a> {
                     break;
                 }
                 Some(Token::Start(tag)) => match &*tag.name {
-                    "rt" => annotation = true,
-                    "rp" => fallback = true,
+                    "rt" => *lane.destination() = RubyText::Annotation,
+                    "rp" => lane = Lane::Fallback(*lane.destination()),
                     "ruby" => depth += 1,
                     "script" | "style" => {
                         lexer.raw(&tag.name);
@@ -629,15 +661,18 @@ impl<'a> Reader<'a> {
                             break;
                         }
                     }
-                    "rt" => annotation = false,
-                    "rp" => fallback = false,
+                    "rt" => *lane.destination() = RubyText::Base,
+                    "rp" => lane = Lane::Visible(*lane.destination()),
                     _ => {}
                 },
-                Some(Token::Text(text)) if !fallback => {
-                    let dest = if annotation { &mut ruby } else { &mut base };
+                Some(Token::Text(text)) => {
+                    let dest = match lane {
+                        Lane::Visible(RubyText::Base) => &mut base,
+                        Lane::Visible(RubyText::Annotation) => &mut ruby,
+                        Lane::Fallback(_) => continue,
+                    };
                     dest.push_str(&expand(text, false));
                 }
-                Some(Token::Text(_)) => {}
                 None => break,
             }
         }

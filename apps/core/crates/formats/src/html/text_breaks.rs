@@ -25,11 +25,62 @@ fn next_word(text: &str) -> Option<(&str, usize, &str)> {
 }
 
 #[derive(Clone, Default)]
-struct Gap {
-    whitespace: bool,
-    source_feeds: usize,
-    replace: Option<Range<usize>>,
-    tagged: bool,
+enum Gap {
+    #[default]
+    Empty,
+    Whitespace {
+        source_feeds: usize,
+        range: Range<usize>,
+    },
+    Tagged {
+        whitespace: bool,
+        range: Range<usize>,
+    },
+}
+
+impl Gap {
+    fn add_whitespace(&mut self, ch: char, span: Range<usize>) {
+        let feeds = usize::from(ch == '\n');
+        match self {
+            Self::Empty => *self = Self::Whitespace { source_feeds: feeds, range: span },
+            Self::Whitespace { source_feeds, range } => {
+                *source_feeds += feeds;
+                if range.end == span.start {
+                    range.end = span.end;
+                } else {
+                    *range = span;
+                }
+            }
+            Self::Tagged { whitespace, range } => {
+                *whitespace = true;
+                if range.end == span.start {
+                    range.end = span.end;
+                }
+            }
+        }
+    }
+
+    fn at_tag(&mut self, at: usize, open: bool) {
+        let (whitespace, range) = match std::mem::take(self) {
+            Self::Empty => (false, at..at),
+            Self::Whitespace { range, .. } => (true, if open { range } else { at..at }),
+            Self::Tagged { whitespace, range } => (whitespace, if open { range } else { at..at }),
+        };
+        *self = Self::Tagged { whitespace, range };
+    }
+
+    fn has_whitespace(&self) -> bool {
+        matches!(self, Self::Whitespace { .. } | Self::Tagged { whitespace: true, .. })
+    }
+
+    fn break_edit(&self, lines: usize) -> Option<Edit> {
+        let (range, breaks) = match self {
+            Self::Whitespace { source_feeds, range } => (range, lines.min(*source_feeds)),
+            Self::Tagged { range, .. } => (range, lines),
+            Self::Empty => return None,
+        };
+        (breaks > 0).then(|| Edit { range: range.clone(), breaks })
+    }
 }
 
 struct Piece {
@@ -57,13 +108,7 @@ impl Run {
     fn character(&mut self, ch: char, span: Range<usize>) {
         if ch.is_whitespace() {
             self.piece();
-            self.pending.whitespace = true;
-            self.pending.source_feeds += usize::from(ch == '\n');
-            match &mut self.pending.replace {
-                Some(replace) if replace.end == span.start => replace.end = span.end,
-                _ if !self.pending.tagged => self.pending.replace = Some(span),
-                _ => {}
-            }
+            self.pending.add_whitespace(ch, span);
         } else {
             if self.start == self.text.len() {
                 self.before = std::mem::take(&mut self.pending);
@@ -74,12 +119,7 @@ impl Run {
 
     fn inline_boundary(&mut self, at: usize, open: bool) {
         self.piece();
-        if !open {
-            self.pending.replace = Some(at..at);
-        } else {
-            self.pending.replace.get_or_insert(at..at);
-        }
-        self.pending.tagged = true;
+        self.pending.at_tag(at, open);
     }
 
     fn write(&mut self, html: &str, text: &str) {
@@ -112,15 +152,8 @@ fn match_at<'a>(mut word: &'a str, mut rest: &'a str, run: &Run, edits: &mut Vec
             *work = work.saturating_add(rest.len() - after.len());
             word = next;
             rest = after;
-            let gap = &piece.before;
-            if (gap.source_feeds > 0 || gap.tagged)
-                && before_lines != 0
-                && let Some(range) = &gap.replace
-            {
-                let breaks = if gap.tagged { before_lines } else { before_lines.min(gap.source_feeds) };
-                edits.push(Edit { range: range.clone(), breaks });
-            }
-        } else if i != 0 && piece.before.whitespace {
+            edits.extend(piece.before.break_edit(before_lines));
+        } else if i != 0 && piece.before.has_whitespace() {
             return None;
         }
         word = word.strip_prefix(needle)?;
@@ -249,7 +282,7 @@ mod tests {
         run.character('b', n..n + 1);
         run.piece();
         let plain = format!("{}\nz", " a".repeat(n));
-        assert_eq!(run.pieces.iter().filter(|p| p.before.tagged).count(), n);
+        assert_eq!(run.pieces.iter().filter(|p| matches!(p.before, Gap::Tagged { .. })).count(), n);
         let limit = 1 << 20;
         let mut work = 0;
         assert!(locate(&plain, &run, &mut work, limit, &mut Vec::new()).is_none());

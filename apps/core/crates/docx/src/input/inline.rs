@@ -33,7 +33,7 @@ impl Story {
 
     pub(super) fn finish_instructions(&mut self, output: &mut Paragraph) -> Option<()> {
         if !self.continuation.streaming() {
-            self.continuation.suppressed = 0;
+            self.continuation.suppressed = Suppression::Tracking;
             while !self.continuation.streaming() {
                 self.continuation.close(output, &Default::default())?;
             }
@@ -170,7 +170,7 @@ impl Story {
                     p.push_object(InlineObject::PermEnd { id }, &Default::default());
                 }
                 "w:bookmarkStart" if field.is_legacy_form_instruction() => bookmark(&mut self.open, &mut p, child)?,
-                "w:bookmarkStart" | "w:bookmarkEnd" if field.streaming() && field.suppressed == 0 => bookmark(&mut self.open, &mut p, child)?,
+                "w:bookmarkStart" | "w:bookmarkEnd" if field.streaming() && !field.suppressed.active() => bookmark(&mut self.open, &mut p, child)?,
                 "w:proofErr" => formatting::leaf(child, &["w:type"])?,
                 _ if child.name.starts_with("w:")
                     && child.attrs.len() == 1
@@ -256,7 +256,7 @@ const MAX_FIELD_TEXT: usize = 64 << 10;
 enum FieldMode {
     #[default]
     Instruction,
-    Value,
+    Value(String),
     Range,
     Link(String),
 }
@@ -265,7 +265,6 @@ enum FieldMode {
 struct Field {
     instruction: String,
     form: String,
-    cached: String,
     instruction_sizes: [Option<f32>; 2],
     props: CharProps,
     mode: FieldMode,
@@ -281,10 +280,38 @@ impl Field {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Suppression {
+    #[default]
+    Tracking,
+    Skipping(std::num::NonZeroU32),
+}
+
+impl Suppression {
+    fn active(&self) -> bool {
+        matches!(self, Self::Skipping(_))
+    }
+
+    fn begin(&mut self) -> Option<()> {
+        let depth = match self {
+            Self::Tracking => 1,
+            Self::Skipping(depth) => depth.get().checked_add(1)?,
+        };
+        *self = Self::Skipping(std::num::NonZeroU32::new(depth)?);
+        Some(())
+    }
+
+    fn end(&mut self) -> bool {
+        let Self::Skipping(depth) = self else { return false };
+        *self = std::num::NonZeroU32::new(depth.get() - 1).map_or(Self::Tracking, Self::Skipping);
+        true
+    }
+}
+
 #[derive(Default)]
 struct Fields {
     stack: Vec<Field>,
-    suppressed: u32,
+    suppressed: Suppression,
 }
 
 impl Fields {
@@ -301,7 +328,7 @@ impl Fields {
     /// Legacy form bookmarks can open after the begin marker. The form is
     /// emitted as a single object, so open its bookmark before that object.
     fn is_legacy_form_instruction(&self) -> bool {
-        self.suppressed == 0 && matches!(&self.stack[..], [field] if !field.form.is_empty() && matches!(field.mode, FieldMode::Instruction))
+        !self.suppressed.active() && matches!(&self.stack[..], [field] if !field.form.is_empty() && matches!(field.mode, FieldMode::Instruction))
     }
 
     fn in_instruction(&self) -> bool {
@@ -315,9 +342,7 @@ impl Fields {
     // Scalar results cannot represent several formats or span paragraphs.
     fn promote(&mut self, output: &mut Paragraph) -> Option<()> {
         let Some(item) = self.stack.last_mut() else { return Some(()) };
-        if !matches!(item.mode, FieldMode::Value) {
-            return Some(());
-        }
+        let FieldMode::Value(cached) = &item.mode else { return Some(()) };
         let instruction = item.instruction.trim();
         if instruction.is_empty() || !item.form.is_empty() {
             return None;
@@ -326,8 +351,8 @@ impl Fields {
             InlineObject::FieldStart { instr: instruction.to_owned(), locked: item.locked, dirty: item.dirty, form: String::new() },
             &item.props,
         );
-        if !item.cached.is_empty() {
-            output.push_text(&std::mem::take(&mut item.cached), &item.props);
+        if !cached.is_empty() {
+            output.push_text(cached, &item.props);
         }
         item.mode = FieldMode::Range;
         Some(())
@@ -348,7 +373,7 @@ impl Fields {
             return Some(());
         };
         item.mode = if nested_in_code {
-            FieldMode::Value
+            FieldMode::Value(String::new())
         } else if ["ADDIN", "TOC", "INCLUDEPICTURE"].iter().any(|tag| kind.eq_ignore_ascii_case(tag)) {
             out.push_object(
                 InlineObject::FieldStart { instr: instr.to_owned(), locked: item.locked, dirty: item.dirty, form: String::new() },
@@ -360,31 +385,33 @@ impl Fields {
         {
             FieldMode::Link(target)
         } else {
-            FieldMode::Value
+            FieldMode::Value(String::new())
         };
         Some(())
     }
 
     fn close(&mut self, out: &mut Paragraph, end_props: &CharProps) -> Option<()> {
-        if self.suppressed > 0 {
-            self.suppressed -= 1;
-        } else if let Some(item) = self.stack.pop() {
+        if self.suppressed.end() {
+            return Some(());
+        }
+        if let Some(item) = self.stack.pop() {
             if let Some(parent) = self.stack.last_mut().filter(|parent| matches!(parent.mode, FieldMode::Instruction)) {
-                if parent.instruction.len().checked_add(item.cached.len())? > MAX_FIELD_TEXT {
-                    return None;
+                if let FieldMode::Value(cached) = &item.mode {
+                    if parent.instruction.len().checked_add(cached.len())? > MAX_FIELD_TEXT {
+                        return None;
+                    }
+                    parent.instruction.push_str(cached);
                 }
-                parent.instruction.push_str(&item.cached);
                 return Some(());
             }
             match item.mode {
                 FieldMode::Link(_) => (),
                 FieldMode::Range => out.push_object(InlineObject::FieldEnd, end_props),
-                FieldMode::Instruction | FieldMode::Value => {
+                mode @ (FieldMode::Instruction | FieldMode::Value(_)) => {
+                    let instruction = matches!(mode, FieldMode::Instruction);
                     let mut instr = item.instruction.trim().to_owned();
-                    let mut visible = item.cached;
-                    if matches!(item.mode, FieldMode::Instruction)
-                        && let Some(mut enclosure) = document::eq::Enclosure::parse(&instr)
-                    {
+                    let mut visible = if let FieldMode::Value(cached) = mode { cached } else { String::new() };
+                    if instruction && let Some(mut enclosure) = document::eq::Enclosure::parse(&instr) {
                         // Word raises the smaller text for its shrink style. For
                         // an unraised overstrike, a larger symbol run grows the
                         // border around full-size text.
@@ -397,9 +424,7 @@ impl Fields {
                         instr = enclosure.instr();
                         visible = enclosure.text;
                     }
-                    if matches!(item.mode, FieldMode::Instruction)
-                        && instr.split_ascii_whitespace().next().is_some_and(|kind| kind.eq_ignore_ascii_case("ADDIN"))
-                    {
+                    if instruction && instr.split_ascii_whitespace().next().is_some_and(|kind| kind.eq_ignore_ascii_case("ADDIN")) {
                         out.push_object(InlineObject::FieldStart { instr, locked: item.locked, dirty: item.dirty, form: String::new() }, &item.props);
                         out.push_object(InlineObject::FieldEnd, end_props);
                     } else if !instr.is_empty() {
@@ -451,7 +476,7 @@ impl Fields {
             "begin" => {
                 self.promote(out)?;
                 if self.stack.len() == MAX_FIELD_DEPTH {
-                    self.suppressed = self.suppressed.checked_add(1)?;
+                    self.suppressed.begin()?;
                 } else {
                     let mut field = Field::new(node, fmt.clone())?;
                     field.form = form;
@@ -459,12 +484,12 @@ impl Fields {
                 }
             }
             "separate" if node.attrs.len() == 1 => {
-                if self.suppressed == 0 {
+                if !self.suppressed.active() {
                     self.result(out)?;
                 }
             }
             "end" if node.attrs.len() == 1 => {
-                if self.suppressed == 0
+                if !self.suppressed.active()
                     && self.stack.last().is_some_and(|item| !item.form.is_empty() && !super::legacy_form::instruction(&item.instruction))
                 {
                     return None;
@@ -478,7 +503,7 @@ impl Fields {
 
     fn instruction(&mut self, node: &El, props: &CharProps) -> Option<()> {
         formatting::leaf(node, &["xml:space"])?;
-        if self.suppressed > 0 {
+        if self.suppressed.active() {
             return Some(());
         }
         let Some(frame) = self.stack.last_mut() else { return Some(()) };
@@ -501,26 +526,26 @@ impl Fields {
         }
         if self.in_instruction() && self.stack.iter().all(|item| item.instruction.is_empty() && item.form.is_empty()) {
             self.stack.clear();
-            self.suppressed = 0;
+            self.suppressed = Suppression::Tracking;
         }
-        let varied = self.stack.last().is_some_and(|item| matches!(item.mode, FieldMode::Value) && !item.cached.is_empty() && &item.props != props);
+        let varied =
+            self.stack.last().is_some_and(|item| matches!(&item.mode, FieldMode::Value(cached) if !cached.is_empty()) && &item.props != props);
         if varied {
             self.promote(p)?;
         }
-        match self.stack.last_mut().map(|item| &mut item.mode) {
-            Some(FieldMode::Instruction) => {
+        match self.stack.last_mut() {
+            Some(Field { mode: FieldMode::Instruction, .. }) => {
                 text.clear();
                 return Some(());
             }
-            Some(FieldMode::Value) => {
-                let item = self.stack.last_mut()?;
-                if item.cached.len().checked_add(text.len())? > MAX_FIELD_TEXT {
+            Some(Field { mode: FieldMode::Value(cached), props: saved_props, .. }) => {
+                if cached.len().checked_add(text.len())? > MAX_FIELD_TEXT {
                     return None;
                 }
-                if item.cached.is_empty() {
-                    item.props = props.clone();
+                if cached.is_empty() {
+                    *saved_props = props.clone();
                 }
-                item.cached.push_str(text);
+                cached.push_str(text);
             }
             _ => {
                 let inherited = self.stack.iter().rev().find_map(|item| match &item.mode {
@@ -664,7 +689,7 @@ impl<F: FnMut(&El) -> Option<Vec<InlineObject>>> RunReader<'_, F> {
                 formatting::leaf(node, &["w:type"])
             }
             "w:bookmarkStart" | "w:bookmarkEnd"
-                if (self.control_depth > 0 || link.is_some()) && self.field.streaming() && self.field.suppressed == 0 =>
+                if (self.control_depth > 0 || link.is_some()) && self.field.streaming() && !self.field.suppressed.active() =>
             {
                 self.field.flush(self.text, self.paragraph, &CharProps::default())?;
                 bookmark(self.bookmarks, self.paragraph, node)
@@ -697,7 +722,7 @@ impl<F: FnMut(&El) -> Option<Vec<InlineObject>>> RunReader<'_, F> {
                 for child in node.elements() {
                     self.read(child, change, link, None)?;
                 }
-                if self.field.stack.len() != depth + 1 || self.field.suppressed != 0 {
+                if self.field.stack.len() != depth + 1 || self.field.suppressed.active() {
                     return None;
                 }
                 self.field.close(self.paragraph, &CharProps::default())

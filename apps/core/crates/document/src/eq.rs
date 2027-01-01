@@ -64,6 +64,11 @@ pub fn parse_overstrike(instruction: &str) -> Option<Overstrike> {
     Some(Overstrike { placement: align, fragments: args.into_boxed_slice() })
 }
 
+enum ArgumentScan {
+    Text { depth: usize },
+    Escaped { depth: usize },
+}
+
 fn visit_overstrike<'a>(instruction: &'a str, mut argument: impl FnMut(&'a str) -> Option<()>) -> Option<OAlign> {
     let (name, rest) = instruction.trim_start().split_at_checked(2)?;
     if !name.eq_ignore_ascii_case("eq") {
@@ -84,28 +89,26 @@ fn visit_overstrike<'a>(instruction: &'a str, mut argument: impl FnMut(&'a str) 
         suffix = rest;
     };
 
-    let mut depth = 0usize;
+    let mut scan = ArgumentScan::Text { depth: 0 };
     let mut first = 0;
-    let mut escaped = false;
     // The five delimiters are ASCII, so these indexes are UTF-8 boundaries.
     // Even after reaching the argument limit we must find the closing delimiter.
     for (index, byte) in content.bytes().enumerate() {
-        if std::mem::take(&mut escaped) {
-            continue;
-        }
-        match byte {
-            b'\\' => escaped = true,
-            b'(' => depth += 1,
-            b')' if depth > 0 => depth -= 1,
-            b')' | b',' | b';' if depth == 0 => {
+        scan = match (scan, byte) {
+            (ArgumentScan::Escaped { depth }, _) => ArgumentScan::Text { depth },
+            (ArgumentScan::Text { depth }, b'\\') => ArgumentScan::Escaped { depth },
+            (ArgumentScan::Text { depth }, b'(') => ArgumentScan::Text { depth: depth + 1 },
+            (ArgumentScan::Text { depth: 0 }, b')' | b',' | b';') => {
                 argument(&content[first..index])?;
                 if byte == b')' {
                     return Some(align);
                 }
                 first = index + 1;
+                ArgumentScan::Text { depth: 0 }
             }
-            _ => {}
-        }
+            (ArgumentScan::Text { depth }, b')') => ArgumentScan::Text { depth: depth - 1 },
+            (state @ ArgumentScan::Text { .. }, _) => state,
+        };
     }
     None
 }

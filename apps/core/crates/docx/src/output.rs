@@ -122,7 +122,7 @@ pub(super) fn generate(document: &Document, flavor: Flavor, producer: &str) -> R
     let mut package = PackageOut::default();
     if !glossary::attach(document, &mut render, &mut package)
         || review::comments(&mut render, &mut package).is_none()
-        || render.field_depth != 0
+        || render.fields.depth() != 0
         || render.ranges.values().any(|&open| open)
     {
         return render.unsupported();
@@ -295,6 +295,95 @@ fn image_type(ext: &str) -> Option<&'static str> {
     })
 }
 
+enum RunLink {
+    Plain,
+    Open,
+}
+
+impl RunLink {
+    fn close(self, xml: &mut Xml) {
+        if let Self::Open = self {
+            xml.close();
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum MoveScope {
+    Closed,
+    Paragraph { revision: u32, id: u32 },
+    Run { revision: u32, id: u32 },
+}
+
+impl MoveScope {
+    fn revision(self) -> Option<u32> {
+        match self {
+            Self::Closed => None,
+            Self::Paragraph { revision, .. } | Self::Run { revision, .. } => Some(revision),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum NoteMark {
+    Pending,
+    Body,
+}
+
+struct NoteExport {
+    kind: document::para::NoteKind,
+    id: u32,
+    mark: NoteMark,
+}
+
+impl NoteExport {
+    fn start_paragraph(&mut self) -> Option<(document::para::NoteKind, u32)> {
+        matches!(std::mem::replace(&mut self.mark, NoteMark::Body), NoteMark::Pending).then_some((self.kind, self.id))
+    }
+}
+
+#[derive(Default)]
+struct FieldScopes {
+    inherited: u8,
+    local: u8,
+}
+
+struct ParentFieldScope(u8);
+
+impl FieldScopes {
+    fn depth(&self) -> u8 {
+        self.inherited + self.local
+    }
+
+    fn enter(&mut self) -> ParentFieldScope {
+        let parent = ParentFieldScope(self.inherited);
+        self.inherited = self.depth();
+        self.local = 0;
+        parent
+    }
+
+    fn leave(&mut self, parent: ParentFieldScope) -> bool {
+        let closed = self.local == 0;
+        self.local = self.depth() - parent.0;
+        self.inherited = parent.0;
+        closed
+    }
+
+    fn can_open(&self) -> bool {
+        self.depth() < 32
+    }
+
+    fn open(&mut self) {
+        self.local += 1;
+    }
+
+    fn close(&mut self) -> bool {
+        let Some(remaining) = self.local.checked_sub(1) else { return false };
+        self.local = remaining;
+        true
+    }
+}
+
 struct Body<'a> {
     headers: stories::Headers,
     pending_mark: Option<usize>,
@@ -305,8 +394,7 @@ struct Body<'a> {
     bookmarks: BTreeMap<&'a str, usize>,
     next_bookmark: usize,
     ranges: BTreeMap<u32, bool>,
-    field_depth: u8,
-    field_base: u8,
+    fields: FieldScopes,
     split_budget: Option<usize>,
     edit_count: u32,
     annotation_style: Option<&'a str>,
@@ -319,8 +407,7 @@ struct Body<'a> {
     drawings: u32,
     drawing_state: drawing::State,
     referenced_notes: BTreeMap<u32, &'a str>,
-    first_note_paragraph: bool,
-    note: Option<(document::para::NoteKind, u32)>,
+    note: Option<NoteExport>,
 }
 
 impl<'a> Body<'a> {
@@ -338,8 +425,7 @@ impl<'a> Body<'a> {
             bookmarks: BTreeMap::new(),
             next_bookmark: 0,
             ranges: BTreeMap::new(),
-            field_depth: 0,
-            field_base: 0,
+            fields: FieldScopes::default(),
             split_budget: Some(64 << 20),
             edit_count: 0,
             annotation_style: None,
@@ -352,7 +438,6 @@ impl<'a> Body<'a> {
             drawings: 0,
             drawing_state: drawing::State::default(),
             referenced_notes: BTreeMap::new(),
-            first_note_paragraph: false,
             note: None,
         }
     }
@@ -370,7 +455,7 @@ impl<'a> Body<'a> {
         if depth > MAX_BLOCK_DEPTH {
             return false;
         }
-        let outer_field_base = std::mem::replace(&mut self.field_base, self.field_depth);
+        let parent_fields = self.fields.enter();
         let mut outer = controls::Stack::default();
         let plan = controls::placements(blocks.iter().map(std::sync::Arc::as_ref));
         let empty = controls::Placement::default();
@@ -387,9 +472,7 @@ impl<'a> Body<'a> {
                 return false;
             }
         }
-        let closed = self.field_depth == self.field_base;
-        self.field_base = outer_field_base;
-        closed && outer.vacant()
+        self.fields.leave(parent_fields) && outer.vacant()
     }
 
     fn section(&mut self, xml: &mut Xml, properties: &SectionProps) -> bool {
@@ -481,12 +564,11 @@ impl<'a> Body<'a> {
         let end_tags = ["w:moveToRangeEnd", "w:moveFromRangeEnd"];
         let revisions = &self.document.revisions;
         let moving = |index: Option<u32>| index.filter(|&index| revisions.get(index as usize).is_some_and(|revision| revision.move_name.is_some()));
-        let mark_moves = [moving(para.mark.ins), moving(para.mark.del)];
-        let mut active_moves = [None; 2];
-        for (direction, marked) in mark_moves.iter().enumerate() {
-            if let Some(index) = *marked {
+        let mut active_moves = [MoveScope::Closed; 2];
+        for (direction, marked) in [moving(para.mark.ins), moving(para.mark.del)].into_iter().enumerate() {
+            if let Some(index) = marked {
                 let Some(id) = self.move_range(xml, index, moves[direction]) else { return false };
-                active_moves[direction] = Some((index, id));
+                active_moves[direction] = MoveScope::Paragraph { revision: index, id };
             }
         }
         if depth == 1
@@ -496,8 +578,7 @@ impl<'a> Body<'a> {
         }
         // A new note may only contain text. Emit its number once, unless the
         // editor already retained a number from an imported document.
-        if std::mem::take(&mut self.first_note_paragraph)
-            && let Some((kind, id)) = self.note
+        if let Some((kind, id)) = self.note.as_mut().and_then(NoteExport::start_paragraph)
             && !para.objects.iter().any(|object| matches!(object, InlineObject::NoteRef{kind:k,id:i,..} if (*k,*i)==(kind,id)))
         {
             xml.open("w:r", &[]);
@@ -530,25 +611,29 @@ impl<'a> Body<'a> {
             let (inserted, deleted) = (fmt.ins.is_some(), fmt.del.is_some());
             let smart_tags = fmt.smart_tags.as_deref().map(Vec::as_slice).unwrap_or_default();
             let temporary_tags = inserted || deleted || !smart_tags.is_empty() && text.contains(OBJ);
-            if (temporary_tags || member.iter().zip(active_moves).any(|(&current, active)| current != active.map(|(index, _)| index)))
+            if (temporary_tags || member.iter().zip(active_moves).any(|(&current, active)| current != active.revision()))
                 && crate::smart_tags::transition(xml, &mut open_tags, &[]).is_none()
             {
                 return false;
             }
             for (direction, (current, active)) in member.into_iter().zip(active_moves.iter_mut()).enumerate() {
-                if mark_moves[direction].is_some() {
-                    if current.is_some() && current != mark_moves[direction] {
-                        return false;
+                match *active {
+                    MoveScope::Paragraph { revision, .. } => {
+                        if current.is_some_and(|index| index != revision) {
+                            return false;
+                        }
                     }
-                    continue;
-                }
-                if current != active.map(|(index, _)| index) {
-                    if let Some((_, id)) = active.take() {
-                        xml.tag(end_tags[direction]).attr("w:id", id).empty();
-                    }
-                    if let Some(index) = current {
-                        let Some(id) = self.move_range(xml, index, moves[direction]) else { return false };
-                        *active = Some((index, id));
+                    MoveScope::Closed | MoveScope::Run { .. } if current == active.revision() => {}
+                    MoveScope::Closed | MoveScope::Run { .. } => {
+                        if let MoveScope::Run { id, .. } = *active {
+                            xml.tag(end_tags[direction]).attr("w:id", id).empty();
+                        }
+                        *active = if let Some(revision) = current {
+                            let Some(id) = self.move_range(xml, revision, moves[direction]) else { return false };
+                            MoveScope::Run { revision, id }
+                        } else {
+                            MoveScope::Closed
+                        };
                     }
                 }
             }
@@ -623,23 +708,21 @@ impl<'a> Body<'a> {
         if crate::smart_tags::transition(xml, &mut open_tags, &[]).is_none() {
             return false;
         }
-        for (direction, active) in active_moves.iter_mut().enumerate() {
-            if mark_moves[direction].is_none()
-                && let Some((_, id)) = active.take()
-            {
-                xml.tag(end_tags[direction]).attr("w:id", id).empty();
+        for (tag, scope) in end_tags.into_iter().zip(active_moves) {
+            if let MoveScope::Run { id, .. } = scope {
+                xml.tag(tag).attr("w:id", id).empty();
             }
         }
         xml.close();
-        for (tag, pair) in end_tags.into_iter().zip(active_moves) {
-            if let Some((_, id)) = pair {
+        for (tag, scope) in end_tags.into_iter().zip(active_moves) {
+            if let MoveScope::Paragraph { id, .. } = scope {
                 xml.tag(tag).attr("w:id", id).empty();
             }
         }
         true
     }
 
-    fn open_link(&mut self, xml: &mut Xml, fmt: &CharProps) -> Option<bool> {
+    fn open_link(&mut self, xml: &mut Xml, fmt: &CharProps) -> Option<RunLink> {
         if let Some(target) = fmt.link.as_deref() {
             if !document::link::is_safe_href(target) {
                 return None;
@@ -664,8 +747,10 @@ impl<'a> Body<'a> {
                 .attr_opt("w:history", history)
                 .attr_opt("w:tgtFrame", target_frame)
                 .open();
+            Some(RunLink::Open)
+        } else {
+            Some(RunLink::Plain)
         }
-        Some(fmt.link.is_some())
     }
 
     fn text(&mut self, xml: &mut Xml, fmt: &CharProps, text: &str, deleted: bool) -> bool {
@@ -707,9 +792,7 @@ impl<'a> Body<'a> {
                 }
             }
             xml.close();
-            if linked {
-                xml.close();
-            }
+            linked.close(xml);
             return true;
         }
         let mut start = 0;
@@ -726,9 +809,7 @@ impl<'a> Body<'a> {
         }
         text_node(xml, deleted, &text[start..]);
         xml.close();
-        if linked {
-            xml.close();
-        }
+        linked.close(xml);
         true
     }
 
@@ -774,16 +855,15 @@ impl<'a> Body<'a> {
                 };
                 xml.tag("w:bookmarkEnd").attr("w:id", id).empty();
             }
-            InlineObject::FieldStart { instr, locked, dirty, form } if !deleted && self.field_depth < 32 && !instr.trim().is_empty() => {
+            InlineObject::FieldStart { instr, locked, dirty, form } if !deleted && self.fields.can_open() && !instr.trim().is_empty() => {
                 let Some(legacy) = field_form(instr, form) else { return false };
                 if !field_start(xml, fmt, instr, (*locked, *dirty, false), false, legacy.as_deref()) {
                     return false;
                 }
-                self.field_depth += 1;
+                self.fields.open();
                 field_marker(xml, "separate");
             }
-            InlineObject::FieldEnd if !deleted && self.field_depth > self.field_base => {
-                self.field_depth -= 1;
+            InlineObject::FieldEnd if !deleted && self.fields.close() => {
                 field_marker(xml, "end");
             }
             InlineObject::Field { instr, result, locked, dirty, code: false, form }
@@ -807,7 +887,7 @@ impl<'a> Body<'a> {
             {
                 let Some(linked) = self.open_link(xml, fmt) else { return false };
                 let clean;
-                let character = if linked {
+                let character = if matches!(linked, RunLink::Open) {
                     clean = CharProps { link: None, link_history: None, link_location: None, link_tooltip: None, ..fmt.clone() };
                     &clean
                 } else {
@@ -824,9 +904,7 @@ impl<'a> Body<'a> {
                     }
                 }
                 field_marker(xml, "end");
-                if linked {
-                    xml.close();
-                }
+                linked.close(xml);
             }
             InlineObject::NoteRef { kind, id, custom } => 'the_note: {
                 use document::{PartKind, para::NoteKind};
@@ -842,7 +920,7 @@ impl<'a> Body<'a> {
                 if !formatting::character(xml, &marker, false) {
                     return false;
                 }
-                if self.note == Some((*kind, *id)) {
+                if self.note.as_ref().is_some_and(|note| (note.kind, note.id) == (*kind, *id)) {
                     stories::mark(xml, mark, custom);
                     xml.close();
                     break 'the_note;

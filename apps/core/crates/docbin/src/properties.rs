@@ -29,9 +29,7 @@ use revisions::{PropertyHistory, RevisionMarks, Revisions};
 pub(crate) struct Modifiers<'a> {
     tail: &'a [u8],
     old: bool,
-    overlay: &'a [u8],
-    category: Option<OverlayCategory>,
-    in_overlay: bool,
+    phase: ModifierPhase<'a>,
     links: Vec<(usize, &'a [u8])>,
     data: Option<&'a [u8]>,
     linked_bytes: usize,
@@ -43,14 +41,19 @@ enum OverlayCategory {
     Paragraph,
 }
 
+enum ModifierPhase<'a> {
+    Direct { overlay: Option<(&'a [u8], OverlayCategory)> },
+    Overlay(OverlayCategory),
+    Finished,
+}
+
 impl<'a> Modifiers<'a> {
     pub fn new(bytes: &'a [u8], old: bool) -> Self {
-        Self { tail: bytes, old, overlay: &[], category: None, in_overlay: false, links: Vec::new(), data: None, linked_bytes: 0 }
+        Self { tail: bytes, old, phase: ModifierPhase::Direct { overlay: None }, links: Vec::new(), data: None, linked_bytes: 0 }
     }
 
     fn with_overlay(mut self, bytes: &'a [u8], category: OverlayCategory) -> Self {
-        self.overlay = bytes;
-        self.category = Some(category);
+        self.phase = ModifierPhase::Direct { overlay: (!bytes.is_empty()).then_some((bytes, category)) };
         self
     }
 
@@ -63,12 +66,12 @@ impl<'a> Modifiers<'a> {
     pub fn entry(&mut self) -> Option<Option<(u16, &'a [u8])>> {
         loop {
             if let Some((code, value)) = self.next_record()? {
-                let relevant = !self.in_overlay
-                    || match self.category {
-                        Some(OverlayCategory::Character) => (code >> 10) & 7 == 2,
-                        Some(OverlayCategory::Paragraph) => matches!((code >> 10) & 7, 1 | 5),
-                        None => true,
-                    };
+                let relevant = match self.phase {
+                    ModifierPhase::Overlay(OverlayCategory::Character) => (code >> 10) & 7 == 2,
+                    ModifierPhase::Overlay(OverlayCategory::Paragraph) => matches!((code >> 10) & 7, 1 | 5),
+                    ModifierPhase::Direct { .. } => true,
+                    ModifierPhase::Finished => return Some(None),
+                };
                 if relevant {
                     if matches!(code, 0x646b | 0x6646) {
                         // Word can chain table properties and large paragraph
@@ -92,11 +95,17 @@ impl<'a> Modifiers<'a> {
                 }
             } else if let Some((_, remainder)) = self.links.pop() {
                 self.tail = remainder;
-            } else if self.in_overlay || self.overlay.is_empty() {
-                return Some(None);
             } else {
-                self.tail = self.overlay;
-                self.in_overlay = true;
+                match self.phase {
+                    ModifierPhase::Direct { overlay: Some((bytes, category)) } => {
+                        self.tail = bytes;
+                        self.phase = ModifierPhase::Overlay(category);
+                    }
+                    ModifierPhase::Direct { overlay: None } | ModifierPhase::Overlay(_) | ModifierPhase::Finished => {
+                        self.phase = ModifierPhase::Finished;
+                        return Some(None);
+                    }
+                }
             }
         }
     }

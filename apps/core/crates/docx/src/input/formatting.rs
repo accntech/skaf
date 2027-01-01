@@ -406,37 +406,45 @@ fn list_reference(node: &El, allow_inherited: bool) -> Option<Option<NumRef>> {
     if !node.attrs.is_empty() {
         return None;
     }
+    enum Definition {
+        Absent,
+        Invalid,
+        Number(u32),
+    }
+
     let mut level = None;
-    let mut num = None;
-    let mut has_number = false;
+    let mut definition = Definition::Absent;
     let mut has_change = false;
     for child in node.elements() {
         match child.name.as_str() {
             "w:ilvl" if level.is_none() => level = Some(value(child)?.parse::<u8>().ok().filter(|n| *n < 9)?),
-            "w:numId" if !has_number => {
-                num = value(child)?.parse::<u32>().ok().filter(|n| *n != INHERITED_LIST);
-                has_number = true;
+            "w:numId" if matches!(definition, Definition::Absent) => {
+                definition = match value(child)?.parse::<u32>() {
+                    Ok(number) if number != u32::MAX => Definition::Number(number),
+                    _ => Definition::Invalid,
+                };
             }
             "w:numberingChange" if !has_change => has_change = true,
             _ => return None,
         }
     }
-    if !has_number && allow_inherited && level.is_some() {
-        num = Some(INHERITED_LIST);
-    }
-    Some(num.map(|num| NumRef::new(num, level.unwrap_or_default())))
+    Some(match definition {
+        Definition::Number(number) => Some(NumRef::new(number, level.unwrap_or_default())),
+        Definition::Absent if allow_inherited => level.map(NumRef::inherited_definition),
+        Definition::Absent | Definition::Invalid => None,
+    })
 }
 
 pub(super) fn paragraph(root: &El, mark: Option<&mut CharProps>) -> Option<ParaProps> {
     parse_paragraph(root, mark, None, false)
 }
 
-pub(super) const INHERITED_LIST: u32 = u32::MAX;
-
 pub(super) fn reviewed_paragraph(root: &El, mark: Option<&mut CharProps>, review: &mut super::review::Review) -> Option<ParaProps> {
     let p = parse_paragraph(root, mark, Some(review), true)?;
-    let unresolved = |p: &ParaProps| p.numbering.is_some_and(|n| n.num() == INHERITED_LIST);
-    review.level_only |= unresolved(&p) || p.fmt_change.as_ref().is_some_and(|old| unresolved(&old.edit.previous));
+    let unresolved = |p: &ParaProps| p.numbering.is_some_and(NumRef::awaits_inherited_definition);
+    if unresolved(&p) || p.fmt_change.as_ref().is_some_and(|old| unresolved(&old.edit.previous)) {
+        review.numbering = super::review::Numbering::NeedsResolution;
+    }
     Some(p)
 }
 

@@ -464,7 +464,6 @@ fn table_region(root: &El, format: &mut PartFormat) -> Option<Option<document::P
 // shared by all stories and each style chain has a fixed traversal limit.
 pub(super) fn resolve_numbers(doc: &mut document::Document) {
     use document::{ParaProps, walk::each_para_mut};
-    use formatting::INHERITED_LIST;
     let sheet = std::sync::Arc::make_mut(&mut doc.styles);
     let index: HashMap<_, _> = sheet.styles.iter().map(|s| (s.id.as_str(), s)).collect();
     let mut numbers = HashMap::new();
@@ -472,7 +471,7 @@ pub(super) fn resolve_numbers(doc: &mut document::Document) {
         let mut next = Some(style);
         for _ in 0..64 {
             let Some(current) = next else { break };
-            if let Some(list) = current.para.numbering.filter(|v| v.num() != INHERITED_LIST) {
+            if let Some(list) = current.para.numbering.filter(|v| !v.awaits_inherited_definition()) {
                 numbers.insert(style.id.clone(), list.num());
                 break;
             }
@@ -480,7 +479,7 @@ pub(super) fn resolve_numbers(doc: &mut document::Document) {
         }
     }
     let resolve = |p: &mut ParaProps, id: Option<&str>| {
-        let Some(list) = p.numbering.filter(|v| v.num() == INHERITED_LIST) else { return false };
+        let Some(list) = p.numbering.filter(|v| v.awaits_inherited_definition()) else { return false };
         p.numbering = numbers.get(id.unwrap_or("Normal")).copied().map(|num| document::props::NumRef::new(num, list.level()));
         p.numbering.is_some()
     };
@@ -493,7 +492,7 @@ pub(super) fn resolve_numbers(doc: &mut document::Document) {
     for block in doc.body.iter_mut().chain(doc.parts.values_mut().flat_map(|s| s.blocks.iter_mut())) {
         each_para_mut(std::sync::Arc::make_mut(block), 0, &mut |para| {
             let p = &mut para.props;
-            if p.numbering.is_some_and(|v| v.num() == INHERITED_LIST) {
+            if p.numbering.is_some_and(|v| v.awaits_inherited_definition()) {
                 let id = p.style.take();
                 resolve(p, id.as_deref());
                 p.style = id;

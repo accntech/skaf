@@ -14,11 +14,18 @@ pub(super) struct Review {
     pub next_permission: u32,
     pub field_ranges: bool,
     pub toc_link_styles: HashSet<String>,
-    pub level_only: bool,
+    pub numbering: Numbering,
     pub strict_namespace: bool,
     next_comment: u32,
     completed_moves: HashMap<String, u8>,
     pub(super) mark_moves: Moves,
+}
+
+#[derive(Default)]
+pub(super) enum Numbering {
+    #[default]
+    Ready,
+    NeedsResolution,
 }
 
 #[derive(Clone, Default)]

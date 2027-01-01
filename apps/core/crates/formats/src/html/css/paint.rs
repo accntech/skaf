@@ -1,5 +1,6 @@
 //! Resolve the visible color of a CSS background. Image references describe
 //! layers and positions only. The reader does not open their URLs.
+use super::Quote;
 use crate::model::parse_color;
 use document_reader::Rgb;
 
@@ -40,55 +41,71 @@ fn color(word: &str) -> Option<Paint> {
     Some(if clear || hex_clear { Paint::Clear } else { Paint::Color(rgb) })
 }
 
+enum TokenScan {
+    Text(Quote),
+    Escape(Quote),
+}
+
 /// Split words and layer punctuation only at the top level. Keep functions
 /// intact so punctuation inside a URL, gradient or calc has no side effects.
 fn tokens(input: &str) -> Option<Vec<&str>> {
     let mut words = Vec::new();
     let mut start = 0;
     let mut parens = 0usize;
-    let mut quote = 0;
-    let mut escaped = false;
+    let mut scan = TokenScan::Text(Quote::Unquoted);
     for (i, b) in input.bytes().enumerate() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if b == b'\\' {
-            escaped = true;
-            continue;
-        }
-        if quote != 0 {
-            if b == quote {
-                quote = 0;
+        scan = match (scan, b) {
+            (TokenScan::Escape(quote), _) => TokenScan::Text(quote),
+            (TokenScan::Text(quote), b'\\') => TokenScan::Escape(quote),
+            (TokenScan::Text(quote @ Quote::Quoted(_)), _) => TokenScan::Text(quote.after(b)),
+            (TokenScan::Text(Quote::Unquoted), b'\'' | b'"') => TokenScan::Text(Quote::Unquoted.after(b)),
+            (TokenScan::Text(Quote::Unquoted), _) => {
+                match b {
+                    b'(' => parens += 1,
+                    b')' => parens = parens.checked_sub(1)?,
+                    _ if parens == 0 && (b.is_ascii_whitespace() || matches!(b, b'/' | b',')) => {
+                        if start < i {
+                            words.push(&input[start..i]);
+                        }
+                        if matches!(b, b'/' | b',') {
+                            words.push(&input[i..i + 1]);
+                        }
+                        if words.len() > 64 {
+                            return None;
+                        }
+                        start = i + 1;
+                    }
+                    _ => {}
+                }
+                TokenScan::Text(Quote::Unquoted)
             }
-            continue;
-        }
-        match b {
-            b'"' | b'\'' => quote = b,
-            b'(' => parens += 1,
-            b')' => parens = parens.checked_sub(1)?,
-            _ if parens == 0 && (b.is_ascii_whitespace() || matches!(b, b'/' | b',')) => {
-                if start < i {
-                    words.push(&input[start..i]);
-                }
-                if matches!(b, b'/' | b',') {
-                    words.push(&input[i..i + 1]);
-                }
-                if words.len() > 64 {
-                    return None;
-                }
-                start = i + 1;
-            }
-            _ => {}
-        }
+        };
     }
-    if quote != 0 || parens != 0 || escaped {
+    if parens != 0 || !matches!(scan, TokenScan::Text(Quote::Unquoted)) {
         return None;
     }
     if start < input.len() {
         words.push(&input[start..]);
     }
     (words.len() <= 64).then_some(words)
+}
+
+enum Layer {
+    Empty,
+    Items,
+    Positioned,
+    AwaitingSize,
+    Sized,
+}
+
+impl Layer {
+    fn complete(&self) -> bool {
+        matches!(self, Self::Items | Self::Positioned | Self::Sized)
+    }
+
+    fn sizing(&self) -> bool {
+        matches!(self, Self::AwaitingSize | Self::Sized)
+    }
 }
 
 pub(super) fn parse(value: &str, shorthand: bool) -> Option<Paint> {
@@ -104,40 +121,34 @@ pub(super) fn parse(value: &str, shorthand: bool) -> Option<Paint> {
     }
     let tokens = tokens(input)?;
     let mut paint = None;
-    let mut populated = false;
-    let mut slash = false;
-    let mut positioned = false;
-    let mut sized = false;
+    let mut layer = Layer::Empty;
     for token in tokens {
         match token {
             "," => {
-                if !populated || paint.is_some() || (slash && !sized) {
+                if !layer.complete() || paint.is_some() {
                     return None;
                 }
-                populated = false;
-                slash = false;
-                sized = false;
-                positioned = false;
+                layer = Layer::Empty;
                 continue;
             }
             "/" => {
-                if !positioned || slash {
+                if !matches!(layer, Layer::Positioned) {
                     return None;
                 }
-                slash = true;
+                layer = Layer::AwaitingSize;
                 continue;
             }
             "cover" | "contain" | "auto" => {
-                if !slash {
+                if !layer.sizing() {
                     return None;
                 }
-                sized = true;
+                layer = Layer::Sized;
             }
             "center" | "left" | "right" | "bottom" | "top" => {
-                if slash {
+                if layer.sizing() {
                     return None;
                 }
-                positioned = true;
+                layer = Layer::Positioned;
             }
             "none" | "repeat" | "no-repeat" | "repeat-x" | "repeat-y" | "round" | "space" | "fixed" | "scroll" | "local" | "border-box"
             | "content-box" | "padding-box" => {}
@@ -168,19 +179,17 @@ pub(super) fn parse(value: &str, shorthand: bool) -> Option<Paint> {
                 } else if token.starts_with("calc(")
                     || super::css_len_pt(token).is_some_and(|_| token.parse::<f32>().is_err() || token.parse::<f32>() == Ok(0.))
                 {
-                    if slash {
-                        sized = true;
-                    } else {
-                        positioned = true;
-                    }
+                    layer = if layer.sizing() { Layer::Sized } else { Layer::Positioned };
                 } else {
                     return None;
                 }
             }
         }
-        populated = true;
+        if matches!(layer, Layer::Empty) {
+            layer = Layer::Items;
+        }
     }
-    (populated && (!slash || sized)).then_some(paint.unwrap_or(Paint::Clear))
+    layer.complete().then_some(paint.unwrap_or(Paint::Clear))
 }
 
 pub(super) fn family_name(value: &str) -> String {

@@ -510,12 +510,11 @@ impl<'a, 'p, 'bytes> Reader<'a, 'p, 'bytes> {
                 let mut format = inherited.clone();
                 format.ins = self.insertion.clone().or(format.ins);
                 para.push_text(&" ".repeat(count), &format);
-                ws.visible = true;
+                *ws = Whitespace::AfterContent;
             }
             "text:tab" | "text:line-break" => {
-                ws.pending = None;
                 para.push_text(if role == "text:tab" { "\t" } else { "\n" }, inherited);
-                ws.visible = true;
+                *ws = Whitespace::AfterContent;
             }
             "text:soft-page-break" => {}
             "text:bookmark"
@@ -1205,9 +1204,11 @@ fn dimensions(inline: &Inline) -> (f32, f32) {
 }
 
 #[derive(Default)]
-struct Whitespace {
-    visible: bool,
-    pending: Option<Fmt>,
+enum Whitespace {
+    #[default]
+    Leading,
+    AfterContent,
+    Pending(Fmt),
 }
 
 impl Whitespace {
@@ -1217,16 +1218,18 @@ impl Whitespace {
             if !trimmed.is_empty() {
                 self.flush(para, format);
                 para.push_text(trimmed, format);
-                self.visible = true;
+                *self = Self::AfterContent;
             }
-            if segment.len() != trimmed.len() && self.visible && self.pending.is_none() {
-                self.pending = Some(format.clone());
+            if segment.len() != trimmed.len() && matches!(self, Self::AfterContent) {
+                *self = Self::Pending(format.clone());
             }
         }
     }
 
     fn flush(&mut self, para: &mut Para, _format: &Fmt) {
-        if let Some(pending) = self.pending.take() {
+        if matches!(self, Self::Pending(_))
+            && let Self::Pending(pending) = std::mem::replace(self, Self::AfterContent)
+        {
             para.push_text(" ", &pending);
         }
     }
@@ -1234,7 +1237,7 @@ impl Whitespace {
     fn add(&mut self, para: &mut Para, format: &Fmt, inline: Inline) {
         self.flush(para, format);
         para.inlines.push(inline);
-        self.visible = true;
+        *self = Self::AfterContent;
     }
 }
 

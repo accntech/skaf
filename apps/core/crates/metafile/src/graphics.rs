@@ -174,10 +174,40 @@ impl Dc {
 
 type TileKey = (Color, Option<Color>, u32, [u32; 2]);
 
+#[derive(Default)]
+pub(crate) enum PathBracket {
+    #[default]
+    Absent,
+    Recording(BezPath),
+    Ready(BezPath),
+}
+
+impl PathBracket {
+    pub(crate) fn end(&mut self) {
+        if let Self::Recording(path) = self {
+            *self = Self::Ready(std::mem::take(path));
+        }
+    }
+
+    pub(crate) fn path(&mut self) -> Option<&mut BezPath> {
+        match self {
+            Self::Absent => None,
+            Self::Recording(path) | Self::Ready(path) => Some(path),
+        }
+    }
+
+    pub(crate) fn take(&mut self) -> Option<BezPath> {
+        match std::mem::take(self) {
+            Self::Absent => None,
+            Self::Recording(path) | Self::Ready(path) => Some(path),
+        }
+    }
+}
+
 pub(crate) struct Canvas {
     pub(crate) dc: Dc,
     pub(crate) picture: Picture,
-    pub(crate) path: Option<(BezPath, bool)>,
+    pub(crate) path: PathBracket,
     pub(crate) px_mm: [f64; 2],
     pub(crate) surface: Option<Rect>,
     pub(crate) brush_pixel: f64,
@@ -192,7 +222,7 @@ impl Canvas {
         Self {
             dc: Dc::default(),
             picture: Picture::default(),
-            path: None,
+            path: PathBracket::Absent,
             px_mm,
             surface: None,
             brush_pixel: 1.,
@@ -337,7 +367,7 @@ impl Canvas {
 
     pub(crate) fn draw(&mut self, path: BezPath, fill: bool, stroke: bool) {
         let path = self.mapping() * path;
-        if let Some((bracket, true)) = &mut self.path {
+        if let PathBracket::Recording(bracket) = &mut self.path {
             if path.elements().len().saturating_add(bracket.elements().len()) <= PATH_LIMIT {
                 bracket.extend(path.elements().iter().copied());
             } else {
@@ -408,7 +438,7 @@ impl Canvas {
     }
 
     pub(crate) fn choose_clip(&mut self, mode: u32) {
-        let Some((path, _)) = self.path.take() else { return };
+        let Some(path) = self.path.take() else { return };
         if !matches!(mode, 1 | 5) {
             self.picture.record_loss(crate::DecodeLoss::Clip);
             return;

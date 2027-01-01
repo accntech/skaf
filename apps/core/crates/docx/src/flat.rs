@@ -59,16 +59,27 @@ fn declarations(attrs: Attrs) -> BTreeMap<String, String> {
     attrs.into_iter().filter(|(k, _)| k == "xmlns" || k.starts_with("xmlns:")).collect()
 }
 #[derive(Default)]
+enum PartPayload {
+    #[default]
+    Awaiting,
+    Xml(XmlRoot),
+    Binary(String),
+    Complete,
+}
+
+enum XmlRoot {
+    Awaiting,
+    Reading { start: usize },
+    Complete,
+}
+
+#[derive(Default)]
 struct Member {
     name: String,
     mime: String,
     ns: BTreeMap<String, String>,
-    start: Option<usize>,
     bytes: Vec<u8>,
-    received: bool,
-    binary: bool,
-    xml: bool,
-    encoded: String,
+    payload: PartPayload,
 }
 impl Member {
     fn new(attrs: Attrs, root: &Namespace) -> Self {
@@ -77,8 +88,37 @@ impl Member {
         let mime = package_attr(&attrs, root, "contentType").unwrap_or_default().to_owned();
         Self { name, mime, ns: declarations(attrs), ..Default::default() }
     }
+    fn start_payload(&mut self, tag: Option<&str>, attrs: Attrs) -> Result<()> {
+        match tag {
+            Some("xmlData" | "binaryData") if !matches!(self.payload, PartPayload::Awaiting) => {
+                return Err(xml("Multiple payloads in a package part"));
+            }
+            Some("binaryData") => self.payload = PartPayload::Binary(String::new()),
+            Some("xmlData") => {
+                self.payload = PartPayload::Xml(XmlRoot::Awaiting);
+                self.ns.extend(declarations(attrs));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    fn finish_payload(&mut self) -> Result<()> {
+        match std::mem::take(&mut self.payload) {
+            PartPayload::Binary(encoded) => {
+                if !self.bytes.is_empty() {
+                    return Err(xml("Mixed part encodings"));
+                }
+                self.bytes = STANDARD.decode(&encoded).map_err(xml)?;
+                self.payload = PartPayload::Complete;
+            }
+            PartPayload::Xml(_) | PartPayload::Complete => self.payload = PartPayload::Complete,
+            PartPayload::Awaiting => {}
+        }
+        Ok(())
+    }
     fn start_xml(&mut self, attrs: &Attrs, span: std::ops::Range<usize>, input: &[u8], ns: &BTreeMap<String, String>, room: usize) -> Result<()> {
-        if self.start.is_some() || !self.bytes.is_empty() {
+        let PartPayload::Xml(root) = &mut self.payload else { return Ok(()) };
+        if !matches!(root, XmlRoot::Awaiting) {
             return Err(xml("Multiple XML roots in one part"));
         }
         let token = &input[span.clone()];
@@ -95,12 +135,14 @@ impl Member {
             }
             self.bytes.extend_from_slice(extra.as_bytes());
         }
-        self.start = Some(span.start + insert);
+        *root = XmlRoot::Reading { start: span.start + insert };
         Ok(())
     }
     fn close_xml(&mut self, input: &[u8], end: usize, room: usize) -> Result<()> {
-        if let Some(at) = self.start.take() {
-            let tail = input.get(at..end).ok_or_else(|| xml("Invalid XML range"))?;
+        if let PartPayload::Xml(root @ XmlRoot::Reading { .. }) = &mut self.payload
+            && let XmlRoot::Reading { start } = std::mem::replace(root, XmlRoot::Complete)
+        {
+            let tail = input.get(start..end).ok_or_else(|| xml("Invalid XML range"))?;
             if self.bytes.len() + tail.len() > room.min(PART) {
                 return Err(limit());
             }
@@ -151,25 +193,15 @@ pub(super) fn unpack(input: &[u8]) -> Result<Vec<u8>> {
                     3 => {
                         if let Some(p) = &mut part {
                             let tag = package_tag(&name, &attrs, Some(&p.ns), &root);
-                            if matches!(tag, Some("xmlData" | "binaryData")) && std::mem::replace(&mut p.received, true) {
-                                return Err(xml("Multiple payloads in a package part"));
-                            }
-                            match tag {
-                                Some("binaryData") => p.binary = true,
-                                Some("xmlData") => {
-                                    p.xml = true;
-                                    p.ns.extend(declarations(attrs));
-                                }
-                                _ => {}
-                            }
+                            p.start_payload(tag, attrs)?;
                         }
                     }
                     4 => {
                         if let Some(p) = &mut part {
-                            if p.binary {
+                            if matches!(p.payload, PartPayload::Binary(_)) {
                                 return Err(xml("Unexpected markup in binaryData"));
                             }
-                            if p.xml {
+                            if matches!(p.payload, PartPayload::Xml(_)) {
                                 p.start_xml(&attrs, events.span(), &raw, &root, room)?;
                             }
                         }
@@ -178,39 +210,32 @@ pub(super) fn unpack(input: &[u8]) -> Result<Vec<u8>> {
                 }
             }
             Event::Text(value) | Event::CData(value) if depth == 3 => {
-                if let Some(p) = part.as_mut().filter(|p| p.binary) {
-                    if p.encoded.len() + value.len() > crate::MAX_XML_FILE {
+                if let Some(Member { payload: PartPayload::Binary(encoded), .. }) = part.as_mut() {
+                    if encoded.len() + value.len() > crate::MAX_XML_FILE {
                         return Err(limit());
                     }
                     let max_encoded = room.min(PART).div_ceil(3) * 4;
                     for ch in value.chars().filter(|c| !c.is_ascii_whitespace()) {
-                        if p.encoded.len() >= max_encoded {
+                        if encoded.len() >= max_encoded {
                             return Err(limit());
                         }
                         if !ch.is_ascii() {
                             return Err(xml("Invalid binary data"));
                         }
-                        p.encoded.push(ch);
+                        encoded.push(ch);
                     }
                 }
             }
             Event::End { .. } => {
                 match depth {
                     4 => {
-                        if let Some(p) = part.as_mut().filter(|p| p.xml) {
+                        if let Some(p) = &mut part {
                             p.close_xml(&raw, events.span().end, room)?;
                         }
                     }
                     3 => {
                         if let Some(p) = &mut part {
-                            if p.binary {
-                                if !p.bytes.is_empty() {
-                                    return Err(xml("Mixed part encodings"));
-                                }
-                                p.bytes = STANDARD.decode(&p.encoded).map_err(xml)?;
-                            }
-                            p.binary = false;
-                            p.xml = false;
+                            p.finish_payload()?;
                         }
                     }
                     2 => {

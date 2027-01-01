@@ -38,25 +38,33 @@ impl<'a> Package<'a> {
         self.archive.borrow_mut().read(name, max).map_err(|e| e.to_string())?.ok_or_else(|| format!("Missing OpenDocument part {name}"))
     }
 }
+enum Publication {
+    Recording,
+    Failed(String),
+}
+
 pub struct PackageWriter {
     zip: Writer,
     manifest: String,
     names: HashSet<String>,
-    error: Option<String>,
+    publication: Publication,
     left: u64,
 }
 impl PackageWriter {
     pub fn new(mime: &str) -> Self {
         let mut zip = Writer::new();
-        let error = zip.add("mimetype", mime.as_bytes(), Compression::Stored).err().map(|e| e.to_string());
+        let publication = match zip.add("mimetype", mime.as_bytes(), Compression::Stored) {
+            Ok(()) => Publication::Recording,
+            Err(error) => Publication::Failed(error.to_string()),
+        };
         let manifest = format!(
             r#"{DECL}<manifest:manifest xmlns:manifest="{NS}" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="{}"/>"#,
             esc_attr(mime)
         );
-        Self { zip, manifest, names: HashSet::new(), error, left: TOTAL }
+        Self { zip, manifest, names: HashSet::new(), publication, left: TOTAL }
     }
     pub fn add(&mut self, name: &str, kind: &str, data: &[u8]) -> Result<(), String> {
-        if let Some(err) = &self.error {
+        if let Publication::Failed(err) = &self.publication {
             return Err(err.clone());
         }
         if sanitize_path(name) != Some(name)
@@ -76,11 +84,11 @@ impl PackageWriter {
     }
     pub fn file(&mut self, name: &str, kind: &str, data: &[u8]) {
         if let Err(err) = self.add(name, kind, data) {
-            self.error = Some(err);
+            self.publication = Publication::Failed(err);
         }
     }
     pub fn finish(mut self) -> Result<Vec<u8>, String> {
-        if let Some(err) = self.error {
+        if let Publication::Failed(err) = self.publication {
             return Err(err);
         }
         self.manifest.push_str("</manifest:manifest>");

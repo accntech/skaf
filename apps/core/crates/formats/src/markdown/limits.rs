@@ -13,9 +13,13 @@ impl<'a> Source<'a> {
         let mut result = Self { text: Cow::Borrowed(text), original: Vec::new(), marker: String::new() };
         let mut safe = String::new();
         let mut remainder = text;
-        let mut fence = None;
-        let mut was_underline = false;
-        let mut had_content = false;
+        enum Lines {
+            Blank,
+            Content,
+            Underline,
+            Fence { marker: u8, width: usize },
+        }
+        let mut history = Lines::Blank;
         let mut lines = text;
         while !lines.is_empty() {
             // Keep CRLF together. Bare CR is also a Markdown line ending.
@@ -25,16 +29,16 @@ impl<'a> Source<'a> {
             let (line, rest) = lines.split_at(end + eol);
             lines = rest;
             let marker = fence_marker(content);
-            if fence.is_some() || marker.is_some_and(|(ch, _, rest)| ch == b'~' || !rest.contains('`')) {
-                was_underline = false;
-                had_content = false;
-                match (fence, marker) {
-                    (None, Some((ch, count, _))) => fence = Some((ch, count)),
-                    (Some((open, width)), Some((ch, count, rest))) if open == ch && count >= width && rest.trim().is_empty() => {
-                        fence = None;
-                    }
-                    _ => {}
+            if let Lines::Fence { marker: open, width } = history {
+                if marker.is_some_and(|(ch, count, rest)| open == ch && count >= width && rest.trim().is_empty()) {
+                    history = Lines::Blank;
                 }
+                continue;
+            }
+            if let Some((ch, width, rest)) = marker
+                && (ch == b'~' || !rest.contains('`'))
+            {
+                history = Lines::Fence { marker: ch, width };
                 continue;
             }
             // markdown 1.0 can lose its block stack when two Setext
@@ -46,7 +50,7 @@ impl<'a> Source<'a> {
                 && !content[..padding].contains('\t')
                 && matches!(body.as_bytes().first(), Some(b'=' | b'-'))
                 && body.bytes().all(|ch| ch == body.as_bytes()[0]);
-            if was_underline && underline && body != "-" {
+            if matches!(history, Lines::Underline) && underline && body != "-" {
                 let offset = remainder.len() - lines.len() - line.len();
                 safe.push_str(&remainder[..offset]);
                 safe.push_str(&line[..padding]);
@@ -58,11 +62,16 @@ impl<'a> Source<'a> {
                 }
                 safe.push_str(&line[padding + body.len()..]);
                 remainder = lines;
-                was_underline = false;
+                history = Lines::Content;
                 continue;
             }
-            was_underline = had_content && underline;
-            had_content = !body.is_empty();
+            history = if body.is_empty() {
+                Lines::Blank
+            } else if underline && matches!(history, Lines::Content | Lines::Underline) {
+                Lines::Underline
+            } else {
+                Lines::Content
+            };
             if !delimiter_flood(content) {
                 continue;
             }

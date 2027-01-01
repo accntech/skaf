@@ -1,3 +1,4 @@
+use crate::graphics::PathBracket;
 use std::sync::Arc;
 
 use kurbo::{Affine, Arc as CurveArc, BezPath, Point, Rect, RoundedRect, Shape, Vec2};
@@ -322,26 +323,22 @@ fn emf_record(s: &mut Session, tag: u32, r: Record<'_>) -> Option<()> {
         54 => line_to(cv, r.point(8, false)?),
         57 => cv.dc.ccw = r.unsigned(8)? == 1,
         58 => cv.dc.miter_limit = r.unsigned(8)? as f32,
-        59 => cv.path = Some((BezPath::new(), true)),
-        60 => {
-            if let Some((_, recording)) = &mut cv.path {
-                *recording = false;
-            }
-        }
+        59 => cv.path = PathBracket::Recording(BezPath::new()),
+        60 => cv.path.end(),
         61 => {
-            if let Some((path, _)) = &mut cv.path
+            if let Some(path) = cv.path.path()
                 && !path.elements().is_empty()
             {
                 path.close_path();
             }
         }
         62..=64 => {
-            if let Some((path, _)) = cv.path.take() {
+            if let Some(path) = cv.path.take() {
                 cv.paint(path, tag != 64, tag != 62);
             }
         }
         67 => cv.choose_clip(r.unsigned(8)?),
-        68 => cv.path = None,
+        68 => cv.path = PathBracket::Absent,
         75 => emf_clip_region(cv, r)?,
         76 | 77 | 80 | 81 | 114 => bitmap::emf(cv, r, tag)?,
         82 => {
@@ -382,7 +379,7 @@ fn emf_record(s: &mut Session, tag: u32, r: Record<'_>) -> Option<()> {
 fn move_to(cv: &mut Canvas, point: Point) {
     cv.dc.cursor = point;
     let device = cv.mapping() * point;
-    if let Some((path, true)) = &mut cv.path {
+    if let PathBracket::Recording(path) = &mut cv.path {
         path.move_to(device);
     }
 }
@@ -390,7 +387,7 @@ fn move_to(cv: &mut Canvas, point: Point) {
 fn line_to(cv: &mut Canvas, point: Point) {
     let previous = std::mem::replace(&mut cv.dc.cursor, point);
     let transform = cv.mapping();
-    if let Some((path, true)) = &mut cv.path {
+    if let PathBracket::Recording(path) = &mut cv.path {
         if path.elements().len() >= PATH_LIMIT {
             cv.stop(TruncationReason::OpcodeLimitExceeded);
             return;

@@ -590,6 +590,26 @@ fn is_range_marker(name: &str) -> bool {
     matches!(name, "w:bookmarkStart" | "w:bookmarkEnd" | "w:permStart" | "w:permEnd")
 }
 
+#[derive(Clone, Copy)]
+enum ImportedGrid {
+    Absent,
+    NeedsWidths,
+    Explicit(usize),
+}
+
+impl ImportedGrid {
+    fn read_widths(widths: &[f32]) -> Self {
+        if !widths.is_empty() && widths.iter().all(|width| *width > 0.) { Self::Explicit(widths.len()) } else { Self::NeedsWidths }
+    }
+
+    fn columns(self) -> Option<usize> {
+        match self {
+            Self::Absent | Self::NeedsWidths => None,
+            Self::Explicit(columns) => Some(columns),
+        }
+    }
+}
+
 pub(super) fn decode(
     node: &El,
     remaining: &mut usize,
@@ -603,21 +623,21 @@ pub(super) fn decode(
     let mut table = Table::default();
     // A converted DOC can have an explicit grid with no widths. Use the
     // same inference as for an absent grid, but still reject a second grid.
-    let mut seen_grid = false;
+    let mut grid = ImportedGrid::Absent;
     for (i, item) in node.elements().enumerate() {
         match item.name.as_str() {
             "w:tblPr" if i == 0 => properties(item, &mut table.props, Some(review))?,
-            "w:tblGrid" if simple(item) && !seen_grid && table.rows.is_empty() => {
-                seen_grid = true;
+            "w:tblGrid" if simple(item) && matches!(grid, ImportedGrid::Absent) && table.rows.is_empty() => {
                 for col in item.elements() {
                     if table.grid.len() >= MAX_COLS || col.name != "w:gridCol" || col.attrs.len() != 1 || !leaf(col) {
                         return None;
                     }
                     table.grid.push(measure(col).unwrap_or(0.));
                 }
+                grid = ImportedGrid::read_widths(&table.grid);
             }
             "w:tr" | "w:sdt" => {
-                let columns = (!table.grid.is_empty() && table.grid.iter().all(|v| *v > 0.)).then_some(table.grid.len());
+                let columns = grid.columns();
                 controls::append(
                     item,
                     &mut table.rows,
@@ -630,7 +650,7 @@ pub(super) fn decode(
             _ => return None,
         }
     }
-    if table.grid.is_empty() || table.grid.iter().any(|v| *v <= 0.) {
+    if matches!(grid, ImportedGrid::Absent | ImportedGrid::NeedsWidths) {
         // A grid with missing or invalid widths is inferred from the widest row. Cell widths, when
         // present, apply across their spans and define the initial tracks.
         for row in &table.rows {

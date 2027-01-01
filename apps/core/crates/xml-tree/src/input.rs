@@ -151,14 +151,26 @@ struct Level {
     label: String,
     checkpoint: usize,
 }
+
+enum RootPhase {
+    BeforeRoot,
+    InsideRoot,
+    AfterRoot,
+}
+
+enum InputCheck {
+    Ready,
+    Report(Error),
+}
+
 pub struct Events<'o, 'i> {
     options: Options<'o>,
     reader: Reader<&'i [u8]>,
     range: Range<usize>,
     scope: Vec<(String, String)>,
     levels: Vec<Level>,
-    seen: bool,
-    pending: Option<Error>,
+    root: RootPhase,
+    initial_check: InputCheck,
     input: &'i [u8],
     raw_attrs: usize,
 }
@@ -179,10 +191,13 @@ impl Events<'_, '_> {
         if self.levels.len() >= caps.max_depth {
             return Err(Error::TooDeep(caps.max_depth));
         }
-        if self.levels.is_empty() && self.seen && cfg.strict {
+        if matches!(self.root, RootPhase::AfterRoot) && cfg.strict {
             return Err(syntax(at, "more than one root element"));
         }
-        self.seen = true;
+        if matches!(self.root, RootPhase::BeforeRoot) {
+            // Even an invalid first opening tag has occupied the root position.
+            self.root = RootPhase::AfterRoot;
+        }
         let checkpoint = self.scope.len();
         let mut attrs = Vec::new();
         self.raw_attrs = 0;
@@ -243,14 +258,34 @@ impl Events<'_, '_> {
             }
         }
         self.levels.push(Level { label: name.clone(), checkpoint });
+        self.root = RootPhase::InsideRoot;
         Ok(Event::Start { name, attrs })
     }
+
+    fn close_level(&mut self) -> Option<Event> {
+        let level = self.levels.pop()?;
+        self.scope.truncate(level.checkpoint);
+        if self.levels.is_empty() {
+            self.root = RootPhase::AfterRoot;
+        }
+        Some(Event::End { name: level.label })
+    }
+
+    fn forget_ancestors(&mut self) {
+        if matches!(self.root, RootPhase::InsideRoot) {
+            self.levels.clear();
+            self.root = RootPhase::AfterRoot;
+        }
+    }
+
     fn outside(&self) -> Error {
         syntax(self.range.start, "text outside the root element")
     }
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Result<Option<Event>, Error> {
-        if let Some(error) = self.pending.take() {
+        if let InputCheck::Report(error) =
+            std::mem::replace(&mut self.initial_check, InputCheck::Ready)
+        {
             return Err(error);
         }
         let cfg = self.options;
@@ -261,21 +296,21 @@ impl Events<'_, '_> {
             if end != at {
                 self.range = at..end;
             }
-            let outside = cfg.strict && self.levels.is_empty();
+            let inside = matches!(self.root, RootPhase::InsideRoot);
+            let outside = cfg.strict && !inside;
             let event = match token {
                 Token::Eof => {
-                    if !self.levels.is_empty() && (cfg.strict || cfg.strict_end_tags) {
+                    if inside && (cfg.strict || cfg.strict_end_tags) {
                         return Err(syntax(at, "missing closing tag"));
                     }
                     return Ok(None);
                 }
                 Token::Start(t) | Token::Empty(t) => self.start(t)?,
                 Token::End(_) => {
-                    let Some(level) = self.levels.pop() else {
+                    let Some(event) = self.close_level() else {
                         continue;
                     };
-                    self.scope.truncate(level.checkpoint);
-                    Event::End { name: level.label }
+                    event
                 }
                 Token::DocType(d) => {
                     let mut reject = cfg.doctype == Doctype::Reject;
@@ -352,14 +387,27 @@ impl<'a> Options<'a> {
         config.allow_unmatched_ends = !config.check_end_names;
         config.expand_empty_elements = true;
         config.allow_dangling_amp = !self.strict;
-        let pending = if data.len() > self.limits.max_input {
-            Some(Error::TooLarge(self.limits.max_input))
+        let initial_check = if data.len() > self.limits.max_input {
+            InputCheck::Report(Error::TooLarge(self.limits.max_input))
         } else if self.strict {
-            std::str::from_utf8(data).err().map(|e| Error::Encoding(e.valid_up_to()))
+            match std::str::from_utf8(data) {
+                Ok(_) => InputCheck::Ready,
+                Err(error) => InputCheck::Report(Error::Encoding(error.valid_up_to())),
+            }
         } else {
-            None
+            InputCheck::Ready
         };
-        Events { reader, options: *self, range: 0..0, scope: vec![], levels: vec![], seen: false, pending, input: data, raw_attrs: 0 }
+        Events {
+            reader,
+            options: *self,
+            range: 0..0,
+            scope: Vec::new(),
+            levels: Vec::new(),
+            root: RootPhase::BeforeRoot,
+            initial_check,
+            input: data,
+            raw_attrs: 0,
+        }
     }
     pub fn first_start(&self, data: &[u8], pat: impl Pat) -> Option<El> {
         if data.len() > self.limits.max_input {
@@ -372,7 +420,7 @@ impl<'a> Options<'a> {
         let flat = !self.strict && !self.strict_end_tags && !matches!(self.names, Names::Canonical(_));
         while let Some(event) = stream.next().ok()? {
             if flat {
-                stream.levels.clear();
+                stream.forget_ancestors();
             }
             if let Event::Start { name, attrs } = event
                 && pat.matches(&name)

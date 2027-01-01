@@ -12,6 +12,22 @@ pub(super) use cascade::Sheet;
 pub use dimensions::css_len_pt;
 pub const PAGE_FONT: &str = "Times New Roman";
 
+#[derive(Clone, Copy)]
+enum Quote {
+    Unquoted,
+    Quoted(u8),
+}
+
+impl Quote {
+    fn after(self, byte: u8) -> Self {
+        match self {
+            Self::Unquoted if matches!(byte, b'\'' | b'"') => Self::Quoted(byte),
+            Self::Quoted(end) if byte == end => Self::Unquoted,
+            state => state,
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Style {
     pub fmt: Fmt,

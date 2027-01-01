@@ -78,20 +78,30 @@ impl<'a> Source<'a> {
         let start = self.0.trim_start_matches([' ', '\t', '\n']);
         let inner = start.strip_prefix(left)?;
         let mut braces = 0usize;
-        let mut skip = false;
-        let mut comment = false;
+        enum Scan {
+            Text,
+            Escaped,
+            Comment,
+        }
+
+        let mut state = Scan::Text;
         for (i, ch) in inner.char_indices() {
-            if comment {
-                comment = ch != '\n';
-                continue;
-            }
-            if skip {
-                skip = false;
-                continue;
+            match state {
+                Scan::Escaped => {
+                    state = Scan::Text;
+                    continue;
+                }
+                Scan::Comment => {
+                    if ch == '\n' {
+                        state = Scan::Text;
+                    }
+                    continue;
+                }
+                Scan::Text => {}
             }
             match ch {
-                '\\' => skip = true,
-                '%' if left == '{' => comment = true,
+                '\\' => state = Scan::Escaped,
+                '%' if left == '{' => state = Scan::Comment,
                 '{' => braces += 1,
                 '}' if braces != 0 => braces -= 1,
                 _ if ch == right && braces == 0 => {

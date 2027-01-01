@@ -61,8 +61,6 @@ pub(super) fn rule(body: &mut Body<'_>, xml: &mut Xml, format: &CharProps, objec
     xml.close();
     xml.close();
     xml.close();
-    if link {
-        xml.close();
-    }
+    link.close(xml);
     Some(())
 }

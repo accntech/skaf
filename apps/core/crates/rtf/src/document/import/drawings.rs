@@ -1,5 +1,5 @@
 use super::*;
-use crate::lexer::append_hex;
+use crate::lexer::HexPair;
 use document_reader::{
     fill::Fill,
     para::{Anchor, Float, ShapeKind, Wrap},
@@ -12,12 +12,12 @@ const MAX_PIXELS: u64 = 40_000_000;
 impl Reader {
     pub(super) fn picture(&mut self, image: Group<'_>) -> Option<InlineObject> {
         let mut bytes = Vec::new();
-        let mut pending = None;
+        let mut hex_pair = HexPair::default();
         let limit = PICTURE_LIMIT.min(MEDIA_LIMIT.saturating_sub(self.image_bytes));
         for item in image.items() {
             match item {
                 Item::Token(Token::Text(hex)) => {
-                    if !append_hex(hex, &mut pending, &mut bytes, limit) {
+                    if !hex_pair.append(hex, &mut bytes, limit) {
                         return None;
                     }
                 }

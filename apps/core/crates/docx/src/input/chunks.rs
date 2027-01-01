@@ -139,39 +139,71 @@ impl Imports<'_, '_, '_> {
             return original;
         }
         let mut blocks: Blocks = Vec::with_capacity(original.len());
-        let mut pending = Vec::new();
+        let mut anchors = BoundaryRoute::Clear;
         for block in original {
             match marker(&block) {
                 Some(Marker::Boundary(ranges)) => {
                     for range in ranges {
-                        if matches!(range, InlineObject::BookmarkEnd { .. } | InlineObject::PermEnd { .. })
-                            && pending.is_empty()
-                            && let Some(previous) = blocks.last_mut().and_then(|b| edge_paragraph(b, true))
-                        {
-                            previous.push_object(range.clone(), &Default::default());
-                        } else {
-                            pending.push(range.clone());
-                        }
+                        anchors.route(range, &mut blocks);
                     }
                 }
                 Some(Marker::Chunk { path, keep_style }) => {
                     if let Some(mut imported) = self.read(doc, path, keep_style) {
                         if let Some(first) = imported.first_mut() {
-                            insert_boundary(first, &mut pending);
+                            anchors.enter(first);
                         }
                         blocks.append(&mut imported);
                     }
                 }
                 None => {
                     let mut block = block;
-                    insert_boundary(&mut block, &mut pending);
+                    anchors.enter(&mut block);
                     blocks.push(block);
                 }
             }
         }
-        if !pending.is_empty() {
+        anchors.finish(&mut blocks);
+        if blocks.last().is_none_or(|b| b.as_table().is_some()) {
+            blocks.push(para_block(Paragraph::new()));
+        }
+        blocks
+    }
+}
+
+enum BoundaryRoute {
+    Clear,
+    WaitingForBlock(Vec<InlineObject>),
+}
+
+impl BoundaryRoute {
+    fn route(&mut self, range: &InlineObject, blocks: &mut Blocks) {
+        match self {
+            Self::WaitingForBlock(pending) => pending.push(range.clone()),
+            Self::Clear => {
+                if matches!(range, InlineObject::BookmarkEnd { .. } | InlineObject::PermEnd { .. })
+                    && let Some(previous) = blocks.last_mut().and_then(|block| edge_paragraph(block, true))
+                {
+                    previous.push_object(range.clone(), &Default::default());
+                } else {
+                    *self = Self::WaitingForBlock(vec![range.clone()]);
+                }
+            }
+        }
+    }
+
+    fn enter(&mut self, block: &mut Arc<Block>) {
+        if let Self::WaitingForBlock(pending) = self {
+            insert_boundary(block, pending);
+            if pending.is_empty() {
+                *self = Self::Clear;
+            }
+        }
+    }
+
+    fn finish(self, blocks: &mut Blocks) {
+        if let Self::WaitingForBlock(pending) = self {
             let mut last = Paragraph::new();
-            let p = blocks.last_mut().and_then(|b| edge_paragraph(b, true)).unwrap_or(&mut last);
+            let p = blocks.last_mut().and_then(|block| edge_paragraph(block, true)).unwrap_or(&mut last);
             for range in pending {
                 p.push_object(range, &Default::default());
             }
@@ -179,10 +211,6 @@ impl Imports<'_, '_, '_> {
                 blocks.push(para_block(last));
             }
         }
-        if blocks.last().is_none_or(|b| b.as_table().is_some()) {
-            blocks.push(para_block(Paragraph::new()));
-        }
-        blocks
     }
 }
 

@@ -499,7 +499,7 @@ impl Numbering {
 #[derive(Clone, Debug, Default)]
 pub struct Counters {
     sequences: HashMap<u32, Sequence>,
-    consumed: HashMap<u32, u16>,
+    consumed: HashMap<u32, StartClaims>,
 }
 
 const DEPTH: usize = 9;
@@ -516,6 +516,21 @@ enum Slot {
     Empty,
     Restart(u32),
     At(u32),
+}
+
+enum LevelTransition {
+    Keep,
+    Count(u32),
+    Restart(Option<u32>),
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct StartClaims(u16);
+
+impl StartClaims {
+    fn take(&mut self, num: &Num, index: usize) -> Option<u32> {
+        if claim(&mut self.0, index) { num.start_at(index) } else { None }
+    }
 }
 
 impl Slot {
@@ -611,20 +626,26 @@ impl Counters {
         let consumed = self.consumed.entry(num.id).or_default();
         let mut discard = 0u16;
         for (index, slot) in seq.slots.iter_mut().enumerate() {
-            if index <= active {
-                if index < active && slot.value().is_some() {
-                    continue;
+            use std::cmp::Ordering::{Equal, Greater, Less};
+            let transition = match index.cmp(&active) {
+                Less if matches!(slot, Slot::At(_)) => LevelTransition::Keep,
+                Less | Equal => {
+                    let value = consumed
+                        .take(num, index)
+                        .or_else(|| slot.next())
+                        .unwrap_or_else(|| list.levels.get(index).or_else(|| definition(index)).map_or(1, |level| level.start));
+                    LevelTransition::Count(value)
                 }
-                let start = if claim(consumed, index) { num.start_at(index) } else { None };
-                let value = start
-                    .or_else(|| slot.next())
-                    .unwrap_or_else(|| list.levels.get(index).or_else(|| definition(index)).map_or(1, |level| level.start));
-                *slot = Slot::At(value);
-            } else {
-                let child = definition(index);
-                let keep = child.is_some_and(|rule| !rule.restart || rule.restart_after.is_some_and(|parent| usize::from(parent) <= active));
-                if !keep {
-                    *slot = num.start_at(index).or_else(|| child.map(|rule| rule.start)).map_or(Slot::Empty, Slot::Restart);
+                Greater => match definition(index) {
+                    Some(rule) if !rule.restart || rule.restart_after.is_some_and(|parent| usize::from(parent) <= active) => LevelTransition::Keep,
+                    child => LevelTransition::Restart(num.start_at(index).or_else(|| child.map(|rule| rule.start))),
+                },
+            };
+            match transition {
+                LevelTransition::Keep => {}
+                LevelTransition::Count(value) => *slot = Slot::At(value),
+                LevelTransition::Restart(start) => {
+                    *slot = start.map_or(Slot::Empty, Slot::Restart);
                     discard |= 1 << index;
                 }
             }

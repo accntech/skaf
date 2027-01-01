@@ -1,12 +1,48 @@
 //! Decode text spans with a single streaming decoder per source code page.
 
+use std::num::NonZeroUsize;
+
 pub(crate) const SYMBOL_PAGE: u16 = u16::MAX;
 
 #[derive(Default)]
 pub struct TextDecoder {
-    surrogate: Option<u16>,
-    omit: usize,
-    decoder: Option<(u16, encoding_rs::Decoder)>,
+    input: InputState,
+    fallback: Fallback,
+}
+
+#[derive(Default)]
+enum InputState {
+    #[default]
+    Ready,
+    HighSurrogate(u16),
+    Multibyte {
+        page: u16,
+        decoder: encoding_rs::Decoder,
+    },
+}
+
+#[derive(Default)]
+enum Fallback {
+    #[default]
+    None,
+    Skip(NonZeroUsize),
+}
+
+impl Fallback {
+    fn for_bytes(count: usize) -> Self {
+        NonZeroUsize::new(count).map_or(Self::None, Self::Skip)
+    }
+
+    fn consume(&mut self, available: usize) -> usize {
+        match *self {
+            Self::None => 0,
+            Self::Skip(remaining) => {
+                let count = remaining.get().min(available);
+                *self = Self::for_bytes(remaining.get() - count);
+                count
+            }
+        }
+    }
 }
 
 impl TextDecoder {
@@ -15,29 +51,25 @@ impl TextDecoder {
     }
 
     pub fn skip(&mut self) -> bool {
-        if self.omit == 0 {
-            return false;
-        }
-        self.omit -= 1;
-        true
+        self.fallback.consume(1) != 0
     }
 
     pub fn end_fallback(&mut self) {
-        self.omit = 0;
+        self.fallback = Fallback::None;
     }
 
     pub fn unicode(&mut self, code: i32, fallback: usize, out: &mut String) {
         self.finish_multibyte(out);
-        self.omit = fallback;
+        self.fallback = Fallback::for_bytes(fallback);
         if !(-32768..=65535).contains(&code) {
             return;
         }
         let unit = code as u16;
-        let prior = self.surrogate.take();
+        let prior = std::mem::take(&mut self.input);
         match unit {
-            0xd800..=0xdbff => self.surrogate = Some(unit),
+            0xd800..=0xdbff => self.input = InputState::HighSurrogate(unit),
             0xdc00..=0xdfff => {
-                if let Some(high) = prior
+                if let InputState::HighSurrogate(high) = prior
                     && let Some(Ok(value)) = char::decode_utf16([high, unit]).next()
                 {
                     out.push(value);
@@ -50,7 +82,7 @@ impl TextDecoder {
 
     pub fn char(&mut self, value: char, out: &mut String) {
         self.finish_multibyte(out);
-        self.surrogate = None;
+        self.input = InputState::Ready;
         out.push(value);
     }
 
@@ -59,17 +91,19 @@ impl TextDecoder {
     }
 
     pub fn bytes(&mut self, input: &[u8], page: u16, out: &mut String) {
-        let skipped = self.omit.min(input.len());
-        self.omit -= skipped;
+        let skipped = self.fallback.consume(input.len());
         let input = &input[skipped..];
         if input.is_empty() {
             return;
         }
-        self.surrogate = None;
-        if self.decoder.as_ref().is_some_and(|(active, _)| *active != page) {
-            self.finish_multibyte(out);
+        match self.input {
+            InputState::HighSurrogate(_) => self.input = InputState::Ready,
+            InputState::Multibyte { page: active, .. } if active != page => {
+                self.finish_multibyte(out)
+            }
+            InputState::Ready | InputState::Multibyte { .. } => {}
         }
-        if self.decoder.is_none() && input.is_ascii() && !input.contains(&0) {
+        if matches!(self.input, InputState::Ready) && input.is_ascii() && !input.contains(&0) {
             out.push_str(std::str::from_utf8(input).unwrap_or_default());
             return;
         }
@@ -83,24 +117,32 @@ impl TextDecoder {
             );
             return;
         }
-        if let Some(encoding) = code_pages::multibyte_encoding_name(page).and_then(|name| encoding_rs::Encoding::for_label(name.as_bytes())) {
-            let (_, decoder) = self.decoder.get_or_insert_with(|| (page, encoding.new_decoder_without_bom_handling()));
+        if let InputState::Multibyte { decoder, .. } = &mut self.input {
             decode(decoder, input, false, out);
-        } else {
-            out.extend(input.iter().copied().filter(|&byte| byte != 0).map(|byte| code_pages::code_page_byte(page, byte)));
+            return;
         }
+        let Some(encoding) = code_pages::multibyte_encoding_name(page)
+            .and_then(|name| encoding_rs::Encoding::for_label(name.as_bytes()))
+        else {
+            out.extend(input.iter().copied().filter(|&byte| byte != 0).map(|byte| code_pages::code_page_byte(page, byte)));
+            return;
+        };
+        let mut decoder = encoding.new_decoder_without_bom_handling();
+        decode(&mut decoder, input, false, out);
+        self.input = InputState::Multibyte { page, decoder };
     }
 
     pub fn finish_multibyte(&mut self, out: &mut String) {
-        if let Some((_, mut decoder)) = self.decoder.take() {
-            decode(&mut decoder, &[], true, out);
+        if let InputState::Multibyte { decoder, .. } = &mut self.input {
+            decode(decoder, &[], true, out);
+            self.input = InputState::Ready;
         }
     }
 
     pub fn finish(&mut self, out: &mut String) {
         self.finish_multibyte(out);
-        self.surrogate = None;
-        self.omit = 0;
+        self.input = InputState::Ready;
+        self.end_fallback();
     }
 }
 

@@ -210,8 +210,6 @@ pub(super) fn write<'a>(body: &mut Body<'a>, xml: &mut Xml, fmt: &CharProps, obj
     }
     xml.close();
     xml.close();
-    if link {
-        xml.close();
-    }
+    link.close(xml);
     Some(())
 }
