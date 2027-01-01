@@ -83,7 +83,7 @@ fn draw_cached<K: Copy + Eq + Hash, V: Clone>(
     if let Some(hit) = cache.get(&key) {
         return hit.clone();
     }
-    if !face.retired.load(super::Ordering::Acquire) {
+    if !face.is_retired() {
         cache.publish(key, value.clone(), cost(&value));
     }
     value
@@ -97,7 +97,7 @@ impl super::FontDb {
 
     /// A failed hinting attempt can be shared for this face, glyph and exact size.
     pub fn hinted_outline(&self, face: &super::FontFace, gid: u32, ppem: f32) -> Option<super::Arc<super::BezPath>> {
-        if !super::face::HINT_PPEM.contains(&ppem) || face.hinting_off.load(super::Ordering::Relaxed) {
+        if !super::face::HINT_PPEM.contains(&ppem) || face.hinting_disabled() {
             return None;
         }
         let size = ppem.to_bits();

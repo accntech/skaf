@@ -27,16 +27,8 @@ pub(super) struct TextDevice {
     pub(super) glyphs: Vec<Drawn>,
     /// How many marked content sequences are open.
     depth: usize,
-    /// The outermost open `/ActualText` replacement: its depth, text and the glyphs drawn inside
-    /// it (with no text of their own yet).
-    pub(super) actual: Option<(usize, String, Vec<Drawn>)>,
-    /// What the open `/ActualText` replacement paints besides glyphs (paths, images), as far as
-    /// it can be seen: where its text reads when it marks no glyph (words drawn as outlines).
-    painted: Option<Painted>,
-    /// Whether the open `/ActualText` replacement paints anything an exclusion leaves out.
-    paint_filtered: bool,
-    /// Whether the open `/ActualText` replacement paints anything wholly outside the crop box.
-    paint_cropped: bool,
+    /// The outermost open `/ActualText` replacement, if any.
+    actual: Option<ActualText>,
     /// The bounding boxes of the clip paths in force (view space), innermost last, each cut to the
     /// one before it: an outer bound on what can show.
     clips: Vec<Rect>,
@@ -46,11 +38,71 @@ pub(super) struct TextDevice {
     page: Rect,
     filter: TextFilter,
     excluded_depth: Option<usize>,
-    actual_filtered: bool,
-    actual_cropped: bool,
     partial_replacement: bool,
     /// What is left of [`MAX_ACTUAL_TEXT`] for this page.
     actual_budget: usize,
+}
+
+struct ActualText {
+    depth: usize,
+    text: String,
+    glyphs: Vec<Drawn>,
+    glyph_visibility: Visibility,
+    /// Where text reads when it marks only paths or images, such as words drawn as outlines.
+    painted: Option<Painted>,
+    paint_visibility: Visibility,
+}
+
+#[derive(Clone, Copy, Default)]
+enum Visibility {
+    #[default]
+    Complete,
+    Cropped,
+    Excluded,
+}
+
+impl Visibility {
+    fn crop(&mut self) {
+        if matches!(self, Self::Complete) {
+            *self = Self::Cropped;
+        }
+    }
+}
+
+enum Replacement {
+    Emit { glyph: Drawn, text: String, originals: Vec<Drawn> },
+    KeepOriginals(Vec<Drawn>),
+    Omit,
+    MixedVisibility,
+}
+
+impl ActualText {
+    fn new(depth: usize, text: String) -> Self {
+        Self { depth, text, glyphs: Vec::new(), glyph_visibility: Visibility::Complete, painted: None, paint_visibility: Visibility::Complete }
+    }
+
+    fn finish(mut self, exclude_painted: bool) -> Replacement {
+        match self.glyph_visibility {
+            Visibility::Excluded if self.glyphs.is_empty() => return Replacement::Omit,
+            Visibility::Excluded => return Replacement::MixedVisibility,
+            Visibility::Cropped => return Replacement::KeepOriginals(self.glyphs),
+            Visibility::Complete => {}
+        }
+        if self.glyphs.is_empty()
+            && !exclude_painted
+            && let Some(outline) = self.painted.and_then(Painted::outline)
+        {
+            match self.paint_visibility {
+                Visibility::Excluded => return Replacement::MixedVisibility,
+                Visibility::Cropped => return Replacement::Omit,
+                Visibility::Complete => self.glyphs.push(outline),
+            }
+        }
+        match replacement(&self.glyphs, &self.text) {
+            Some(glyph) => Replacement::Emit { glyph, text: self.text, originals: self.glyphs },
+            None => Replacement::KeepOriginals(self.glyphs),
+        }
+    }
 }
 
 /// An `/ActualText` replacement: the glyph standing for it in `TextDevice::glyphs` (none for an
@@ -207,10 +259,17 @@ impl TextDevice {
         let inf = f64::INFINITY;
         Self { page: Rect::new(-inf, -inf, inf, inf), actual_budget: MAX_ACTUAL_TEXT, ..Self::default() }
     }
+
+    #[cfg(test)]
+    pub(super) fn collecting_actual_text(&self) -> bool {
+        self.actual.is_some()
+    }
+
     fn paint(&mut self, b: Rect, m: Affine, hidden: bool) {
+        let Some(actual) = self.actual.as_mut() else { return };
         let visible = intersect(self.page, b);
         if visible.width() < 0. || visible.height() < 0. {
-            self.paint_cropped = true;
+            actual.paint_visibility.crop();
             return;
         }
         let image = self.clips.last().map_or(visible, |&clip| intersect(visible, clip));
@@ -218,10 +277,10 @@ impl TextDevice {
             return;
         }
         if hidden {
-            self.paint_filtered = true;
+            actual.paint_visibility = Visibility::Excluded;
             return;
         }
-        let area = self.painted.get_or_insert_with(|| {
+        let area = actual.painted.get_or_insert_with(|| {
             let [x, y, ..] = m.as_coeffs();
             Painted::frame(direction(x, y))
         });
@@ -232,35 +291,19 @@ impl TextDevice {
         }
     }
     fn end_actual_text(&mut self) {
-        let Some((_, text, mut span)) = self.actual.take() else { return };
-        let ink = self.painted.take();
-        let clipped = std::mem::take(&mut self.paint_cropped);
-        let hidden = std::mem::take(&mut self.paint_filtered);
-        let cropped = std::mem::take(&mut self.actual_cropped);
-        if std::mem::take(&mut self.actual_filtered) {
-            self.partial_replacement |= !span.is_empty();
-            return;
-        }
-        if !cropped
-            && span.is_empty()
-            && !self.filter.painted
-            && let Some(stub) = ink.and_then(Painted::outline)
-        {
-            if hidden || clipped {
-                self.partial_replacement |= hidden;
-                return;
+        let Some(actual) = self.actual.take() else { return };
+        match actual.finish(self.filter.painted) {
+            Replacement::Emit { glyph, text, originals } => {
+                let at = readable(&text).then(|| {
+                    self.glyphs.push(glyph);
+                    self.glyphs.len() - 1
+                });
+                let originals = originals.into_iter().filter_map(|(_, _, v)| readable(&v.text).then_some((v.text, v.rect))).collect();
+                self.replaced.push(Replaced { originals, at, text });
             }
-            span.push(stub)
-        }
-        if !cropped && let Some(g) = replacement(&span, &text) {
-            let at = readable(&text).then(|| {
-                self.glyphs.push(g);
-                self.glyphs.len() - 1
-            });
-            let originals = span.into_iter().filter_map(|(_, _, v)| readable(&v.text).then_some((v.text, v.rect))).collect();
-            self.replaced.push(Replaced { originals, at, text })
-        } else {
-            self.glyphs.extend(span.into_iter().filter(|v| readable(&v.2.text)))
+            Replacement::KeepOriginals(glyphs) => self.glyphs.extend(glyphs.into_iter().filter(|v| readable(&v.2.text))),
+            Replacement::Omit => {}
+            Replacement::MixedVisibility => self.partial_replacement = true,
         }
     }
     pub(super) fn finish(&mut self) {
@@ -411,7 +454,7 @@ impl<'a> Device<'a> for TextDevice {
         let original = raw.len().max(1);
         if let Some(n) = self.actual_budget.checked_sub(original.max(s.len().saturating_mul(2))) {
             self.actual_budget = n;
-            self.actual = Some((self.depth, s, vec![]))
+            self.actual = Some(ActualText::new(self.depth, s))
         } else {
             self.actual_budget = self.actual_budget.saturating_sub(original)
         }
@@ -419,7 +462,7 @@ impl<'a> Device<'a> for TextDevice {
     fn end_marked_content(&mut self) {
         let depth = self.depth;
         self.depth = depth.saturating_sub(1);
-        if matches!(&self.actual,Some((d,_,_)) if *d==depth) {
+        if self.actual.as_ref().is_some_and(|actual| actual.depth == depth) {
             self.end_actual_text()
         }
         self.excluded_depth = self.excluded_depth.filter(|&n| n != depth);
@@ -431,7 +474,9 @@ impl<'a> Device<'a> for TextDevice {
         use craft_pdf::interpret::hayro_cmap::BfString;
         let replacing = self.actual.is_some();
         if self.excluded_depth.is_some() || self.filter.images && matches!(mode, GlyphDrawMode::Invisible) {
-            self.actual_filtered |= replacing;
+            if let Some(actual) = &mut self.actual {
+                actual.glyph_visibility = Visibility::Excluded;
+            }
             return;
         }
         let m = ctm * font;
@@ -476,14 +521,16 @@ impl<'a> Device<'a> for TextDevice {
         let rect = Rect::from_points(p, r).union_pt(q).union_pt(s);
         let cropped = intersect(self.page, rect);
         if cropped.width() <= 0. || cropped.height() <= 0. {
-            self.actual_cropped |= replacing;
+            if let Some(actual) = &mut self.actual {
+                actual.glyph_visibility.crop();
+            }
             return;
         }
         if rect.width().max(rect.height()) > MAX_GLYPH_EXTENT {
             return;
         }
         let Some(value) = shape(ligature_letters(text), axis, points.map(|p| [p.x as f32, p.y as f32])) else { return };
-        if let Some((_, _, run)) = self.actual.as_mut() { run.push(value) } else { self.glyphs.push(value) }
+        if let Some(actual) = self.actual.as_mut() { actual.glyphs.push(value) } else { self.glyphs.push(value) }
     }
 }
 pub(crate) fn extract_page(pdf: &Pdf, page: usize, settings: &InterpreterSettings) -> Option<PageText> {

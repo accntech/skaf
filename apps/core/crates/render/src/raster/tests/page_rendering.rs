@@ -206,7 +206,10 @@ fn replacing_an_in_flight_request_does_not_delay_the_replacement() {
 
     let replaced = Instant::now();
     pool.set_queue(vec![b]);
-    assert!(lock(&pool.shared.busy).iter().flatten().any(|busy| busy.cancelled.load(Ordering::Acquire)), "request A was not cancelled");
+    assert!(
+        lock(&pool.shared.workers).iter().filter_map(|slot| slot.active()).any(|busy| busy.cancelled.load(Ordering::Acquire)),
+        "request A was not cancelled"
+    );
     let page = receive_before_deadline(&pool);
     assert_eq!(page.request, b);
     assert!(page.error.is_none(), "replacement request failed: {:?}", page.error);
@@ -233,7 +236,7 @@ fn request_removed_before_busy_publication_skips_parser_acquisition() {
 
     pool.set_queue(vec![a]);
     entered_rx.recv_timeout(Duration::from_secs(2)).expect("request A passed its first obsolescence check");
-    assert!(!lock(&pool.shared.busy).iter().flatten().any(|busy| same_request(busy.request, a)));
+    assert!(!lock(&pool.shared.workers).iter().filter_map(|slot| slot.active()).any(|busy| same_request(busy.request, a)));
     pool.set_queue(vec![b]);
     release_tx.send(()).unwrap();
 
@@ -801,7 +804,7 @@ fn the_watchdog_stops_the_render_it_gives_up_on() {
     let first = pool.try_recv().expect("the watchdog answers for the held render");
     assert!(first.error.as_deref().is_some_and(|e| e.contains("took longer")), "{:?}", first.error);
     // The abandoned worker is told to stop at its next operator; its replacement isn't.
-    let stop: Vec<bool> = lock(&pool.shared.stop).iter().map(|s| s.load(std::sync::atomic::Ordering::Relaxed)).collect();
+    let stop: Vec<bool> = lock(&pool.shared.workers).iter().map(|slot| slot.stop.load(std::sync::atomic::Ordering::Relaxed)).collect();
     assert_eq!(stop, vec![true, false]);
     gate.release.wait();
     gate.finished.wait();

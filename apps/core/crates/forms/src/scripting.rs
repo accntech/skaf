@@ -116,30 +116,62 @@ impl Scripts for NoScripts {
     }
 }
 
-/// Run the Keystroke (commit) and Validate scripts for a new text value. Returns the value to
-/// store, or why it is rejected.
-pub(crate) fn accept(doc: &mut Document, field: &Field, value: &str, scripts: &mut dyn Scripts) -> Result<(String, bool), FormError> {
-    let events = &field.actions.scripts;
-    let pending = [(FieldEvent::Keystroke, events.keystroke.as_deref()), (FieldEvent::Validate, events.validate.as_deref())];
-    let mut current = std::borrow::Cow::Borrowed(value);
-    let mut refresh = false;
-    for (event, source) in pending.into_iter().filter_map(|(event, source)| Some((event, source?))) {
-        let context = fields(doc);
-        let change = scripts.run(event, source, field, &current, &context, doc);
-        refresh |= change.changes.iter().any(|effect| effect.name == field.name && effect.object.is_none_or(|target| target == field.obj));
-        apply_changes(doc, &change.changes, &field.name, Some(field.obj), scripts)?;
-        if change.rc {
-            current = std::borrow::Cow::Owned(change.value);
-            continue;
+#[derive(Clone, Copy)]
+enum CommitCheck {
+    Keystroke,
+    Validate,
+}
+
+impl CommitCheck {
+    fn event(self) -> FieldEvent {
+        match self {
+            Self::Keystroke => FieldEvent::Keystroke,
+            Self::Validate => FieldEvent::Validate,
         }
-        let validate = event == FieldEvent::Validate;
-        let reason = change.message.unwrap_or_else(|| {
-            let wording = if validate { "is not valid for the field" } else { "does not match the format of the field" };
-            format!("The value entered {wording} [ {} ]", field.name)
-        });
-        return Err(if validate { FormError::Rejected(reason) } else { FormError::Invalid(reason) });
     }
-    Ok((current.into_owned(), refresh))
+
+    fn rejection(self, field: &Field, message: Option<String>) -> FormError {
+        match self {
+            Self::Keystroke => {
+                FormError::Invalid(message.unwrap_or_else(|| format!("The value entered does not match the format of the field [ {} ]", field.name)))
+            }
+            Self::Validate => {
+                FormError::Rejected(message.unwrap_or_else(|| format!("The value entered is not valid for the field [ {} ]", field.name)))
+            }
+        }
+    }
+}
+
+pub(crate) enum TargetSnapshot {
+    BeforeScripts,
+    Refresh,
+}
+
+pub(crate) struct AcceptedText {
+    pub(crate) value: String,
+    pub(crate) snapshot: TargetSnapshot,
+}
+
+/// Run the Keystroke (commit) and Validate scripts for a new text value. Returns the value to
+/// store and the snapshot to use for formatting, or why the value was rejected.
+pub(crate) fn accept(doc: &mut Document, field: &Field, value: &str, scripts: &mut dyn Scripts) -> Result<AcceptedText, FormError> {
+    let events = &field.actions.scripts;
+    let pending = [(CommitCheck::Keystroke, events.keystroke.as_deref()), (CommitCheck::Validate, events.validate.as_deref())];
+    let mut current = std::borrow::Cow::Borrowed(value);
+    let mut snapshot = TargetSnapshot::BeforeScripts;
+    for (check, source) in pending.into_iter().filter_map(|(check, source)| Some((check, source?))) {
+        let context = fields(doc);
+        let change = scripts.run(check.event(), source, field, &current, &context, doc);
+        if change.changes.iter().any(|effect| effect.name == field.name && effect.object.is_none_or(|target| target == field.obj)) {
+            snapshot = TargetSnapshot::Refresh;
+        }
+        apply_changes(doc, &change.changes, &field.name, Some(field.obj), scripts)?;
+        if !change.rc {
+            return Err(check.rejection(field, change.message));
+        }
+        current = std::borrow::Cow::Owned(change.value);
+    }
+    Ok(AcceptedText { value: current.into_owned(), snapshot })
 }
 
 /// The text a custom Format script shows for `value`, if the field has one.

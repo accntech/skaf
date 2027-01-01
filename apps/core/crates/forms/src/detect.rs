@@ -68,58 +68,86 @@ const MAX_SAVES: usize = 256;
 /// kept, deeper ones counted so each `Q` still closes its own. Of those not kept: the matrix when
 /// the first was made, which closing the last restores; the shallowest a `cm` changed the matrix
 /// in; and whether a `Q` has closed that one, so the matrix isn't known until the last closes.
+#[derive(Default)]
 struct Saves {
     kept: Vec<Matrix>,
-    lost: usize,
-    lost_base: Matrix,
-    moved_at: usize,
-    unknown: bool,
+    overflow: Option<UntrackedSaves>,
 }
 
-impl Default for Saves {
-    fn default() -> Self {
-        Saves { kept: Vec::new(), lost: 0, lost_base: Matrix::IDENTITY, moved_at: usize::MAX, unknown: false }
-    }
+struct UntrackedSaves {
+    depth: usize,
+    base: Matrix,
+    matrix: MatrixKnowledge,
+}
+
+enum MatrixKnowledge {
+    NoRecordedMove,
+    MovedAt(usize),
+    Unknown,
 }
 
 impl Saves {
     fn save(&mut self, ctm: Matrix) {
-        match self.lost {
-            0 if self.kept.len() < MAX_SAVES => self.kept.push(ctm),
-            0 => {
-                self.lost_base = ctm;
-                self.lost = 1;
-            }
-            depth => self.lost = depth.saturating_add(1),
+        if let Some(overflow) = &mut self.overflow {
+            overflow.depth = overflow.depth.saturating_add(1);
+        } else if self.kept.len() < MAX_SAVES {
+            self.kept.push(ctm);
+        } else {
+            self.overflow = Some(UntrackedSaves { depth: 1, base: ctm, matrix: MatrixKnowledge::NoRecordedMove });
         }
     }
 
     fn restore(&mut self, matrix: &mut Matrix) {
-        match self.lost {
-            0 => {
+        match &mut self.overflow {
+            None => {
                 if let Some(previous) = self.kept.pop() {
                     *matrix = previous;
                 }
             }
-            1 => {
-                self.lost = 0;
-                self.moved_at = usize::MAX;
-                self.unknown = false;
-                *matrix = self.lost_base;
+            Some(overflow) if overflow.depth == 1 => {
+                *matrix = overflow.base;
+                self.overflow = None;
             }
-            depth => {
-                self.lost = depth - 1;
-                self.unknown |= self.lost < self.moved_at;
+            Some(overflow) => {
+                overflow.depth -= 1;
+                // Restoring an unrecorded state is conservative until we can restore the base.
+                let known = matches!(overflow.matrix, MatrixKnowledge::MovedAt(depth) if overflow.depth >= depth);
+                if !known {
+                    overflow.matrix = MatrixKnowledge::Unknown;
+                }
             }
         }
     }
 
     /// A `cm` changed the matrix at the current depth.
     fn moved(&mut self) {
-        if self.lost > 0 {
-            self.moved_at = self.moved_at.min(self.lost);
+        if let Some(overflow) = &mut self.overflow {
+            match &mut overflow.matrix {
+                MatrixKnowledge::NoRecordedMove => overflow.matrix = MatrixKnowledge::MovedAt(overflow.depth),
+                MatrixKnowledge::MovedAt(depth) => *depth = (*depth).min(overflow.depth),
+                MatrixKnowledge::Unknown => {}
+            }
         }
     }
+
+    fn matrix_is_unknown(&self) -> bool {
+        self.overflow.as_ref().is_some_and(|overflow| matches!(overflow.matrix, MatrixKnowledge::Unknown))
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+enum Outline {
+    #[default]
+    Straight,
+    Curved,
+    Complex,
+}
+
+#[derive(Clone, Copy, Default)]
+enum Closure {
+    #[default]
+    Open,
+    Closed,
 }
 
 /// The rectangles and horizontal segments a page draws (stroked or filled), in user space.
@@ -127,15 +155,14 @@ impl Saves {
 struct DetectionPath {
     points: Vec<[f64; 2]>,
     rules: Vec<[f64; 4]>,
-    complex: bool,
-    curved: bool,
-    closed: bool,
+    outline: Outline,
+    closure: Closure,
 }
 
 impl DetectionPath {
     fn finish(&mut self, paths: &mut Vec<Self>) {
         let path = std::mem::take(self);
-        if !path.rules.is_empty() || ((!path.complex || path.curved) && path.points.len() >= 4) {
+        if !path.rules.is_empty() || (!matches!(path.outline, Outline::Complex) && path.points.len() >= 4) {
             paths.push(path);
         }
     }
@@ -145,14 +172,14 @@ impl DetectionPath {
         let near = |a: f64, b: f64| (a - b).abs() < EPS;
         let between = |a: f64, m: f64, b: f64| m >= a.min(b) - EPS && m <= a.max(b) + EPS;
         let mut points = self.points.as_slice();
-        if self.complex || points.len() < 4 || points.iter().flatten().any(|item| !item.is_finite()) {
+        if !matches!(self.outline, Outline::Straight) || points.len() < 4 || points.iter().flatten().any(|item| !item.is_finite()) {
             return None;
         }
         let first = points[0];
         let last = *points.last()?;
         if near(first[0], last[0]) && near(first[1], last[1]) {
             points = &points[..points.len() - 1];
-        } else if !self.closed && !implicitly_closed {
+        } else if matches!(self.closure, Closure::Open) && !implicitly_closed {
             return None;
         }
         let count = points.len();
@@ -237,11 +264,12 @@ impl PathCollector {
             self.current = None;
             return;
         };
-        self.part.curved = false;
-        self.part.complex |= self.part.closed;
-        if !self.part.complex {
+        if matches!(self.part.closure, Closure::Closed) || matches!(self.part.outline, Outline::Curved) {
+            self.part.outline = Outline::Complex;
+        }
+        if matches!(self.part.outline, Outline::Straight) {
             if self.part.points.len() > MAX_RECT_POINTS {
-                self.part.complex = true;
+                self.part.outline = Outline::Complex;
             } else {
                 if self.part.points.is_empty() {
                     self.part.points.push(start);
@@ -259,9 +287,11 @@ impl PathCollector {
     fn curve(&mut self, first: [f64; 2], second: [f64; 2], end: [f64; 2]) {
         let start = self.current.replace(end);
         let part = &mut self.part;
-        part.curved = !part.closed && (part.curved || (!part.complex && part.points.len() == 1)) && part.points.len() < 1 + 8 * 4;
-        part.complex = true;
-        let Some(start) = start.filter(|_| part.curved) else { return };
+        let can_sample = matches!(part.closure, Closure::Open)
+            && (matches!(part.outline, Outline::Curved) || matches!(part.outline, Outline::Straight) && part.points.len() == 1)
+            && part.points.len() < 1 + 8 * 4;
+        part.outline = if can_sample { Outline::Curved } else { Outline::Complex };
+        let Some(start) = start.filter(|_| can_sample) else { return };
         for t in [0.25, 0.5, 0.75, 1.0] {
             let u = 1.0 - t;
             part.points.push([0, 1].map(|i| u * u * u * start[i] + 3.0 * u * u * t * first[i] + 3.0 * u * t * t * second[i] + t * t * t * end[i]));
@@ -272,12 +302,14 @@ impl PathCollector {
         let close = matches!(operator, b"s" | b"b" | b"b*");
         let filled = !matches!(operator, b"S" | b"s");
         let stroked = !matches!(operator, b"f" | b"F" | b"f*");
-        self.part.closed |= close;
+        if close {
+            self.part.closure = Closure::Closed;
+        }
         self.part.finish(&mut self.parts);
         let mut edges = Vec::new();
         for part in self.parts.drain(..) {
             if stroked
-                && part.curved
+                && matches!(part.outline, Outline::Curved)
                 && let Some(rect) = controls::circle(&part.points)
             {
                 out.circles.push(rect);
@@ -353,7 +385,7 @@ pub(crate) fn shapes_within(doc: &Document, page: usize, budget: &mut DecodeBudg
                     let start = transform([x, y]);
                     path.current = Some(start);
                     path.part.points.push(start);
-                    path.part.complex = true;
+                    path.part.outline = Outline::Complex;
                 }
             }
             b"m" => path.begin(operation.nums::<2>().map(transform)),
@@ -371,16 +403,15 @@ pub(crate) fn shapes_within(doc: &Document, page: usize, budget: &mut DecodeBudg
                 if let Some((first, second, end)) = curve {
                     path.curve(first, second, end);
                 } else {
-                    path.part.complex = true;
-                    path.part.curved = false;
+                    path.part.outline = Outline::Complex;
                 }
             }
             b"h" => {
-                path.part.closed = true;
+                path.part.closure = Closure::Closed;
                 path.current = path.part.points.first().copied().or(path.current);
             }
             b"S" | b"s" | b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*" => {
-                if state.unknown {
+                if state.matrix_is_unknown() {
                     path.clear();
                 } else {
                     path.paint(&mut result, operator);

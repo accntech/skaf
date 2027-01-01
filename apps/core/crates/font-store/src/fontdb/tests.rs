@@ -408,7 +408,7 @@ fn sustained_delays_disable_the_interpreter_on_the_current_draw() {
     assert!(draw().hinted);
     let result = draw();
     assert!(!result.hinted);
-    assert!(font.hinting_off.load(Ordering::Relaxed));
+    assert!(font.hinting_disabled());
     assert!(!result.path.elements().is_empty());
     assert_eq!(*local().outline(&font, id), result.path);
 }

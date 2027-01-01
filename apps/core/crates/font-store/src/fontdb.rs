@@ -95,7 +95,7 @@ pub struct FontDb {
     #[cfg(not(target_arch = "wasm32"))]
     cataloged: OnceLock<()>,
     #[cfg(not(target_arch = "wasm32"))]
-    background_catalog: Mutex<std::sync::Weak<()>>,
+    background_catalog: Mutex<catalog::BackgroundScan>,
     #[cfg(not(target_arch = "wasm32"))]
     catalog: RwLock<NativeCatalog>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -274,7 +274,7 @@ impl FontDb {
             .extract_if(.., |face| {
                 let removing = retiring.contains(&face.id());
                 if removing {
-                    face.retired.store(true, Ordering::Release);
+                    face.retire();
                 }
                 removing
             })

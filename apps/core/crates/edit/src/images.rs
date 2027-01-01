@@ -734,10 +734,44 @@ struct ImageState {
     placement: Placement,
     stack: Vec<Placement>,
     path: BezPath,
-    subpath_start: Option<Point>,
-    current: Option<Point>,
-    pending_clip: Option<bool>,
-    app_crop: bool,
+    subpath: Option<Subpath>,
+    path_use: PathUse,
+}
+
+struct Subpath {
+    origin: Point,
+    current: Point,
+}
+
+#[derive(Clone, Copy)]
+enum ClipSource {
+    Document,
+    EditorCrop,
+}
+
+#[derive(Clone, Copy)]
+enum FillRule {
+    NonZero,
+    EvenOdd,
+}
+
+enum PathUse {
+    Paint(ClipSource),
+    Clip { rule: FillRule, source: ClipSource },
+}
+
+impl PathUse {
+    fn source(&self) -> ClipSource {
+        match *self {
+            Self::Paint(source) | Self::Clip { source, .. } => source,
+        }
+    }
+
+    fn mark_crop(&mut self) {
+        match self {
+            Self::Paint(source) | Self::Clip { source, .. } => *source = ClipSource::EditorCrop,
+        }
+    }
 }
 
 impl ImageState {
@@ -748,17 +782,15 @@ impl ImageState {
             placement: Placement { matrix, clip, clips },
             stack: Vec::new(),
             path: BezPath::new(),
-            subpath_start: None,
-            current: None,
-            pending_clip: None,
-            app_crop: false,
+            subpath: None,
+            path_use: PathUse::Paint(ClipSource::Document),
         }
     }
 
-    fn points<const N: usize>(&self, values: [(f64, f64); N]) -> Option<[Point; N]> {
+    fn points<const N: usize>(matrix: Matrix, values: [(f64, f64); N]) -> Option<[Point; N]> {
         let mut out = [Point::ORIGIN; N];
         for (point, (x, y)) in out.iter_mut().zip(values) {
-            let (x, y) = self.placement.matrix.apply(x, y);
+            let (x, y) = matrix.apply(x, y);
             if !x.is_finite() || !y.is_finite() {
                 return None;
             }
@@ -768,18 +800,20 @@ impl ImageState {
     }
 
     fn end_path(&mut self) {
-        if let Some(even_odd) = self.pending_clip.take() {
+        if let PathUse::Clip { rule, source } = std::mem::replace(&mut self.path_use, PathUse::Paint(ClipSource::Document)) {
             let path = std::mem::take(&mut self.path);
             let bounds = path.bounding_box();
             let bbox = [bounds.x0, bounds.y0, bounds.x1, bounds.y1];
             self.placement.clip = intersection(self.placement.clip, bbox).unwrap_or([0.0; 4]);
-            Arc::make_mut(&mut self.placement.clips).push(ClipPath { path: Arc::new(path), even_odd, app_crop: self.app_crop });
+            Arc::make_mut(&mut self.placement.clips).push(ClipPath {
+                path: Arc::new(path),
+                even_odd: matches!(rule, FillRule::EvenOdd),
+                app_crop: matches!(source, ClipSource::EditorCrop),
+            });
         } else {
             self.path.truncate(0);
         }
-        self.current = None;
-        self.subpath_start = None;
-        self.app_crop = false;
+        self.subpath = None;
     }
 
     fn apply(&mut self, op: &Op) -> Result<(), EditError> {
@@ -787,7 +821,7 @@ impl ImageState {
         // Only clipping paths affect later images. Stop accumulating oversized artwork
         // until it is painted or discarded, but never use a partial path as a clip.
         let oversized = self.path.elements().len() > Self::MAX_CLIP_ELEMENTS;
-        let clipping = self.pending_clip.is_some() || matches!(name, b"W" | b"W*");
+        let clipping = matches!(self.path_use, PathUse::Clip { .. }) || matches!(name, b"W" | b"W*");
         if (oversized && clipping) || self.stack.len() > 4096 || self.placement.clips.len() > 256 {
             return Err(EditError::Invalid("the image clip or graphics state exceeds its complexity budget".into()));
         }
@@ -809,59 +843,62 @@ impl ImageState {
                     self.placement.matrix = next;
                 }
             }
-            b"MP" if op.name(0) == Some(CROP_MARKER) => self.app_crop = true,
-            b"W" | b"W*" => self.pending_clip = Some(name == b"W*"),
+            b"MP" if op.name(0) == Some(CROP_MARKER) => self.path_use.mark_crop(),
+            b"W" | b"W*" => {
+                let rule = if name == b"W*" { FillRule::EvenOdd } else { FillRule::NonZero };
+                self.path_use = PathUse::Clip { rule, source: self.path_use.source() };
+            }
             b"n" | b"S" | b"s" | b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*" => self.end_path(),
             b"m" | b"l" => {
-                if let Some([point]) = op.nums::<2>().and_then(|[x, y]| self.points([(x, y)])) {
+                if let Some([point]) = op.nums::<2>().and_then(|[x, y]| Self::points(self.placement.matrix, [(x, y)])) {
                     if name == b"m" {
                         self.path.move_to(point);
-                        self.subpath_start = Some(point);
-                    } else if self.current.is_some() {
+                        self.subpath = Some(Subpath { origin: point, current: point });
+                    } else if let Some(subpath) = &mut self.subpath {
                         self.path.line_to(point);
-                    } else {
-                        return Ok(());
+                        subpath.current = point;
                     }
-                    self.current = Some(point);
                 }
             }
             b"c" | b"v" | b"y" => {
-                if let Some(current) = self.current
-                    && let Some([first, second, end]) = self.bezier(op, current)
+                if let Some(subpath) = &mut self.subpath
+                    && let Some([first, second, end]) = Self::bezier(self.placement.matrix, op, subpath.current)
                 {
                     self.path.curve_to(first, second, end);
-                    self.current = Some(end);
+                    subpath.current = end;
                 }
             }
             b"re" => {
                 if let Some([x, y, w, h]) = op.nums::<4>()
-                    && let Some([origin, right, opposite, left]) = self.points([(x, y), (x + w, y), (x + w, y + h), (x, y + h)])
+                    && let Some([origin, right, opposite, left]) =
+                        Self::points(self.placement.matrix, [(x, y), (x + w, y), (x + w, y + h), (x, y + h)])
                 {
                     self.path.move_to(origin);
                     for vertex in [right, opposite, left] {
                         self.path.line_to(vertex);
                     }
                     self.path.close_path();
-                    self.subpath_start = Some(origin);
-                    self.current = Some(origin);
+                    self.subpath = Some(Subpath { origin, current: origin });
                 }
             }
-            b"h" if self.current.is_some() => {
-                self.path.close_path();
-                self.current = self.subpath_start;
+            b"h" => {
+                if let Some(subpath) = &mut self.subpath {
+                    self.path.close_path();
+                    subpath.current = subpath.origin;
+                }
             }
             _ => {}
         }
         Ok(())
     }
 
-    fn bezier(&self, op: &Op, current: Point) -> Option<[Point; 3]> {
+    fn bezier(matrix: Matrix, op: &Op, current: Point) -> Option<[Point; 3]> {
         if op.is("c") {
             let [x1, y1, x2, y2, x3, y3] = op.nums()?;
-            self.points([(x1, y1), (x2, y2), (x3, y3)])
+            Self::points(matrix, [(x1, y1), (x2, y2), (x3, y3)])
         } else {
             let [x1, y1, x2, y2] = op.nums()?;
-            let [control, end] = self.points([(x1, y1), (x2, y2)])?;
+            let [control, end] = Self::points(matrix, [(x1, y1), (x2, y2)])?;
             Some(if op.is("v") { [current, control, end] } else { [control, end, end] })
         }
     }
@@ -1604,6 +1641,12 @@ fn clip_path_to_ops(clip: &ClipPath) -> Option<Vec<Op>> {
     Some(ops)
 }
 
+enum ScopePath {
+    Empty,
+    Building,
+    ClipRequested,
+}
+
 pub(crate) fn extract_scope_state(ops: &[Op], start: usize, target: usize, mut ctm: Matrix) -> Result<Option<ExtractedScopeState>, EditError> {
     let (Some(prefix), Some(draw)) = (ops.get(start..target), ops.get(target)) else { return Ok(None) };
     let prefix = match prefix {
@@ -1612,7 +1655,7 @@ pub(crate) fn extract_scope_state(ops: &[Op], start: usize, target: usize, mut c
     };
     let mut state = ExtractedScopeState { clip_ops: Vec::new(), state_ops: Vec::new(), do_op: draw.clone() };
     let mut path = Vec::new();
-    let mut pending_clip = false;
+    let mut path_state = ScopePath::Empty;
     let mut clip_ctm = None;
     let mut saved = 0;
     for operator in prefix {
@@ -1631,31 +1674,37 @@ pub(crate) fn extract_scope_state(ops: &[Op], start: usize, target: usize, mut c
                 saved -= 1;
             }
             _ if saved != 0 => {}
-            b"cm" if path.is_empty() => {
+            b"cm" if matches!(path_state, ScopePath::Empty) => {
                 if let Some(matrix) = operator.nums::<6>() {
                     ctm = Matrix(matrix).then(&ctm);
                 }
             }
             b"cm" | b"BT" => return Ok(None),
-            b"W" | b"W*" if path.is_empty() => return Ok(None),
+            b"W" | b"W*" if matches!(path_state, ScopePath::Empty) => return Ok(None),
             b"W" | b"W*" => {
-                pending_clip = true;
+                path_state = ScopePath::ClipRequested;
                 path.push(operator);
             }
-            b"n" if pending_clip => {
+            b"n" if matches!(path_state, ScopePath::ClipRequested) => {
                 if clip_ctm.replace(ctm).is_some_and(|before| before != ctm) {
                     return Ok(None);
                 }
                 path.push(operator);
                 state.clip_ops.extend(path.drain(..).cloned());
-                pending_clip = false;
+                path_state = ScopePath::Empty;
             }
-            name if path_segment(name) => path.push(operator),
+            name if path_segment(name) => {
+                path.push(operator);
+                if matches!(path_state, ScopePath::Empty) {
+                    path_state = ScopePath::Building;
+                }
+            }
             name if path_end(name) => {
-                if pending_clip {
+                if matches!(path_state, ScopePath::ClipRequested) {
                     return Ok(None);
                 }
                 path.clear();
+                path_state = ScopePath::Empty;
             }
             b"gs" | b"CS" | b"cs" | b"SC" | b"sc" | b"SCN" | b"scn" | b"G" | b"g" | b"RG" | b"rg" | b"K" | b"k" | b"ri" | b"i" => {
                 state.state_ops.push(operator.clone());
@@ -1663,7 +1712,7 @@ pub(crate) fn extract_scope_state(ops: &[Op], start: usize, target: usize, mut c
             _ => {}
         }
     }
-    Ok((saved == 0 && path.is_empty() && !pending_clip && clip_ctm.is_none_or(|ctm| ctm == Matrix::IDENTITY)).then_some(state))
+    Ok((saved == 0 && matches!(path_state, ScopePath::Empty) && clip_ctm.is_none_or(|ctm| ctm == Matrix::IDENTITY)).then_some(state))
 }
 
 /// The unit `order` puts the image's unit `target_idx` next to, and whether after it. An image that
@@ -1744,42 +1793,55 @@ fn determine_arrange_spans(
     Ok((start..end, state_start, removed.start, removed.end))
 }
 
-fn scan_leaking_ops(ops: &[Op], rem_start: usize, rem_end: usize) -> (Vec<Op>, bool) {
+enum LeakingClip {
+    Absent,
+    Retained,
+}
+
+fn scan_leaking_ops(ops: &[Op], rem_start: usize, rem_end: usize) -> (Vec<Op>, LeakingClip) {
     let mut outside = Vec::new();
     let mut path = Vec::new();
-    let (mut saves, mut needs_clip, mut copied_clip) = (0usize, false, false);
+    let mut saves = 0usize;
+    let mut path_state = ScopePath::Empty;
+    let mut clip = LeakingClip::Absent;
     for op in ops.get(rem_start..rem_end).into_iter().flatten() {
         match op.op.as_slice() {
             b"q" => saves += 1,
             b"Q" => saves = saves.saturating_sub(1),
             _ if saves != 0 => {}
-            name if path_segment(name) => path.push(op),
+            name if path_segment(name) => {
+                path.push(op);
+                if matches!(path_state, ScopePath::Empty) {
+                    path_state = ScopePath::Building;
+                }
+            }
             b"W" | b"W*" => {
-                if !path.is_empty() {
+                if !matches!(path_state, ScopePath::Empty) {
                     path.push(op);
-                    needs_clip = true;
+                    path_state = ScopePath::ClipRequested;
                 }
             }
             b"n" => {
-                if needs_clip {
+                if matches!(path_state, ScopePath::ClipRequested) {
                     outside.extend(path.drain(..).cloned());
                     outside.push(op.clone());
-                    copied_clip = true;
-                    needs_clip = false;
+                    clip = LeakingClip::Retained;
                 } else {
                     path.clear();
                 }
+                path_state = ScopePath::Empty;
             }
             name if name == b"cm" || name == b"gs" || drawing_state_operator(op) => outside.push(op.clone()),
             b"BDC" | b"BMC" | b"EMC" => {}
             _ => {
-                if !needs_clip {
+                if !matches!(path_state, ScopePath::ClipRequested) {
                     path.clear();
+                    path_state = ScopePath::Empty;
                 }
             }
         }
     }
-    (outside, copied_clip)
+    (outside, clip)
 }
 
 fn drawing_state_operator(op: &Op) -> bool {
@@ -1929,10 +1991,10 @@ fn arrange_image(doc: &mut Document, input: &ImagePage, image: &PageImage, order
     let inherits = compute_inherited_drawing_ops(&state.source.drawing, &state.destination.drawing, &extracted.state_ops);
     let close_tag = tag.is_some() && unit.end.checked_sub(1).and_then(|i| ops.get(i)).is_some_and(|op| op.is("EMC"));
     let relocated = build_relocated_unit_ops(tag, &active, &inherits, extracted, state.destination.placement.matrix, image.draw_matrix, close_tag)?;
-    let (mut retained, keeps_clip) = scan_leaking_ops(ops, first, end);
+    let (mut retained, clip) = scan_leaking_ops(ops, first, end);
     let delta = state.before.invert().map_or(Matrix::IDENTITY, |inverse| state.after.then(&inverse));
     if delta != Matrix::IDENTITY {
-        if keeps_clip {
+        if matches!(clip, LeakingClip::Retained) {
             return Err(EditError::Invalid("unsupported graphics state: moving the image would alter clipping path transform".into()));
         }
         if !retained.iter().any(|op| op.is("cm")) {
@@ -2172,36 +2234,64 @@ fn scan_image_scopes(
     action: &str,
     hidden: usize,
 ) -> Result<std::collections::HashMap<usize, ImageScopes>, EditError> {
+    #[derive(Clone, Copy)]
+    enum PathGeometry {
+        Empty,
+        Open,
+    }
+
+    enum PathState {
+        Drawing(PathGeometry),
+        AwaitingClip(PathGeometry),
+    }
+
+    impl PathState {
+        fn geometry(&self) -> PathGeometry {
+            match *self {
+                Self::Drawing(geometry) | Self::AwaitingClip(geometry) => geometry,
+            }
+        }
+    }
+
+    enum PaintEvent {
+        Start,
+        Selected(usize),
+        Other,
+    }
+
     struct Saved {
         at: usize,
         epoch: usize,
         ctm: Matrix,
         clip: bool,
-        path: bool,
+        path: PathGeometry,
     }
     let mut stack: Vec<Saved> = Vec::new();
     let mut out = std::collections::HashMap::<usize, ImageScopes>::new();
     let mut ctm = Matrix::IDENTITY;
-    let (mut clipped, mut open_path, mut pending_clip, mut text) = (false, false, false, false);
+    let mut clipped = false;
+    let mut path = PathState::Drawing(PathGeometry::Empty);
+    let mut text = false;
     let mut epoch = 0usize;
-    let mut last_target = None;
+    let mut paint = PaintEvent::Start;
     for (index, operator) in ops.iter().enumerate() {
         if index == hidden {
             epoch += 1;
-            last_target = None;
+            paint = PaintEvent::Other;
         }
         match operator.op.as_slice() {
             b"q" => {
                 if stack.len() == 256 {
                     return Err(EditError::Invalid("the image graphics state is too deeply nested".into()));
                 }
-                stack.push(Saved { at: index, epoch, ctm, clip: clipped, path: open_path });
+                stack.push(Saved { at: index, epoch, ctm, clip: clipped, path: path.geometry() });
             }
             b"Q" => {
                 if let Some(saved) = stack.pop() {
                     if epoch == saved.epoch + 1
-                        && !saved.path
-                        && let Some(solo) = last_target.and_then(|target| out.get_mut(&target))
+                        && matches!(saved.path, PathGeometry::Empty)
+                        && let PaintEvent::Selected(target) = paint
+                        && let Some(solo) = out.get_mut(&target)
                     {
                         let span = (saved.at, index, saved.ctm);
                         solo.outermost = Some(span);
@@ -2209,7 +2299,7 @@ fn scan_image_scopes(
                             solo.isolated.get_or_insert(span);
                         }
                     }
-                    (ctm, clipped, open_path, pending_clip) = (saved.ctm, saved.clip, saved.path, false);
+                    (ctm, clipped, path) = (saved.ctm, saved.clip, PathState::Drawing(saved.path));
                 }
             }
             b"cm" => {
@@ -2219,8 +2309,10 @@ fn scan_image_scopes(
             }
             b"BT" => text = true,
             b"ET" => text = false,
-            b"W" | b"W*" => pending_clip = true,
-            name if path_segment(name) => open_path = true,
+            b"W" | b"W*" => path = PathState::AwaitingClip(path.geometry()),
+            name if path_segment(name) => match &mut path {
+                PathState::Drawing(geometry) | PathState::AwaitingClip(geometry) => *geometry = PathGeometry::Open,
+            },
             _ => {}
         }
 
@@ -2233,11 +2325,11 @@ fn scan_image_scopes(
         }
         if selected || paint_op(operator) {
             epoch += 1;
-            last_target = selected.then_some(index);
+            paint = if selected { PaintEvent::Selected(index) } else { PaintEvent::Other };
         }
         if path_end(&operator.op) {
-            clipped |= pending_clip;
-            (pending_clip, open_path) = (false, false);
+            clipped |= matches!(path, PathState::AwaitingClip(_));
+            path = PathState::Drawing(PathGeometry::Empty);
         }
     }
     Ok(out)

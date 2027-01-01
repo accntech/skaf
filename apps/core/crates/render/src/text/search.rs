@@ -75,14 +75,24 @@ impl Pattern {
         }
     }
 }
+enum MatchState {
+    Scanning { prefix: usize },
+    ConfirmingBoundary { hit: Range<usize>, fallback: usize },
+}
+
+impl Default for MatchState {
+    fn default() -> Self {
+        Self::Scanning { prefix: 0 }
+    }
+}
+
 #[derive(Default)]
 struct Scan {
     recent: VecDeque<(usize, bool)>,
     last: Option<char>,
     base: Option<char>,
     boundary: bool,
-    matched: usize,
-    pending: Option<Range<usize>>,
+    state: MatchState,
     hits: Vec<Range<usize>>,
 }
 impl Scan {
@@ -98,15 +108,17 @@ impl Scan {
         if c == ' ' && self.last == Some(' ') {
             return;
         }
-        if let Some(hit) = self.pending.take()
-            && (self.boundary || !word(c))
-        {
-            self.hits.push(hit);
-            self.matched = 0;
-            if self.hits.len() == p.max {
-                return;
+        let prefix = match std::mem::take(&mut self.state) {
+            MatchState::Scanning { prefix } => prefix,
+            MatchState::ConfirmingBoundary { hit, .. } if self.boundary || !word(c) => {
+                self.hits.push(hit);
+                if self.hits.len() == p.max {
+                    return;
+                }
+                0
             }
-        }
+            MatchState::ConfirmingBoundary { fallback, .. } => fallback,
+        };
         let left = self.boundary || !self.last.is_some_and(word);
         self.boundary = false;
         self.last = Some(c);
@@ -117,22 +129,24 @@ impl Scan {
             self.recent.pop_front();
         }
         self.recent.push_back((from, left));
-        self.matched = p.step(self.matched, c);
-        if self.matched == p.query.len() {
-            let (start, bounded) = self.recent[0];
-            if p.whole {
-                if bounded {
-                    self.pending = Some(start..to);
-                }
-                self.matched = p.fallback[self.matched - 1];
-            } else {
-                self.hits.push(start..to);
-                self.matched = 0;
-            }
+        let prefix = p.step(prefix, c);
+        if prefix < p.query.len() {
+            self.state = MatchState::Scanning { prefix };
+            return;
         }
+        let (start, bounded) = self.recent[0];
+        self.state = if p.whole {
+            let fallback = p.fallback[prefix - 1];
+            if bounded { MatchState::ConfirmingBoundary { hit: start..to, fallback } } else { MatchState::Scanning { prefix: fallback } }
+        } else {
+            self.hits.push(start..to);
+            MatchState::default()
+        };
     }
     fn finish(mut self) -> Vec<Range<usize>> {
-        self.hits.extend(self.pending);
+        if let MatchState::ConfirmingBoundary { hit, .. } = self.state {
+            self.hits.push(hit);
+        }
         self.hits
     }
 }
@@ -178,16 +192,29 @@ fn wraps(page: &PageText, i: usize) -> bool {
     let across = u * y - v * x;
     u * b.direction[0] + v * b.direction[1] > 0.99 && across > height * 0.5 && across <= height * 3. && u * x + v * y < height * 0.5
 }
-fn scan_page(page: &PageText, p: &Pattern, mode: usize) -> (Vec<Range<usize>>, bool) {
+#[derive(Clone, Copy)]
+enum WrapSearch {
+    Literal,
+    Rejoin,
+    KeepHyphen,
+}
+
+enum LastCharacter {
+    Ordinary,
+    SoftHyphen,
+}
+
+fn scan_page(page: &PageText, p: &Pattern, mode: WrapSearch) -> (Vec<Range<usize>>, bool) {
     let mut scan = Scan::default();
-    let mut divided = false;
-    let mut any = false;
-    let mut soft = false;
+    let mut previous_divider = None;
+    let mut any_divider = false;
+    let mut last = LastCharacter::Ordinary;
     for (i, g) in page.glyphs.iter().enumerate() {
         let split = hyphen(page, i);
         let mut gap = page.space_before.get(i) == Some(&true);
         if new_line(page, i) {
-            if !(soft || divided && mode != 0 || gap) {
+            let joins = matches!(last, LastCharacter::SoftHyphen) || previous_divider.is_some() && !matches!(mode, WrapSearch::Literal);
+            if !joins && !gap {
                 let right = page.glyphs[i..]
                     .iter()
                     .zip(&page.line_of[i..])
@@ -196,18 +223,18 @@ fn scan_page(page: &PageText, p: &Pattern, mode: usize) -> (Vec<Range<usize>>, b
                     .find(|c| !hidden(*c));
                 gap = !(scan.base.is_some_and(unspaced) && right.is_some_and(unspaced) && wraps(page, i));
             }
-            soft = false;
+            last = LastCharacter::Ordinary;
         }
         if gap && scan.last.is_some() {
             scan.feed(p, ' ', i, i + 1);
         }
-        divided = split.is_some();
-        any |= divided;
+        previous_divider = split;
+        any_divider |= split.is_some();
         for (offset, c) in g.text.char_indices() {
             if c == '\u{ad}' || !hidden(c) {
-                soft = c == '\u{ad}';
+                last = if c == '\u{ad}' { LastCharacter::SoftHyphen } else { LastCharacter::Ordinary };
             }
-            if mode == 1 && Some(offset) == split {
+            if matches!(mode, WrapSearch::Rejoin) && Some(offset) == split {
                 continue;
             }
             expand(c, p.sensitive, |ch| scan.feed(p, ch, i, i + 1));
@@ -216,15 +243,16 @@ fn scan_page(page: &PageText, p: &Pattern, mode: usize) -> (Vec<Range<usize>>, b
             break;
         }
     }
-    (scan.finish(), any)
+    (scan.finish(), any_divider)
 }
 pub(super) fn find(page: &PageText, query: &str, sensitive: bool, whole_words: bool, limit: usize) -> Vec<Range<usize>> {
     let Some(p) = Pattern::build(query, sensitive, whole_words, limit) else { return vec![] };
-    let (plain, divided) = scan_page(page, &p, 0);
+    let (plain, divided) = scan_page(page, &p, WrapSearch::Literal);
     if !divided {
         return plain;
     }
-    let mut streams = [plain, scan_page(page, &p, 1).0, scan_page(page, &p, 2).0].map(|v| v.into_iter().peekable());
+    let mut streams =
+        [plain, scan_page(page, &p, WrapSearch::Rejoin).0, scan_page(page, &p, WrapSearch::KeepHyphen).0].map(|v| v.into_iter().peekable());
     let mut out = Vec::new();
     let mut previous = [0; 3];
     while out.len() < limit {

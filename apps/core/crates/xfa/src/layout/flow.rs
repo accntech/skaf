@@ -1,8 +1,8 @@
 use super::common::{WidgetRest, clamp_opt, divide, flows_as_subform, moved, solid_extent, split_line, split_widget, widget_box};
 use super::items::Item;
 use super::{
-    Ctx, Frame, Layout, Layouter, MAX_DEPTH, MAX_INSTANCES, MAX_MEASURES, Node, Rect, SomIndices, Splitting, Subform, XfaError, data_path,
-    subform_instances,
+    Ctx, Cursor, FragmentContent, Frame, FrameBorder, Layout, Layouter, MAX_DEPTH, MAX_INSTANCES, MAX_MEASURES, Node, Rect, SomIndices, Splitting,
+    Subform, XfaError, data_path, subform_instances,
 };
 
 impl Layouter<'_> {
@@ -17,17 +17,30 @@ impl Layouter<'_> {
     /// out not to be (see below), to place it as any other block.
     #[allow(clippy::too_many_arguments)]
     fn place_block(&mut self, node: &Node, x: f64, (w, h): (f64, f64), ctx: &Ctx, depth: usize, sib: usize, may_split: bool) -> Result<(), XfaError> {
-        let flowing = matches!(node,Node::Subform(sf) if sf.common.h.is_none() && matches!(sf.layout,Layout::RlTb|Layout::LrTb));
-        let mut trial = may_split && matches!(node,Node::Field(field) if field.splits_at_page_break());
+        #[derive(Clone, Copy)]
+        enum Placement {
+            Whole,
+            Flowing,
+            TrialSplit,
+        }
+
+        let mut placement = match node {
+            Node::Subform(sf) if sf.common.h.is_none() && matches!(sf.layout, Layout::RlTb | Layout::LrTb) => Placement::Flowing,
+            Node::Field(field) if may_split && field.splits_at_page_break() => Placement::TrialSplit,
+            _ => Placement::Whole,
+        };
         loop {
             let (area, y, _) = self.cursor();
-            if !flowing && !trial && y + h > area.bottom() + 0.01 && h <= area.h + 0.01 {
+            if matches!(placement, Placement::Whole) && y + h > area.bottom() + 0.01 && h <= area.h + 0.01 {
                 self.make_room(h, 0.)?;
             }
             let (area, y, _) = self.cursor();
             let frame = Rect::new(x, y, w, h);
             let overflow = frame.bottom() > area.bottom() + 0.01;
-            let rollback = (trial && overflow).then(|| (self.fields, self.items, self.names.clone(), self.taken.clone()));
+            let rollback = match placement {
+                Placement::TrialSplit if overflow => Some((self.fields, self.items, self.names.clone(), self.taken.clone())),
+                _ => None,
+            };
             let first = self.item_count();
             self.leaves.clear();
             self.field_border = None;
@@ -42,7 +55,10 @@ impl Layouter<'_> {
                 self.place(h);
                 return Ok(());
             }
-            let widget = trial.then(|| self.splittable_widget_since(first, area.bottom() - self.frames_bottom())).flatten();
+            let widget = match placement {
+                Placement::TrialSplit => self.splittable_widget_since(first, area.bottom() - self.frames_bottom()),
+                _ => None,
+            };
             if let Some(som) = widget {
                 self.leaves.clear();
                 let border = match (node, edges) {
@@ -68,12 +84,14 @@ impl Layouter<'_> {
                 }
                 return Ok(());
             }
-            let Some((fields, items, names, taken)) = rollback else { return self.split_block(first, y, bottom, flowing) };
+            let Some((fields, items, names, taken)) = rollback else {
+                return self.split_block(first, y, bottom, matches!(placement, Placement::Flowing));
+            };
             if let Some(page) = self.pages.last_mut() {
                 page.items.truncate(first);
             }
             (self.fields, self.items, self.names, self.taken) = (fields, items, names, taken);
-            trial = false;
+            placement = Placement::Whole;
         }
     }
 
@@ -131,13 +149,18 @@ impl Layouter<'_> {
         let active = self.splitting.as_ref().map(|split| (split.rect, split.som.clone()));
         let field = active.as_ref().map(|entry| entry.0);
         let is_split = |item: &Item| matches!((item,&active), (Item::Widget(widget),Some((_,name))) if widget.som == *name);
-        let mut origin = top;
-        let mut dy = 0.;
-        let mut dx = 0.;
-        let mut continuation = None;
-        let mut first_area = true;
+        enum AreaPass {
+            First,
+            Continuing { origin: f64, dx: f64, dy: f64, widget: Option<WidgetRest> },
+        }
+
+        let mut pass = AreaPass::First;
         let mut next = Vec::new();
         loop {
+            let (origin, dx, mut dy, mut continuation, first_area) = match pass {
+                AreaPass::First => (top, 0., 0., None, true),
+                AreaPass::Continuing { origin, dx, dy, widget } => (origin, dx, dy, widget, false),
+            };
             let work = self.measures.get().saturating_add(pending.len());
             self.measures.set(work);
             if work > MAX_MEASURES {
@@ -153,7 +176,7 @@ impl Layouter<'_> {
                     }
                     available = area.bottom() - dy;
                     for frame in &mut self.frames {
-                        frame.lost = true;
+                        frame.omit_border();
                     }
                 }
             }
@@ -192,7 +215,7 @@ impl Layouter<'_> {
                     }
                     for i in 0..self.frames.len() {
                         if self.on_area(&self.frames[i].part) {
-                            self.frames[i].held = true;
+                            self.frames[i].content = FragmentContent::HoldsSplitField;
                         }
                     }
                 }
@@ -202,7 +225,9 @@ impl Layouter<'_> {
                 let y = if finished { end } else { cut };
                 if let Some(cursor) = &mut self.cur {
                     cursor.y = cursor.y.max(cursor.rect.bottom().min(y + dy));
-                    cursor.placed |= finished || field.is_some();
+                    if finished || field.is_some() {
+                        cursor.record_placement();
+                    }
                 }
             }
             if finished {
@@ -220,16 +245,13 @@ impl Layouter<'_> {
                 let area = self.cursor().0;
                 (area, area.y)
             };
-            dy = y - cut;
-            dx = dest.x - initial.x;
-            origin = cut;
-            first_area = false;
+            pass = AreaPass::Continuing { origin: cut, dx: dest.x - initial.x, dy: y - cut, widget: continuation };
             std::mem::swap(&mut pending, &mut next);
         }
     }
 
     pub(super) fn page_has_flow(&self) -> bool {
-        self.cur.as_ref().is_some_and(|c| c.placed || c.content > 0)
+        self.cur.as_ref().is_some_and(Cursor::page_has_flow)
     }
 
     // ───────────────────────────────────────────────────────────────────────── flow
@@ -256,11 +278,10 @@ impl Layouter<'_> {
         for offset in 0..count {
             self.charge_instance()?;
             self.break_before(sf, depth == 0)?;
-            let old = (self.preferred_epoch, self.preferred_area);
-            self.preferred_area = overflow.or(old.1);
+            let previous = overflow.map(|target| self.page_preference.enter_overflow(target));
             let result = self.flow_instance(node, sf, placement, ctx, depth, sib.saturating_add(offset));
-            if overflow.is_some() && old.0 == self.preferred_epoch {
-                self.preferred_area = old.1;
+            if let Some(previous) = previous {
+                self.page_preference.leave_overflow(previous);
             }
             result?;
             self.break_after(sf)?;
@@ -299,8 +320,8 @@ impl Layouter<'_> {
                 width_limits: common.w.is_none().then_some((common.min_w, common.max_w)),
                 part,
                 parts: Vec::new(),
-                lost: false,
-                held: false,
+                border_state: FrameBorder::Intact,
+                content: FragmentContent::ItemsOnly,
             });
         }
         self.advance(margin.top);

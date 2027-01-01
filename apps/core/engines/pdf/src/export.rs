@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError, mpsc};
 
 use craft_image_codecs::TiffCompression;
@@ -30,18 +30,50 @@ fn draw_image(renderer: &mut PageRenderer, page: usize, dpi: f64, format: ImageF
     encode_image(r.width, r.height, &r.rgba, format, used)
 }
 
-/// Tells the workers of [`Exporter::images`] to stop when dropped.
-struct StopWorkers<'a> {
-    stop: &'a AtomicBool,
-    handed_over: &'a (Mutex<usize>, Condvar),
+enum ExportState {
+    Delivering { delivered: usize },
+    Stopped,
 }
+
+struct ExportWindow {
+    state: Mutex<ExportState>,
+    changed: Condvar,
+    workers: usize,
+}
+
+impl ExportWindow {
+    fn new(workers: usize) -> Self {
+        Self { state: Mutex::new(ExportState::Delivering { delivered: 0 }), changed: Condvar::new(), workers }
+    }
+
+    fn admit(&self, index: usize) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            match *state {
+                ExportState::Stopped => return false,
+                ExportState::Delivering { delivered } if index < delivered.saturating_add(self.workers) => return true,
+                ExportState::Delivering { .. } => {
+                    state = self.changed.wait(state).unwrap_or_else(PoisonError::into_inner);
+                }
+            }
+        }
+    }
+
+    fn deliver(&self, count: usize) {
+        if let ExportState::Delivering { delivered } = &mut *self.state.lock().unwrap_or_else(PoisonError::into_inner) {
+            *delivered = count;
+        }
+        self.changed.notify_all();
+    }
+}
+
+/// Tells the workers of [`Exporter::images`] to stop when dropped.
+struct StopWorkers<'a>(&'a ExportWindow);
 
 impl Drop for StopWorkers<'_> {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        // Taken under the lock, so a worker between its check and its wait still sees it.
-        drop(self.handed_over.0.lock().unwrap_or_else(PoisonError::into_inner));
-        self.handed_over.1.notify_all();
+        *self.0.state.lock().unwrap_or_else(PoisonError::into_inner) = ExportState::Stopped;
+        self.0.changed.notify_all();
     }
 }
 
@@ -205,16 +237,16 @@ impl Exporter {
         let bytes = &self.bytes.clone();
         let config = &render::RenderConfig { transparent: self.config.transparent || format == ImageFormat::PngTransparent, ..self.config.clone() };
         let next = AtomicUsize::new(0);
-        let stop = AtomicBool::new(false);
-        // How many pages `sink` has taken; a worker waits while its page is `workers` past it.
-        let handed_over = (Mutex::new(0usize), Condvar::new());
+        let window = ExportWindow::new(workers);
         let (tx, rx) = mpsc::channel::<(usize, Result<Vec<u8>, String>)>();
         let mut first = Some(self.image_renderer(format));
         std::thread::scope(|s| {
+            // Stops all waiting workers even if the sink or setup unwinds.
+            let stopper = StopWorkers(&window);
             let handles: Vec<_> = (0..workers)
                 .map(|_| {
                     let tx = tx.clone();
-                    let (first, used, next, stop, handed_over) = (first.take(), &used, &next, &stop, &handed_over);
+                    let (first, used, next, window) = (first.take(), &used, &next, &window);
                     s.spawn(move || {
                         let mut own = None;
                         let renderer = match first {
@@ -224,12 +256,7 @@ impl Exporter {
                         loop {
                             let i = next.fetch_add(1, Ordering::Relaxed);
                             let (Some(&page), Some(&used)) = (pages.get(i), used.get(i)) else { break };
-                            let mut taken = handed_over.0.lock().unwrap_or_else(PoisonError::into_inner);
-                            while i >= taken.saturating_add(workers) && !stop.load(Ordering::Relaxed) {
-                                taken = handed_over.1.wait(taken).unwrap_or_else(PoisonError::into_inner);
-                            }
-                            drop(taken);
-                            if stop.load(Ordering::Relaxed) {
+                            if !window.admit(i) {
                                 break;
                             }
                             let img = if page < count {
@@ -246,9 +273,6 @@ impl Exporter {
                 })
                 .collect();
             drop(tx);
-            // Stops the workers however this ends, a panicking `sink` included: waiting ones
-            // would otherwise keep the scope from returning.
-            let stopper = StopWorkers { stop: &stop, handed_over: &handed_over };
             let mut ready = BTreeMap::new();
             let mut result = Ok(());
             let mut taken = 0;
@@ -270,8 +294,7 @@ impl Exporter {
                     break;
                 }
                 taken += 1;
-                *handed_over.0.lock().unwrap_or_else(PoisonError::into_inner) = taken;
-                handed_over.1.notify_all();
+                window.deliver(taken);
             }
             drop(stopper);
             // Joined here, so a worker that panicked outside a page is not re-raised by the scope.
@@ -496,6 +519,23 @@ mod raster_tests {
 
     const FORMATS: [ImageFormat; 5] =
         [ImageFormat::Png, ImageFormat::PngTransparent, ImageFormat::Jpeg { quality: 90 }, ImageFormat::Tiff, ImageFormat::TiffUncompressed];
+
+    #[test]
+    fn a_failed_sink_releases_workers_waiting_for_output_capacity() {
+        let mut exporter = Exporter::from_source(ExportSource {
+            bytes: std::sync::Arc::new(crate::tests::fixture(1)),
+            config: render::RenderConfig::default(),
+            pages: 1,
+            sizes: vec![(200., 300.)],
+        });
+        let mut delivered = 0;
+        let result = exporter.images_on(2, &[0; 6], 72., ImageFormat::Png, |_, _| {
+            delivered += 1;
+            Err("sink stopped".into())
+        });
+        assert_eq!(result, Err("sink stopped".into()));
+        assert_eq!(delivered, 1);
+    }
 
     /// The colour type and pixels of a PNG.
     fn decode(png: &[u8]) -> (craft_image_codecs::ChannelLayout, Vec<u8>) {

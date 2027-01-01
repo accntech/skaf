@@ -278,32 +278,54 @@ fn tab_separated(text: &str) -> bool {
     quoted && text.lines().next().is_some_and(|line| line.contains('\t'))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CsvQuote {
+    Unquoted,
+    Quoted,
+}
+
+impl CsvQuote {
+    fn delimiter(self) -> Self {
+        match self {
+            Self::Unquoted => Self::Quoted,
+            Self::Quoted => Self::Unquoted,
+        }
+    }
+}
+
+#[derive(Default)]
+enum CsvRecords {
+    #[default]
+    Header,
+    Values(Vec<String>),
+}
+
 /// Only read the two records we can import. A quoted empty record is meaningful.
 fn csv_rows(text: &str) -> Option<(Vec<String>, Vec<String>)> {
     let mut input = text.chars().peekable();
-    let mut header = None;
+    let mut records = CsvRecords::Header;
     let mut row = Vec::new();
     let mut field = String::new();
-    let mut quoted = false;
-    let mut nonempty = false;
+    let mut quotes = CsvQuote::Unquoted;
+    let mut quoted_field_seen = false;
     loop {
         match input.next() {
-            Some('"') if quoted && input.next_if_eq(&'"').is_some() => field.push('"'),
+            Some('"') if quotes == CsvQuote::Quoted && input.next_if_eq(&'"').is_some() => field.push('"'),
             Some('"') => {
-                quoted = !quoted;
-                nonempty = true;
+                quotes = quotes.delimiter();
+                quoted_field_seen = true;
             }
-            Some(',') if !quoted => row.push(std::mem::take(&mut field)),
-            Some('\r') if !quoted && input.peek() == Some(&'\n') => {}
-            item @ (Some('\n') | None) if !quoted || item.is_none() => {
-                if nonempty || !row.is_empty() || !field.is_empty() {
+            Some(',') if quotes == CsvQuote::Unquoted => row.push(std::mem::take(&mut field)),
+            Some('\r') if quotes == CsvQuote::Unquoted && input.peek() == Some(&'\n') => {}
+            item @ (Some('\n') | None) if quotes == CsvQuote::Unquoted || item.is_none() => {
+                if quoted_field_seen || !row.is_empty() || !field.is_empty() {
                     row.push(std::mem::take(&mut field));
-                    if let Some(names) = header.take() {
-                        return Some((names, row));
+                    match records {
+                        CsvRecords::Header => records = CsvRecords::Values(std::mem::take(&mut row)),
+                        CsvRecords::Values(names) => return Some((names, row)),
                     }
-                    header = Some(std::mem::take(&mut row));
                 }
-                nonempty = false;
+                quoted_field_seen = false;
                 item?;
             }
             Some(ch) => field.push(ch),

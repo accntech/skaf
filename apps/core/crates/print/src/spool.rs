@@ -206,9 +206,13 @@ pub(crate) fn output_within(command: &mut Command, limit: Duration) -> io::Resul
     let start = Instant::now();
     let mut bytes = Vec::new();
     let mut buffer = [0u8; 8192];
-    let mut ended = false;
+    enum OutputPhase {
+        Draining,
+        WaitingForExit,
+    }
+    let mut phase = OutputPhase::Draining;
     loop {
-        if ended && child.0.try_wait()?.is_some() {
+        if matches!(phase, OutputPhase::WaitingForExit) && child.0.try_wait()?.is_some() {
             return Ok(bytes);
         }
         let remaining = limit.saturating_sub(start.elapsed());
@@ -216,17 +220,16 @@ pub(crate) fn output_within(command: &mut Command, limit: Duration) -> io::Resul
             return Err(timed_out(limit));
         }
         let poll = remaining.min(Duration::from_millis(10));
-        if ended {
-            std::thread::sleep(poll);
-        } else {
-            match read.read(&mut buffer) {
-                Ok(0) => ended = true,
+        match phase {
+            OutputPhase::WaitingForExit => std::thread::sleep(poll),
+            OutputPhase::Draining => match read.read(&mut buffer) {
+                Ok(0) => phase = OutputPhase::WaitingForExit,
                 Ok(count) => bytes.extend_from_slice(&buffer[..count.min(OUTPUT_CAP - bytes.len())]),
                 Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) => {
                     std::thread::sleep(poll);
                 }
                 Err(error) => return Err(error),
-            }
+            },
         }
     }
 }

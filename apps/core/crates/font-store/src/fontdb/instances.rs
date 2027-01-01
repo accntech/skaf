@@ -2,7 +2,7 @@
 //! They must not turn into installed families or keep a removed font alive.
 use super::{FontDb, FontFace, MetadataProvider, names::Found};
 use std::collections::{HashSet, VecDeque};
-use std::sync::{Arc, PoisonError, atomic::Ordering};
+use std::sync::{Arc, PoisonError};
 
 const RETAINED: usize = 64;
 const CACHEABLE_STYLE_BYTES: usize = 4096;
@@ -21,7 +21,7 @@ impl Variations {
             if !removed.contains(id) {
                 return true;
             }
-            face.retired.store(true, Ordering::Release);
+            face.retire();
             retired.push(Arc::clone(face));
             false
         });
@@ -82,7 +82,7 @@ impl FontDb {
         if let Some(existing) = cache.get(parent, request) {
             return Some(existing);
         }
-        if base.retired.load(Ordering::Acquire) {
+        if base.is_retired() {
             return Some(created);
         }
         let evicted = (cache.0.len() == RETAINED).then(|| cache.0.pop_front());

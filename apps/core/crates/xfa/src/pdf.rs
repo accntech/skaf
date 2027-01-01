@@ -84,23 +84,87 @@ const MAX_PAGES_SEARCHED: usize = 10_000;
 /// Most pictures remembered from earlier passes.
 const MAX_REMEMBERED_IMAGES: usize = 1000;
 
+#[derive(Clone, Copy)]
+enum GroupState {
+    Missing,
+    Available(ObjRef),
+    Drawn(ObjRef),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ContentView {
+    Always,
+    Screen,
+    Print,
+}
+
+impl ContentView {
+    fn group(self) -> Option<usize> {
+        match self {
+            Self::Always => None,
+            Self::Screen => Some(0),
+            Self::Print => Some(1),
+        }
+    }
+
+    fn close(&mut self, out: &mut Vec<u8>) {
+        if std::mem::replace(self, Self::Always) != Self::Always {
+            out.extend_from_slice(b"EMC\n");
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Orientation {
+    Upright,
+    Turned([f64; 6]),
+}
+
+enum RadioSelection {
+    Unselected,
+    Selected(String),
+}
+
+struct PendingRadioGroup {
+    id: ObjRef,
+    kids: Vec<ObjRef>,
+    selection: RadioSelection,
+}
+
+impl PendingRadioGroup {
+    fn observe(&mut self, selection: RadioSelection) {
+        if matches!(selection, RadioSelection::Selected(_)) {
+            self.selection = selection;
+        }
+    }
+}
+
+impl GroupState {
+    fn earlier(id: Option<ObjRef>) -> Self {
+        id.map_or(Self::Missing, Self::Available)
+    }
+
+    fn drawn(self) -> Option<ObjRef> {
+        match self {
+            Self::Drawn(id) => Some(id),
+            Self::Missing | Self::Available(_) => None,
+        }
+    }
+}
+
 struct Emitter<'a> {
     doc: &'a mut Document,
     /// Image XObjects by content hash: those from earlier passes, then this one's.
     images: HashMap<[u8; 32], ObjRef>,
     fields: Vec<ObjRef>,
-    radio_groups: HashMap<String, (ObjRef, Vec<ObjRef>)>,
-    /// The on state selected in each radio group, from the data.
-    radio_selected: HashMap<String, String>,
+    radio_groups: HashMap<String, PendingRadioGroup>,
     field_count: usize,
     warnings: Vec<String>,
     /// The signatures the file holds, by the SOM path of the field signed.
     signed: HashMap<String, Signed>,
     /// The screen-only and print-only optional content groups ([`GROUPS`]): an earlier layout's,
     /// or made when first needed.
-    groups: [Option<ObjRef>; 2],
-    /// Which of [`Self::groups`] this layout drew in.
-    used: [bool; 2],
+    groups: [GroupState; 2],
     /// The full names of the fields the file came with, which a generated name must not repeat.
     taken: HashSet<String>,
     /// The fields above the signature fields named by their SOM paths, by the path they name:
@@ -251,11 +315,13 @@ impl Emitter<'_> {
     /// The field of radio group `group`, which button `w` is a kid of: the one an earlier button
     /// made (required too when `w` must be chosen), or a new field of the form, with `w`'s text
     /// look and the group's SOM path (the button's without its last step).
-    fn radio_group(&mut self, w: &Widget, group: &str) -> Result<ObjRef, XfaError> {
-        if let Some(&(id, _)) = self.radio_groups.get(group) {
+    fn radio_group(&mut self, w: &Widget, group: &str, selection: RadioSelection) -> Result<ObjRef, XfaError> {
+        if let Some(group) = self.radio_groups.get_mut(group) {
+            let id = group.id;
             if w.required {
                 self.doc.update_dict(id, |dict| dict.set(b"Ff".to_vec(), Object::Int(dict.int(b"Ff").unwrap_or_default() | 2)))?;
             }
+            group.observe(selection);
             return Ok(id);
         }
         let som = w.som.rsplit_once('.').map_or(w.som.as_str(), |(prefix, _)| prefix);
@@ -272,7 +338,7 @@ impl Emitter<'_> {
             dict.set(key.to_vec(), value);
         }
         let id = self.doc.add(Object::Dict(dict));
-        self.radio_groups.insert(group.into(), (id, Vec::new()));
+        self.radio_groups.insert(group.into(), PendingRadioGroup { id, kids: Vec::new(), selection });
         self.fields.push(id);
         self.field_count += 1;
         Ok(id)
@@ -383,14 +449,12 @@ impl Emitter<'_> {
                 appearance.set(b"N".to_vec(), Object::Dict(normal));
                 d.set(b"AP".to_vec(), Object::Dict(appearance));
                 if let WidgetKind::Radio { group, .. } = &w.kind {
-                    let parent = self.radio_group(w, group)?;
+                    let selection = if w.value.is_some() { RadioSelection::Selected(state) } else { RadioSelection::Unselected };
+                    let parent = self.radio_group(w, group, selection)?;
                     top = false;
                     d.set(b"Parent".to_vec(), Object::Ref(parent));
                     d.set(b"PCOn".to_vec(), pdf_text(on));
                     d.remove(b"DA");
-                    if w.value.is_some() {
-                        self.radio_selected.insert(group.clone(), state);
-                    }
                     None
                 } else {
                     d.set(b"V".to_vec(), active);
@@ -489,9 +553,9 @@ impl Emitter<'_> {
             }
             _ => {
                 if let WidgetKind::Radio { group, .. } = &w.kind
-                    && let Some((_, kids)) = self.radio_groups.get_mut(group)
+                    && let Some(group) = self.radio_groups.get_mut(group)
                 {
-                    kids.push(id);
+                    group.kids.push(id);
                 }
             }
         }
@@ -632,15 +696,17 @@ impl Emitter<'_> {
     /// Optional content group `g` of [`GROUPS`] (0 screen only, 1 print only), marked as drawn in:
     /// an earlier layout's, or a new one whose `/Usage` says where it shows.
     fn group(&mut self, g: usize) -> ObjRef {
-        if let Some(used) = self.used.get_mut(g) {
-            *used = true;
+        match self.groups[g] {
+            GroupState::Available(id) => {
+                self.groups[g] = GroupState::Drawn(id);
+                return id;
+            }
+            GroupState::Drawn(id) => return id,
+            GroupState::Missing => {}
         }
-        if let Some(id) = self.groups.get(g).and_then(|slot| *slot) {
-            return id;
-        }
-        let (key, _, name, view, print) = GROUPS.get(g).unwrap_or(&GROUPS[0]);
+        let (key, _, name, view, print) = GROUPS[g];
         let mut usage = Dict::new();
-        for (event, state, label) in [(b"View".as_slice(), b"ViewState".as_slice(), *view), (b"Print", b"PrintState", *print)] {
+        for (event, state, label) in [(b"View".as_slice(), b"ViewState".as_slice(), view), (b"Print", b"PrintState", print)] {
             let mut dict = Dict::new();
             dict.set(state.to_vec(), Object::name(label));
             usage.set(event.to_vec(), Object::Dict(dict));
@@ -655,9 +721,7 @@ impl Emitter<'_> {
             dict.set(field.to_vec(), value);
         }
         let id = self.doc.add(Object::Dict(dict));
-        if let Some(slot) = self.groups.get_mut(g) {
-            *slot = Some(id);
-        }
+        self.groups[g] = GroupState::Drawn(id);
         id
     }
 
@@ -672,69 +736,65 @@ impl Emitter<'_> {
         let mut images = Dict::new();
         let mut properties = Dict::new();
         let mut annotations = Vec::new();
-        let mut open = None;
-        let mut matrix = None;
-        let mut link = None;
+        let mut open = ContentView::Always;
+        let mut orientation = Orientation::Upright;
+        let mut link = LinkRun::Separate;
         let h = page.height;
-        let close = |open: &mut Option<usize>, out: &mut Vec<u8>| {
-            if open.take().is_some() {
-                out.extend_from_slice(b"EMC\n");
-            }
-        };
         let mut program = steps(&page.items).enumerate().peekable();
         let mut warned = self.warnings.iter().any(|s| s.starts_with("some of the form's text has characters the standard fonts can't draw"));
         while let Some((index, step)) = program.next() {
             let raw = match step {
                 Step::Turn(t) => {
-                    close(&mut open, &mut bytes);
-                    link = None;
+                    open.close(&mut bytes);
+                    link = LinkRun::Separate;
                     let transform = turn_matrix(t, h);
                     let _ = writeln!(bytes, "q {} cm", transform.map(n).join(" "));
-                    matrix = Some(transform);
+                    orientation = Orientation::Turned(transform);
                     continue;
                 }
                 Step::EndTurn => {
-                    close(&mut open, &mut bytes);
-                    link = None;
-                    matrix = None;
+                    open.close(&mut bytes);
+                    link = LinkRun::Separate;
+                    orientation = Orientation::Upright;
                     bytes.extend_from_slice(b"Q\n");
                     continue;
                 }
                 Step::Item(item) => item,
             };
-            let (group, item) = match raw {
-                Item::Only { views, item } => (Some(usize::from(!views.screen)), item.as_ref()),
-                item => (None, item),
+            let (view, item) = match raw {
+                Item::Only { views, item } if views.screen => (ContentView::Screen, item.as_ref()),
+                Item::Only { item, .. } => (ContentView::Print, item.as_ref()),
+                item => (ContentView::Always, item),
             };
             if let Item::Widget(widget) = item {
                 annotations.extend(self.widget(widget, page, id)?.map(Object::Ref));
-                link = None;
+                link = LinkRun::Separate;
                 continue;
             }
-            if group != open {
-                close(&mut open, &mut bytes);
-                if let Some(g) = group {
+            if view != open {
+                open.close(&mut bytes);
+                if let Some(g) = view.group() {
                     let resource = GROUPS[g].1;
                     properties.set(resource.as_bytes().to_vec(), Object::Ref(self.group(g)));
                     let _ = writeln!(bytes, "/OC /{resource} BDC");
                 }
-                open = group;
-                link = None;
+                open = view;
+                link = LinkRun::Separate;
             }
             match item {
                 Item::Fill { rect, color } => {
-                    link = None;
+                    link = LinkRun::Separate;
                     let _ = writeln!(bytes, "{} rg {} {} {} {} re f", rgb(*color), n(rect.x), n(h - rect.bottom()), n(rect.w), n(rect.h));
                 }
                 Item::Rounded(r) => {
-                    link = None;
+                    link = LinkRun::Separate;
                     bytes.extend_from_slice(rounded(r, h).as_bytes());
                 }
                 Item::Line { from, to, width, color, dashed } => {
                     let underline = matches!(program.peek().and_then(|(_,s)|s.item()).map(bare),Some(Item::Text(s))
                         if (from.1-to.1).abs()<0.01 && (from.0-s.x).abs()<0.01 && (from.1-s.baseline-s.face.size*crate::layout::UNDERLINE_DROP).abs()<0.01);
                     if !underline {
-                        link = None;
+                        link = LinkRun::Separate;
                     }
                     let dash = if *dashed { "[2 2] 0 d " } else { "" };
                     let _ = writeln!(
@@ -749,7 +809,7 @@ impl Emitter<'_> {
                     );
                 }
                 Item::Image { rect, data, content_type } => {
-                    link = None;
+                    link = LinkRun::Separate;
                     let Some(image) = self.image_xobject(data, content_type) else { continue };
                     let key = format!("Im{index}");
                     let _ = writeln!(bytes, "q {} 0 0 {} {} {} cm /{key} Do Q", n(rect.w), n(rect.h), n(rect.x), n(h - rect.bottom()));
@@ -775,19 +835,19 @@ impl Emitter<'_> {
                     let _ = write!(bytes, " 1 0 0 1 {} {} Tm ", n(span.x), n(h - span.baseline));
                     bytes.extend(literal(&win_ansi(&span.text)));
                     bytes.extend_from_slice(if scaled { b" Tj ET Q\n" } else { b" Tj ET\n" });
-                    if let Some(r) = self.text_link(span, h, id, &mut link, matrix)? {
-                        if let Some(g) = group {
+                    if let Some(r) = self.text_link(span, h, id, &mut link, orientation)? {
+                        if let Some(g) = view.group() {
                             self.doc.update_dict(r, |d| d.set(b"F".to_vec(), Object::Int(if g == 0 { 0 } else { 36 })))?;
                         }
                         annotations.push(Object::Ref(r));
                     }
                 }
                 _ => {
-                    link = None;
+                    link = LinkRun::Separate;
                 }
             }
         }
-        close(&mut open, &mut bytes);
+        open.close(&mut bytes);
         let contents = self.doc.add(Object::Stream(Stream::flate(Dict::new(), &bytes)));
         let mut resources = Dict::new();
         resources.set(b"Font".to_vec(), Object::Dict(fonts));
@@ -822,22 +882,24 @@ impl Emitter<'_> {
         span: &Span,
         height: f64,
         page: ObjRef,
-        last: &mut Option<LinkPiece>,
-        turn: Option<[f64; 6]>,
+        last: &mut LinkRun,
+        orientation: Orientation,
     ) -> Result<Option<ObjRef>, XfaError> {
-        let previous = last.take();
+        let previous = std::mem::replace(last, LinkRun::Separate);
         let Some((uri, mut bounds)) = self.link_piece(span, height) else { return Ok(None) };
         let coords = |bounds: [f64; 4]| Object::Array(bounds.into_iter().map(Object::Real).collect());
-        if let Some(transform) = turn {
+        if let Orientation::Turned(transform) = orientation {
             bounds = turned_rect(bounds, transform);
-        } else if let Some(mut piece) = previous
-            .filter(|p| p.uri == uri && (p.baseline - span.baseline).abs() < 0.01 && (-0.01..=span.face.size).contains(&(bounds[0] - p.rect[2])))
+        } else if let LinkRun::Continuing(mut piece) = previous
+            && piece.uri == uri
+            && (piece.baseline - span.baseline).abs() < 0.01
+            && (-0.01..=span.face.size).contains(&(bounds[0] - piece.rect[2]))
         {
             for (i, edge) in piece.rect.iter_mut().enumerate() {
                 *edge = if i < 2 { edge.min(bounds[i]) } else { edge.max(bounds[i]) };
             }
             self.doc.update_dict(piece.annot, |d| d.set(b"Rect".to_vec(), coords(piece.rect)))?;
-            *last = Some(piece);
+            *last = LinkRun::Continuing(piece);
             return Ok(None);
         }
         let mut action = Dict::new();
@@ -856,7 +918,7 @@ impl Emitter<'_> {
             dict.set(key.to_vec(), val);
         }
         let id = self.doc.add(Object::Dict(dict));
-        *last = Some(LinkPiece { annot: id, uri, baseline: span.baseline, rect: bounds });
+        *last = LinkRun::Continuing(LinkPiece { annot: id, uri, baseline: span.baseline, rect: bounds });
         Ok(Some(id))
     }
 
@@ -969,6 +1031,11 @@ struct LinkPiece {
     uri: String,
     baseline: f64,
     rect: [f64; 4],
+}
+
+enum LinkRun {
+    Separate,
+    Continuing(LinkPiece),
 }
 
 /// How the layout warning about a link left out starts.
@@ -1141,25 +1208,23 @@ pub fn write_form(doc: &mut Document, form: &Form) -> Result<Written, XfaError> 
     }
     let mut emitter = Emitter {
         images: earlier_images(doc, pages),
-        groups: earlier_groups(doc, &catalog),
+        groups: earlier_groups(doc, &catalog).map(GroupState::earlier),
         doc,
         fields: vec![],
         radio_groups: HashMap::new(),
-        radio_selected: HashMap::new(),
         field_count: 0,
         warnings: Vec::new(),
         signed,
-        used: [false; 2],
         taken,
         nodes: HashMap::new(),
     };
     let page_ids = form.pages.iter().map(|page| emitter.page(page, pages)).collect::<Result<Vec<_>, _>>()?;
-    let Emitter { doc, fields, field_count, mut warnings, groups, used, radio_groups, radio_selected, nodes, .. } = emitter;
-    for (name, (id, children)) in radio_groups {
+    let Emitter { doc, fields, field_count, mut warnings, groups, radio_groups, nodes, .. } = emitter;
+    for PendingRadioGroup { id, kids, selection } in radio_groups.into_values() {
         doc.update_dict(id, |d| {
-            d.set(b"Kids".to_vec(), Object::Array(children.into_iter().map(Object::Ref).collect()));
-            if let Some(selected) = radio_selected.get(&name) {
-                d.set(b"V".to_vec(), Object::name(selected));
+            d.set(b"Kids".to_vec(), Object::Array(kids.into_iter().map(Object::Ref).collect()));
+            if let RadioSelection::Selected(selected) = selection {
+                d.set(b"V".to_vec(), Object::name(&selected));
             }
         })?;
     }
@@ -1168,8 +1233,9 @@ pub fn write_form(doc: &mut Document, form: &Form) -> Result<Written, XfaError> 
     }
     let kids = page_ids.iter().copied().map(Object::Ref).collect::<Vec<_>>();
     preserved.restore(doc, &kids, &mut warnings)?;
-    if groups.iter().zip(used).any(|(group, drawn)| drawn && group.is_some()) {
-        dirty |= register_groups(doc, &mut catalog, &groups, used)?;
+    let active = groups.map(GroupState::drawn);
+    if active.iter().any(Option::is_some) {
+        dirty |= register_groups(doc, &mut catalog, active)?;
     }
     doc.update_dict(pages, |d| {
         d.remove(b"Parent");
@@ -1441,7 +1507,7 @@ fn store_remapped(doc: &mut Document, original: &Object, replacement: Object) ->
 /// existing one for that event and category, or a new one), so a viewer shows each where it
 /// belongs. Nothing already there is added again. Returns whether `catalog` itself changed (a
 /// direct `/OCProperties`); an indirect one is updated where it is.
-fn register_groups(doc: &mut Document, catalog: &mut Dict, groups: &[Option<ObjRef>; 2], used: [bool; 2]) -> Result<bool, XfaError> {
+fn register_groups(doc: &mut Document, catalog: &mut Dict, active: [Option<ObjRef>; 2]) -> Result<bool, XfaError> {
     fn dic(doc: &Document, parent: &Dict, key: &[u8]) -> Dict {
         parent.get(key).and_then(|value| doc.resolve(value).as_dict().cloned()).unwrap_or_default()
     }
@@ -1466,7 +1532,6 @@ fn register_groups(doc: &mut Document, catalog: &mut Dict, groups: &[Option<ObjR
         }
         replace(doc, parent, key, Object::Array(entries));
     }
-    let active = std::array::from_fn::<_, 2, _>(|i| groups[i].filter(|_| used[i]));
     let mut properties = dic(doc, catalog, b"OCProperties");
     include(doc, &mut properties, b"OCGs", active.into_iter().flatten());
     let mut config = dic(doc, &properties, b"D");
@@ -1686,12 +1751,10 @@ mod tests {
             images: HashMap::new(),
             fields: Vec::new(),
             radio_groups: HashMap::new(),
-            radio_selected: HashMap::new(),
             field_count: 0,
             warnings: Vec::new(),
             signed: Default::default(),
-            groups: [None; 2],
-            used: [false; 2],
+            groups: [GroupState::Missing; 2],
             taken: Default::default(),
             nodes: HashMap::new(),
         };

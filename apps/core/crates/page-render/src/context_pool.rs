@@ -54,15 +54,15 @@ pub(crate) struct ContextPool {
 pub(crate) static CONTEXTS: ContextPool = ContextPool::new();
 
 /// Releases the worker slot even if taking the context, drawing, or resetting unwinds.
-struct Lease<'a> {
-    owner: &'a ContextPool,
-    worker: bool,
+enum Lease<'a> {
+    Threaded { owner: &'a ContextPool, threads: u16 },
+    Serial(&'a ContextPool),
 }
 
 impl Drop for Lease<'_> {
     fn drop(&mut self) {
-        if self.worker {
-            self.owner.busy.store(false, Ordering::Release);
+        if let Self::Threaded { owner, .. } = self {
+            owner.busy.store(false, Ordering::Release);
         }
     }
 }
@@ -108,43 +108,51 @@ impl ContextPool {
     pub(crate) fn take(&self, w: u16, h: u16) -> PooledContext<'_> {
         let pixels = u64::from(w) * u64::from(h);
         let threads = crate::default_threads();
-        let worker = threads != 0 && self.busy.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_ok();
-        let lease = Lease { owner: self, worker };
-        let reuse = {
+        let lease = if threads != 0 && self.busy.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            Lease::Threaded { owner: self, threads }
+        } else {
+            Lease::Serial(self)
+        };
+        let (reuse, threads) = {
             let mut idle = self.idle();
-            let picked = if worker {
-                idle.worker.take()
-            } else {
-                let slot = idle
-                    .serial
-                    .iter_mut()
-                    .filter(|slot| slot.is_some())
-                    .min_by_key(|slot| slot.as_ref().map_or(u64::MAX, |buffer| buffer.high_water.abs_diff(pixels)));
-                slot.and_then(Option::take)
+            let (picked, threads) = match &lease {
+                Lease::Threaded { threads, .. } => (idle.worker.take(), *threads),
+                Lease::Serial(_) => {
+                    let slot = idle
+                        .serial
+                        .iter_mut()
+                        .filter(|slot| slot.is_some())
+                        .min_by_key(|slot| slot.as_ref().map_or(u64::MAX, |buffer| buffer.high_water.abs_diff(pixels)));
+                    (slot.and_then(Option::take), 0)
+                }
             };
             #[cfg(test)]
             if picked.is_none() {
                 idle.built += 1;
             }
-            picked
+            (picked, threads)
         };
-        let buffer = Buffer::prepare(reuse, w, h, if worker { threads } else { 0 }, pixels);
+        let buffer = Buffer::prepare(reuse, w, h, threads, pixels);
         PooledContext { buffer, lease, pixels }
     }
 
     pub(crate) fn give_back(&self, ctx: PooledContext<'_>) {
         let PooledContext { mut buffer, lease, pixels } = ctx;
-        if lease.worker {
-            if buffer.retain_primary(pixels) {
-                let old = lease.owner.idle().worker.replace(buffer);
-                drop(old);
+        match &lease {
+            Lease::Threaded { owner, .. } => {
+                if buffer.retain_primary(pixels) {
+                    let old = owner.idle().worker.replace(buffer);
+                    drop(old);
+                }
             }
-        } else if buffer.high_water <= OVERSIZED_PIXELS {
-            // The lease stays outside the lock, and discarded buffers are dropped after unlocking.
-            let mut idle = lease.owner.idle();
-            if let Some(free) = idle.serial.iter_mut().find(|slot| slot.is_none()) {
-                *free = Some(buffer);
+            Lease::Serial(owner) if buffer.high_water <= OVERSIZED_PIXELS => {
+                // The lease stays outside the lock, and discarded buffers are dropped after unlocking.
+                let mut idle = owner.idle();
+                if let Some(free) = idle.serial.iter_mut().find(|slot| slot.is_none()) {
+                    *free = Some(buffer);
+                }
             }
+            Lease::Serial(_) => {}
         }
     }
 

@@ -680,7 +680,7 @@ fn prune_fields(doc: &mut Document, widgets: &HashSet<ObjRef>, on_page: Option<&
     }
     // A field taken out of a kept parent's `/Kids` leaves `/Fields` as long as it was, and still
     // needs `/CO` and `/SigFlags` cleaned.
-    let removed_any = sweep.known.values().any(|&(survives, _)| !survives);
+    let removed_any = sweep.known.values().any(|state| !state.survives());
     if survivors.len() == fields.len() && widgets.is_empty() && adopted.is_empty() && !removed_any {
         return Ok(()); // only looked for fields on no page, and there were none
     }
@@ -692,7 +692,7 @@ fn prune_fields(doc: &mut Document, widgets: &HashSet<ObjRef>, on_page: Option<&
     let mut surviving: HashSet<ObjRef> = HashSet::new();
     let mut stack: Vec<ObjRef> = survivors.iter().filter_map(Object::as_ref).collect();
     while let Some(r) = stack.pop() {
-        if widgets.contains(&r) || matches!(sweep.known.get(&r), Some(&(false, _))) || !surviving.insert(r) {
+        if widgets.contains(&r) || sweep.known.get(&r).is_some_and(|state| !state.survives()) || !surviving.insert(r) {
             continue;
         }
         let Some(d) = doc.get(r).as_dict().cloned() else { continue };
@@ -730,7 +730,36 @@ fn prune_fields(doc: &mut Document, widgets: &HashSet<ObjRef>, on_page: Option<&
 struct PruneFields<'a> {
     removed: &'a HashSet<ObjRef>,
     on_page: Option<&'a HashSet<ObjRef>>,
-    known: HashMap<ObjRef, (bool, Option<usize>)>,
+    known: HashMap<ObjRef, FieldVisit>,
+}
+
+enum FieldVisit {
+    Visiting,
+    Settled(bool),
+    DepthLimited { survives: bool, depth: usize },
+}
+
+impl FieldVisit {
+    fn survives(&self) -> bool {
+        match *self {
+            Self::Visiting => true,
+            Self::Settled(survives) | Self::DepthLimited { survives, .. } => survives,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Pruned {
+    Settled(bool),
+    DepthLimited(bool),
+}
+
+impl Pruned {
+    fn survives(self) -> bool {
+        match self {
+            Self::Settled(survives) | Self::DepthLimited(survives) => survives,
+        }
+    }
 }
 
 struct FieldFrame {
@@ -742,44 +771,45 @@ struct FieldFrame {
 }
 
 impl PruneFields<'_> {
-    fn open(&mut self, doc: &Document, reference: ObjRef, depth: usize) -> Result<FieldFrame, (bool, bool)> {
+    fn open(&mut self, doc: &Document, reference: ObjRef, depth: usize) -> Result<FieldFrame, Pruned> {
         #[cfg(test)]
         KEEP_CALLS.with(|calls| calls.set(calls.get().saturating_add(1)));
         if self.removed.contains(&reference) {
-            return Err((false, false));
+            return Err(Pruned::Settled(false));
         }
         if depth > 64 {
-            return Err((true, true));
+            return Err(Pruned::DepthLimited(true));
         }
-        if let Some(&(survives, established)) = self.known.get(&reference) {
-            match established {
-                None => return Err((survives, false)),
-                Some(previous) if depth >= previous => return Err((survives, true)),
-                Some(_) => {}
+        match self.known.get(&reference) {
+            // A back edge keeps the visiting node but does not mark the parent's result as depth-limited.
+            Some(FieldVisit::Visiting) => return Err(Pruned::Settled(true)),
+            Some(FieldVisit::Settled(survives)) => return Err(Pruned::Settled(*survives)),
+            Some(FieldVisit::DepthLimited { survives, depth: previous }) if depth >= *previous => {
+                return Err(Pruned::DepthLimited(*survives));
             }
+            _ => {}
         }
-        // Cycles retain the already-open node, just as a retained terminal node does.
-        self.known.insert(reference, (true, None));
         let object = doc.get(reference);
-        let Some(dict) = object.as_dict() else { return Err((true, false)) };
-        if matches!(dict.name(b"Type"), Some(b"Pages" | b"Page")) {
-            return Err((true, false));
-        }
+        let Some(dict) = object.as_dict().filter(|dict| !matches!(dict.name(b"Type"), Some(b"Pages" | b"Page"))) else {
+            self.known.insert(reference, FieldVisit::Settled(true));
+            return Err(Pruned::Settled(true));
+        };
 
         let kids = dict.get(b"Kids").map(|entry| doc.resolve(entry)).filter(|kids| kids.as_array().is_some());
         if let Some(kids) = kids {
+            self.known.insert(reference, FieldVisit::Visiting);
             Ok(FieldFrame { reference, kids, cursor: 0, kept: Vec::new(), cut: false })
         } else {
             let survives = self.on_page.is_none_or(|on_page| on_page.contains(&reference));
-            self.known.insert(reference, (survives, None));
-            Err((survives, false))
+            self.known.insert(reference, FieldVisit::Settled(survives));
+            Err(Pruned::Settled(survives))
         }
     }
 
     fn keep(&mut self, doc: &mut Document, root: ObjRef) -> bool {
         let first = match self.open(doc, root, 0) {
             Ok(frame) => frame,
-            Err((kept, _)) => return kept,
+            Err(result) => return result.survives(),
         };
         let mut stack = vec![first];
         while let Some(frame) = stack.last_mut() {
@@ -806,9 +836,14 @@ impl PruneFields<'_> {
             if frame.kept.len() != frame.kids.as_array().map_or(0, Vec::len) {
                 let _ = doc.update_dict(frame.reference, |dict| dict.set(b"Kids".to_vec(), Object::Array(frame.kept)));
             }
-            self.known.insert(frame.reference, (survives, frame.cut.then_some(stack.len())));
+            let result = if frame.cut { Pruned::DepthLimited(survives) } else { Pruned::Settled(survives) };
+            let visit = match result {
+                Pruned::Settled(survives) => FieldVisit::Settled(survives),
+                Pruned::DepthLimited(survives) => FieldVisit::DepthLimited { survives, depth: stack.len() },
+            };
+            self.known.insert(frame.reference, visit);
             if let Some(parent) = stack.last_mut() {
-                parent.finish_child(frame.reference, (survives, frame.cut));
+                parent.finish_child(frame.reference, result);
             } else {
                 return survives;
             }
@@ -818,11 +853,11 @@ impl PruneFields<'_> {
 }
 
 impl FieldFrame {
-    fn finish_child(&mut self, child: ObjRef, (survives, cut): (bool, bool)) {
-        if survives {
+    fn finish_child(&mut self, child: ObjRef, result: Pruned) {
+        if result.survives() {
             self.kept.push(Object::Ref(child));
         }
-        self.cut |= cut;
+        self.cut |= matches!(result, Pruned::DepthLimited(_));
         self.cursor += 1;
     }
 }

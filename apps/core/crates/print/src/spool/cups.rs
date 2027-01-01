@@ -97,40 +97,39 @@ mod native {
     }
 
     #[derive(Debug)]
-    pub(crate) struct Failure {
-        detail: String,
-        status: Option<ExitStatus>,
-        accepted_job: Option<String>,
-        maybe_sent: bool,
+    pub(crate) enum Failure {
+        BeforeSend(String),
+        Indeterminate { detail: String, status: Option<ExitStatus>, accepted_job: Option<String> },
     }
 
     impl Failure {
         fn before_send(detail: String) -> Self {
-            Self { detail, status: None, accepted_job: None, maybe_sent: false }
+            Self::BeforeSend(detail)
         }
 
         fn indeterminate(detail: String, status: Option<ExitStatus>, accepted_job: Option<String>) -> Self {
-            Self { detail, status, accepted_job, maybe_sent: true }
+            Self::Indeterminate { detail, status, accepted_job }
         }
     }
 
     impl fmt::Display for Failure {
         fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-            formatter.write_str(&self.detail)?;
-            if let Some(job) = &self.accepted_job {
+            let (detail, status, accepted_job) = match self {
+                Self::BeforeSend(detail) => return formatter.write_str(detail),
+                Self::Indeterminate { detail, status, accepted_job } => (detail, status, accepted_job),
+            };
+            formatter.write_str(detail)?;
+            if let Some(job) = accepted_job {
                 write!(formatter, " (queue job {job})")?;
             }
-            if let Some(status) = self.status {
+            if let Some(status) = status {
                 if let Some(signal) = status.signal() {
                     write!(formatter, " (process signal {signal})")?;
                 } else if let Some(code) = status.code() {
                     write!(formatter, " (process exit {code})")?;
                 }
             }
-            if self.maybe_sent {
-                formatter.write_str(". The final outcome is unknown. Check the printer's queue before printing again.")?;
-            }
-            Ok(())
+            formatter.write_str(". The final outcome is unknown. Check the printer's queue before printing again.")
         }
     }
 
@@ -140,7 +139,51 @@ mod native {
         send_within(program, pdf, job, SUBMISSION_TIMEOUT)
     }
 
-    pub(super) fn send_within(mut program: Command, mut pdf: &[u8], job: &Job, limit: Duration) -> Result<String, Failure> {
+    enum Delivery<'a> {
+        Sending { pipe: UnixStream, remaining: &'a [u8] },
+        Sent,
+        Failed(io::Error),
+    }
+
+    impl Delivery<'_> {
+        fn pipe(&self) -> Option<&UnixStream> {
+            match self {
+                Self::Sending { pipe, .. } => Some(pipe),
+                Self::Sent | Self::Failed(_) => None,
+            }
+        }
+
+        fn advance(&mut self) -> bool {
+            let Self::Sending { pipe, remaining } = self else { return false };
+            match pipe.write(remaining) {
+                Ok(n) if n == remaining.len() => *self = Self::Sent,
+                Ok(0) => *self = Self::Failed(io::Error::from(io::ErrorKind::WriteZero)),
+                Ok(n) => {
+                    *remaining = &remaining[n..];
+                    return true;
+                }
+                Err(err) if retry_pipe(&err) => {}
+                Err(err) => *self = Self::Failed(err),
+            }
+            false
+        }
+    }
+
+    enum SubmissionProcess {
+        Running,
+        Exited(ExitStatus),
+    }
+
+    impl SubmissionProcess {
+        fn status(&self) -> Option<ExitStatus> {
+            match self {
+                Self::Running => None,
+                Self::Exited(status) => Some(*status),
+            }
+        }
+    }
+
+    pub(super) fn send_within(mut program: Command, pdf: &[u8], job: &Job, limit: Duration) -> Result<String, Failure> {
         let unavailable = |error| Failure::before_send(format!("the print spooler is not available: {error}"));
         let (stdin, child_input) = socket().map_err(unavailable)?;
         let (stdout, child_output) = socket().map_err(unavailable)?;
@@ -151,16 +194,18 @@ mod native {
         drop(program);
 
         let start = Instant::now();
-        let mut input = Some(stdin);
+        let mut delivery = Delivery::Sending { pipe: stdin, remaining: pdf };
         let mut output = Capture::new(stdout);
         let mut diagnostics = Capture::new(stderr);
-        let mut delivered = Ok(());
-        let mut status = None;
+        let mut child = SubmissionProcess::Running;
         loop {
-            let receipt = |output: &Capture| output.line.job.clone();
-            if status.is_none() {
-                status = process.0.try_wait().map_err(|err| result_error(err, None, receipt(&output)))?;
+            let receipt = |output: &Capture| output.line.job().map(str::to_owned);
+            if matches!(child, SubmissionProcess::Running)
+                && let Some(status) = process.0.try_wait().map_err(|err| result_error(err, None, receipt(&output)))?
+            {
+                child = SubmissionProcess::Exited(status);
             }
+            let status = child.status();
             let remaining = limit.saturating_sub(start.elapsed());
             if remaining.is_zero() {
                 return Err(result_error(timed_out(limit), status, receipt(&output)));
@@ -169,33 +214,19 @@ mod native {
             let mut progress = output.read(true).map_err(|err| result_error(err, status, receipt(&output)))?;
             progress |= diagnostics.read(false).map_err(|err| result_error(err, status, receipt(&output)))?;
 
-            if let Some(writer) = &mut input {
-                match writer.write(pdf) {
-                    Ok(n) if n == pdf.len() => input = None,
-                    Ok(0) => {
-                        delivered = Err(io::Error::from(io::ErrorKind::WriteZero));
-                        input = None;
-                    }
-                    Ok(n) => {
-                        pdf = &pdf[n..];
-                        progress = true;
-                    }
-                    Err(err) if retry_pipe(&err) => {}
-                    Err(err) => {
-                        delivered = Err(err);
-                        input = None;
-                    }
-                }
-            }
+            progress |= delivery.advance();
             if let Some(status) = status
-                && input.is_none()
                 && output.ended
                 && diagnostics.ended
             {
-                return finish(status, delivered, output, diagnostics);
+                match delivery {
+                    Delivery::Sent => return finish(status, Ok(()), output, diagnostics),
+                    Delivery::Failed(error) => return finish(status, Err(error), output, diagnostics),
+                    Delivery::Sending { .. } => {}
+                }
             }
             if !progress {
-                wait_for_pipes(input.as_ref(), &output, &diagnostics, remaining).map_err(|err| result_error(err, status, receipt(&output)))?;
+                wait_for_pipes(delivery.pipe(), &output, &diagnostics, remaining).map_err(|err| result_error(err, status, receipt(&output)))?;
             }
         }
     }
@@ -233,7 +264,10 @@ mod native {
     }
 
     fn finish(status: ExitStatus, delivered: io::Result<()>, output: Capture, diagnostics: Capture) -> Result<String, Failure> {
-        let receipt = output.line.job;
+        let receipt = match output.line.state {
+            ReceiptState::Found(job) => Some(job),
+            ReceiptState::Collecting(_) | ReceiptState::SkippingLongLine => None,
+        };
         if !status.success() {
             let report = String::from_utf8_lossy(&diagnostics.prefix);
             let report = report.trim();
@@ -292,41 +326,54 @@ mod native {
                 self.prefix.try_reserve_exact(growth - self.prefix.len()).map_err(io::Error::other)?;
             }
             self.prefix.extend_from_slice(&chunk[..keep]);
-            if scan_receipt && self.line.job.is_none() {
+            if scan_receipt && self.line.job().is_none() {
                 self.line.feed(chunk);
             }
             Ok(true)
         }
     }
 
+    enum ReceiptState {
+        Collecting(usize),
+        SkippingLongLine,
+        Found(String),
+    }
+
     struct ReceiptLine {
         text: [u8; RECEIPT_LINE_BYTES],
-        len: usize,
-        over_limit: bool,
-        job: Option<String>,
+        state: ReceiptState,
     }
 
     impl Default for ReceiptLine {
         fn default() -> Self {
-            Self { text: [0; RECEIPT_LINE_BYTES], len: 0, over_limit: false, job: None }
+            Self { text: [0; RECEIPT_LINE_BYTES], state: ReceiptState::Collecting(0) }
         }
     }
 
     impl ReceiptLine {
+        fn job(&self) -> Option<&str> {
+            match &self.state {
+                ReceiptState::Found(job) => Some(job),
+                ReceiptState::Collecting(_) | ReceiptState::SkippingLongLine => None,
+            }
+        }
+
         fn feed(&mut self, data: &[u8]) {
             for piece in data.split_inclusive(|&byte| byte == b'\n') {
                 let content = piece.strip_suffix(b"\n");
                 let bytes = content.unwrap_or(piece);
-                if self.len + bytes.len() > RECEIPT_LINE_BYTES {
-                    self.over_limit = true;
-                }
-                if !self.over_limit {
-                    self.text[self.len..][..bytes.len()].copy_from_slice(bytes);
-                    self.len += bytes.len();
+                if let ReceiptState::Collecting(len) = self.state {
+                    let end = len + bytes.len();
+                    self.state = if let Some(destination) = self.text.get_mut(len..end) {
+                        destination.copy_from_slice(bytes);
+                        ReceiptState::Collecting(end)
+                    } else {
+                        ReceiptState::SkippingLongLine
+                    };
                 }
                 if content.is_some() {
                     self.close_line();
-                    if self.job.is_some() {
+                    if matches!(self.state, ReceiptState::Found(_)) {
                         return;
                     }
                 }
@@ -334,12 +381,14 @@ mod native {
         }
 
         fn close_line(&mut self) {
-            if self.job.is_none() && !self.over_limit {
-                let name = String::from_utf8_lossy(&self.text[..self.len]);
-                self.job = recognized_id(name.trim()).map(str::to_owned);
-            }
-            self.len = 0;
-            self.over_limit = false;
+            self.state = match self.state {
+                ReceiptState::Collecting(len) => {
+                    let name = String::from_utf8_lossy(&self.text[..len]);
+                    recognized_id(name.trim()).map_or(ReceiptState::Collecting(0), |job| ReceiptState::Found(job.to_owned()))
+                }
+                ReceiptState::SkippingLongLine => ReceiptState::Collecting(0),
+                ReceiptState::Found(_) => return,
+            };
         }
     }
 

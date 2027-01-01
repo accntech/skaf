@@ -342,24 +342,27 @@ pub(super) fn xfa_config_dynamic_render(packet: &str) -> Option<String> {
     const PATH: [&str; 5] = ["xdp", "config", "acrobat", "acrobat7", "dynamicRender"];
     let mut reader = Reader::from_str(packet);
     let mut path = vec![Some(0usize)];
-    let mut found = None;
-    let mut seen = false;
-    let mut candidate = false;
+    enum DynamicRender {
+        Seeking,
+        AwaitingText,
+        Buffered(String),
+        Rejected,
+    }
+    let mut render = DynamicRender::Seeking;
     loop {
         let event = reader.read_event().ok()?;
-        if candidate {
-            candidate = false;
+        if matches!(render, DynamicRender::AwaitingText) {
+            render = DynamicRender::Rejected;
             if let Event::Text(ref text) = event {
-                let raw = text.as_ref();
-                let value = raw.trim();
+                let value = text.as_ref().trim();
                 if !value.is_empty() {
-                    found = Some(value.to_owned());
+                    render = DynamicRender::Buffered(value.to_owned());
                 }
                 continue;
             }
         }
-        if path.last() == Some(&Some(PATH.len())) && !matches!(event, Event::End(_)) {
-            found = None;
+        if matches!(render, DynamicRender::Buffered(_)) && path.last() == Some(&Some(PATH.len())) && !matches!(event, Event::End(_)) {
+            render = DynamicRender::Rejected;
         }
         match event {
             Event::Start(ref e) | Event::Empty(ref e) => {
@@ -373,9 +376,8 @@ pub(super) fn xfa_config_dynamic_render(packet: &str) -> Option<String> {
                     }
                     (PATH.get(index).copied() == Some(name.as_ref())).then_some(index + 1)
                 });
-                if matched == Some(PATH.len()) && !seen {
-                    seen = true;
-                    candidate = matches!(event, Event::Start(_));
+                if matched == Some(PATH.len()) && matches!(render, DynamicRender::Seeking) {
+                    render = if matches!(event, Event::Start(_)) { DynamicRender::AwaitingText } else { DynamicRender::Rejected };
                 }
                 if matches!(event, Event::Start(_)) {
                     path.push(matched)
@@ -384,7 +386,10 @@ pub(super) fn xfa_config_dynamic_render(packet: &str) -> Option<String> {
             Event::End(_) => {
                 path.pop()?;
                 if path.len() == 1 {
-                    return found;
+                    return match render {
+                        DynamicRender::Buffered(value) => Some(value),
+                        _ => None,
+                    };
                 }
             }
             Event::DocType(_) | Event::Eof => return None,

@@ -79,6 +79,22 @@ enum Flow {
     Exit,
 }
 
+enum Execution {
+    Running,
+    /// A user function requested exit while evaluating its caller's statement.
+    ExitRequested,
+    #[cfg(not(target_arch = "wasm32"))]
+    Abandoned {
+        limit: std::time::Duration,
+    },
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct Deadline {
+    at: std::time::Instant,
+    limit: std::time::Duration,
+}
+
 #[derive(Debug, PartialEq)]
 struct Func {
     params: Vec<String>,
@@ -97,15 +113,11 @@ struct Interp<'h> {
     loops_left: u64,
     depth: usize,
     max_depth: usize,
-    /// `exit` ran: every block ends at once.
-    exited: bool,
+    execution: Execution,
     /// When the caller stops waiting: the script stops itself soon after (no thread is left
     /// burning a core to the loop limit).
     #[cfg(not(target_arch = "wasm32"))]
-    deadline: Option<std::time::Instant>,
-    /// `deadline` passed and stopped the script: the run reports as abandoned.
-    #[cfg(not(target_arch = "wasm32"))]
-    out_of_time: bool,
+    deadline: Option<Deadline>,
 }
 
 type R<T> = Result<T, String>;
@@ -156,16 +168,14 @@ pub(crate) fn run_formcalc_at(
         // The JavaScript recursion limit, kept to 8..=128: statement nesting counts against it
         // too, and the interpreter's frames are large.
         max_depth: limits.recursion.clamp(8, 128),
-        exited: false,
+        execution: Execution::Running,
         #[cfg(not(target_arch = "wasm32"))]
-        deadline: deadline.and_then(|d| std::time::Instant::now().checked_add(d)),
-        #[cfg(not(target_arch = "wasm32"))]
-        out_of_time: false,
+        deadline: deadline.and_then(|limit| std::time::Instant::now().checked_add(limit).map(|at| Deadline { at, limit })),
     };
     let evaluated = interp.block(&body);
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some(span) = deadline.filter(|_| interp.out_of_time) {
-        let reason = format!("the script ran longer than {:.1} s and was abandoned", span.as_secs_f64());
+    if let Execution::Abandoned { limit } = interp.execution {
+        let reason = format!("the script ran longer than {:.1} s and was abandoned", limit.as_secs_f64());
         return XfaOutcome { abandoned: true, error: Some(reason), ..Default::default() };
     }
     let (result, result_bool, error) = match evaluated {

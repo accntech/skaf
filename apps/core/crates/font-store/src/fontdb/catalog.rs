@@ -220,17 +220,40 @@ impl FontDb {
     }
 }
 
+/// Tracks whether a background job has reserved the initial scan. The
+/// catalog's OnceLock separately serializes that job with direct scans.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+pub(super) enum BackgroundScan {
+    #[default]
+    Idle,
+    Scheduled(std::sync::Weak<()>),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl BackgroundScan {
+    fn reserve(&mut self) -> Option<Arc<()>> {
+        match self {
+            Self::Scheduled(lease) if lease.strong_count() != 0 => None,
+            Self::Idle | Self::Scheduled(_) => {
+                let lease = Arc::new(());
+                *self = Self::Scheduled(Arc::downgrade(&lease));
+                Some(lease)
+            }
+        }
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn start_background_catalog(
     database: impl std::ops::Deref<Target = FontDb> + Send + 'static,
 ) -> std::io::Result<Option<std::thread::JoinHandle<()>>> {
     let reservation = {
         let mut pending = database.background_catalog.lock().unwrap_or_else(PoisonError::into_inner);
-        if database.cataloged.get().is_some() || pending.strong_count() != 0 {
+        if database.cataloged.get().is_some() {
             return Ok(None);
         }
-        let lease = Arc::new(());
-        *pending = Arc::downgrade(&lease);
+        let Some(lease) = pending.reserve() else { return Ok(None) };
         lease
     };
     std::thread::Builder::new()

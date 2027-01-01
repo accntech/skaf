@@ -34,19 +34,62 @@ pub(crate) enum Code {
     Function(JsObject),
 }
 
+#[derive(Clone, Copy)]
+enum Cadence {
+    Once,
+    Repeat,
+}
+
 #[derive(Clone)]
 struct Entry {
     /// The object `set*` returned, which `clear*` is given back.
     handle: JsObject,
     code: Code,
-    timer: Timer,
+    id: u32,
+    period_ms: u32,
+    cadence: Cadence,
+}
+
+impl Entry {
+    fn summary(&self) -> Timer {
+        Timer { id: self.id, period_ms: self.period_ms, repeat: matches!(self.cadence, Cadence::Repeat) }
+    }
 }
 
 /// A realm's timers by id, in the order they were set (ids only grow).
-#[derive(Clone, Default)]
-pub(crate) struct Timers {
+#[derive(Default)]
+struct Timers {
     last: u32,
     entries: Vec<Entry>,
+}
+
+/// A rollback restores registration, while ids reserved since the snapshot stay used.
+pub(crate) struct Snapshot(Vec<Entry>);
+
+impl Timers {
+    fn register(&mut self, handle: JsObject, code: Code, period_ms: u32, cadence: Cadence) -> JsResult<()> {
+        if self.entries.len() >= MAX_TIMERS {
+            return Err(error(format!("a document's scripts can keep at most {MAX_TIMERS} timers")));
+        }
+        let id = self.last.checked_add(1).ok_or_else(|| error("no more timers can be set"))?;
+        self.last = id;
+        self.entries.push(Entry { handle, code, id, period_ms, cadence });
+        Ok(())
+    }
+
+    fn fire(&mut self, id: u32) -> Option<Code> {
+        let pos = self.entries.binary_search_by_key(&id, |entry| entry.id).ok()?;
+        match self.entries[pos].cadence {
+            Cadence::Once => Some(self.entries.remove(pos).code),
+            Cadence::Repeat => Some(self.entries[pos].code.clone()),
+        }
+    }
+
+    fn clear(&mut self, handle: &JsObject) {
+        if let Some(pos) = self.entries.iter().position(|entry| &entry.handle == handle) {
+            self.entries.remove(pos);
+        }
+    }
 }
 
 type Shared = RefCell<Timers>;
@@ -63,44 +106,42 @@ pub(crate) fn report(ctx: &Context) -> Vec<Timer> {
     let Some(store) = ctx.get_data::<Shared>() else {
         return Vec::new();
     };
-    store.borrow().entries.iter().map(|entry| entry.timer).collect()
+    store.borrow().entries.iter().map(Entry::summary).collect()
 }
 
 /// The realm's timers as they stand, to put back with [`restore`]; `None` in a one-off run.
-pub(crate) fn save(ctx: &Context) -> Option<Timers> {
-    ctx.get_data::<Shared>().map(|t| t.borrow().clone())
+pub(crate) fn save(ctx: &Context) -> Option<Snapshot> {
+    ctx.get_data::<Shared>().map(|t| Snapshot(t.borrow().entries.clone()))
 }
 
 /// Put the realm's timers back as [`save`] found them: those set since go, those cleared since
 /// come back. Ids stay unused once given out.
-pub(crate) fn restore(ctx: &Context, saved: Timers) {
+pub(crate) fn restore(ctx: &Context, saved: Snapshot) {
     if let Some(timers) = ctx.get_data::<Shared>() {
         let mut timers = timers.borrow_mut();
-        timers.entries = saved.entries;
+        timers.entries = saved.0;
     }
 }
 
 /// What timer `id` runs now that it fell due; a `setTimeOut` timer is gone after this. `None`
 /// when it was cleared (or the realm has no timers).
 pub(crate) fn due(ctx: &Context, id: u32) -> Option<Code> {
-    let mut timers = ctx.get_data::<Shared>()?.borrow_mut();
-    let pos = timers.entries.binary_search_by_key(&id, |entry| entry.timer.id).ok()?;
-    if timers.entries[pos].timer.repeat { Some(timers.entries[pos].code.clone()) } else { Some(timers.entries.remove(pos).code) }
+    ctx.get_data::<Shared>()?.borrow_mut().fire(id)
 }
 
 /// `app.setInterval(cExpr, nMilliseconds)`: run the expression (or a function) every period
 /// until it is cleared.
 pub(crate) fn set_interval(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    set(args, true, ctx)
+    set(args, Cadence::Repeat, ctx)
 }
 
 /// `app.setTimeOut(cExpr, nMilliseconds)`: run the expression (or a function) once, after the
 /// period.
 pub(crate) fn set_time_out(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    set(args, false, ctx)
+    set(args, Cadence::Once, ctx)
 }
 
-fn set(args: &[JsValue], repeat: bool, ctx: &mut Context) -> JsResult<JsValue> {
+fn set(args: &[JsValue], cadence: Cadence, ctx: &mut Context) -> JsResult<JsValue> {
     let handle = ObjectInitializer::new(ctx).build();
     if ctx.get_data::<Shared>().is_none() {
         return Ok(handle.into());
@@ -118,13 +159,7 @@ fn set(args: &[JsValue], repeat: bool, ctx: &mut Context) -> JsResult<JsValue> {
     // A missing, negative or NaN period runs as soon as allowed; the float cast saturates.
     let period_ms = (ms as u32).max(MIN_TIMER_MS);
     let Some(timers) = ctx.get_data::<Shared>() else { return Ok(handle.into()) };
-    let mut timers = timers.borrow_mut();
-    if timers.entries.len() >= MAX_TIMERS {
-        return Err(error(format!("a document's scripts can keep at most {MAX_TIMERS} timers")));
-    }
-    let id = timers.last.checked_add(1).ok_or_else(|| error("no more timers can be set"))?;
-    timers.last = id;
-    timers.entries.push(Entry { handle: handle.clone(), code, timer: Timer { id, period_ms, repeat } });
+    timers.borrow_mut().register(handle.clone(), code, period_ms, cadence)?;
     Ok(handle.into())
 }
 
@@ -134,10 +169,7 @@ pub(crate) fn clear(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResul
     if let Some(o) = arg(args, 0).as_object()
         && let Some(timers) = ctx.get_data::<Shared>()
     {
-        let mut store = timers.borrow_mut();
-        if let Some(pos) = store.entries.iter().position(|e| e.handle == o) {
-            store.entries.remove(pos);
-        }
+        timers.borrow_mut().clear(&o);
     }
     Ok(JsValue::undefined())
 }

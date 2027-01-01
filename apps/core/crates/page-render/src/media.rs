@@ -995,13 +995,32 @@ fn reduce_blocks(
     Pixmap::from_parts(output, w as u16, h as u16)
 }
 
-type Pending = Mutex<Option<Decoded>>;
+#[derive(Default)]
+enum DecodeState {
+    #[default]
+    Reserved,
+    Complete(Decoded),
+}
+
+impl DecodeState {
+    fn resolve(&mut self, decode: impl FnOnce() -> Decoded) -> &Decoded {
+        if matches!(self, Self::Reserved) {
+            *self = Self::Complete(decode());
+        }
+        match self {
+            Self::Complete(result) => result,
+            Self::Reserved => unreachable!("resolution publishes its result under the slot lock"),
+        }
+    }
+}
+
+type DecodeSlot = Mutex<DecodeState>;
 type Prepared = HashMap<RasterKey, Decoded>;
 
 #[derive(Default)]
 struct RasterStore {
     frames: MediaCache<Decoded, RasterKey>,
-    running: HashMap<RasterId, Weak<Pending>>,
+    running: HashMap<RasterId, Weak<DecodeSlot>>,
 }
 
 fn rasters() -> &'static Mutex<RasterStore> {
@@ -1017,18 +1036,18 @@ impl RasterStore {
         })
     }
 
-    fn acquire(&mut self, id: RasterId) -> Arc<Pending> {
+    fn acquire(&mut self, id: RasterId) -> Arc<DecodeSlot> {
         match self.running.entry(id) {
             MapEntry::Occupied(mut pending) => {
                 if let Some(shared) = pending.get().upgrade() {
                     return shared;
                 }
-                let shared = Arc::new(Mutex::new(None));
+                let shared = Arc::new(Mutex::new(DecodeState::Reserved));
                 pending.insert(Arc::downgrade(&shared));
                 shared
             }
             MapEntry::Vacant(pending) => {
-                let shared = Arc::new(Mutex::new(None));
+                let shared = Arc::new(Mutex::new(DecodeState::Reserved));
                 pending.insert(Arc::downgrade(&shared));
                 shared
             }
@@ -1040,7 +1059,7 @@ impl RasterStore {
 /// including when a decoder unwinds.
 struct Ticket {
     id: RasterId,
-    pending: Option<Arc<Pending>>,
+    pending: Option<Arc<DecodeSlot>>,
 }
 
 impl Drop for Ticket {
@@ -1104,7 +1123,7 @@ fn decode_level(source: &Arc<Vec<u8>>, key: RasterKey) -> Decoded {
     if let Some(hit) = existing {
         return scale_cached(source, key, hit);
     }
-    let result = decoded.get_or_insert_with(|| {
+    let result = decoded.resolve(|| {
         #[cfg(test)]
         DecodeTrace::record(key.source.allocation);
         decode_pixmap_within(source, key.source.effect(), MAX_DECODED_BYTES).map(|p| RasterLevel::native(Arc::new(p)))

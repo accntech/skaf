@@ -11,6 +11,31 @@ use std::{
     time::Duration,
 };
 const MAX_WORKERS: usize = 8;
+
+enum WorkerStartup {
+    NoWorker,
+    Running,
+}
+
+enum WorkOutcome<R> {
+    Completed(R),
+    Panicked,
+}
+
+impl<R> WorkOutcome<R> {
+    fn value(self) -> Option<R> {
+        match self {
+            Self::Completed(result) => Some(result),
+            Self::Panicked => None,
+        }
+    }
+}
+
+enum WorkSlot<R> {
+    Waiting,
+    Finished(WorkOutcome<R>),
+}
+
 pub fn give_way_to_other_programs() {
     #[cfg(not(target_arch = "wasm32"))]
     drop(thread_priority::set_current_thread_priority(thread_priority::ThreadPriority::Min));
@@ -29,9 +54,12 @@ pub(crate) fn map<T: Sync, R: Send>(
     tick: &mut dyn FnMut(usize) -> bool,
 ) -> Result<Vec<Option<R>>, OptimizeError> {
     let count = workers(Some(requested)).min(items.len());
-    let run = |item: &T| catch_unwind(AssertUnwindSafe(|| work(item))).ok();
+    let run = |item: &T| match catch_unwind(AssertUnwindSafe(|| work(item))) {
+        Ok(value) => WorkOutcome::Completed(value),
+        Err(_) => WorkOutcome::Panicked,
+    };
     let sequential = |tick: &mut dyn FnMut(usize) -> bool| {
-        items.iter().enumerate().map(|(i, item)| if tick(i) { Ok(run(item)) } else { Err(OptimizeError::Cancelled) }).collect()
+        items.iter().enumerate().map(|(i, item)| if tick(i) { Ok(run(item).value()) } else { Err(OptimizeError::Cancelled) }).collect()
     };
     if count < 2 {
         return sequential(tick);
@@ -41,7 +69,7 @@ pub(crate) fn map<T: Sync, R: Send>(
     let cursor = AtomicUsize::new(0);
     thread::scope(|scope| {
         let (send, receive) = sync_channel(count);
-        let mut started = false;
+        let mut startup = WorkerStartup::NoWorker;
         for slot in 0..count {
             let (publish, index, process) = (send.clone(), &cursor, &run);
             let task = move || {
@@ -56,13 +84,15 @@ pub(crate) fn map<T: Sync, R: Send>(
                     }
                 }
             };
-            started |= thread::Builder::new().name(format!("skaf-image-{slot}")).spawn_scoped(scope, task).is_ok();
+            if thread::Builder::new().name(format!("skaf-image-{slot}")).spawn_scoped(scope, task).is_ok() {
+                startup = WorkerStartup::Running;
+            }
         }
         drop(send);
-        if !started {
+        if matches!(startup, WorkerStartup::NoWorker) {
             return sequential(tick);
         }
-        let mut results: Vec<Option<R>> = std::iter::repeat_with(|| None).take(items.len()).collect();
+        let mut results: Vec<_> = std::iter::repeat_with(|| WorkSlot::Waiting).take(items.len()).collect();
         let mut ready = 0;
         while ready < items.len() {
             if !tick(ready) {
@@ -70,14 +100,20 @@ pub(crate) fn map<T: Sync, R: Send>(
             }
             match receive.recv_timeout(Duration::from_millis(75)) {
                 Ok((pos, output)) => {
-                    results[pos] = output;
+                    results[pos] = WorkSlot::Finished(output);
                     ready += 1;
                 }
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => break,
             }
         }
-        Ok(results)
+        Ok(results
+            .into_iter()
+            .map(|slot| match slot {
+                WorkSlot::Waiting => None,
+                WorkSlot::Finished(output) => output.value(),
+            })
+            .collect())
     })
 }
 

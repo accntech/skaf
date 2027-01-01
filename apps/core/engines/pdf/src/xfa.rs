@@ -285,35 +285,42 @@ fn to_js_with(n: &FormNode, copies: &HashMap<usize, Arc<XfaProps>>, depth: usize
 /// The names of a run of `resetData` calls, applied together: each name once, in the order
 /// first given. A call without names resets the whole form, which takes in every other.
 #[derive(Default)]
-struct ResetRun {
-    names: Vec<String>,
-    /// `names` as a set, so adding a name costs the same however many there are (a script
-    /// may pass hundreds of thousands).
-    seen: HashSet<String>,
-    whole: bool,
+enum ResetRun {
+    #[default]
+    Idle,
+    Named {
+        names: Vec<String>,
+        /// A set keeps additions proportional to the number of incoming names.
+        seen: HashSet<String>,
+    },
+    WholeForm,
 }
 
 impl ResetRun {
-    fn add(&mut self, names: &[String]) {
-        if self.whole {
+    fn add(&mut self, targets: &[String]) {
+        if targets.is_empty() {
+            *self = Self::WholeForm;
             return;
         }
-        if names.is_empty() {
-            self.whole = true;
-            self.names.clear();
-            self.seen.clear();
-            return;
+        if matches!(self, Self::Idle) {
+            *self = Self::Named { names: Vec::new(), seen: HashSet::new() };
         }
-        for n in names {
-            if self.seen.insert(n.clone()) {
-                self.names.push(n.clone());
+        if let Self::Named { names, seen } = self {
+            for target in targets {
+                if seen.insert(target.clone()) {
+                    names.push(target.clone());
+                }
             }
         }
     }
 
-    /// The names to reset; none for the whole form.
-    fn names(&self) -> &[String] {
-        if self.whole { &[] } else { &self.names }
+    /// An empty slice names the whole form. Idle has no reset to run.
+    fn names(&self) -> Option<&[String]> {
+        match self {
+            Self::Idle => None,
+            Self::Named { names, .. } => Some(names),
+            Self::WholeForm => Some(&[]),
+        }
     }
 }
 
@@ -366,19 +373,36 @@ fn indexed_som_tail(som: &str) -> Option<(&str, usize)> {
     Some((prefix, index.parse().ok()?))
 }
 
-/// Adjust a pending focus when a sibling is deleted and its later instances are renumbered.
-fn shift_focus_after_removal(target: &mut Option<String>, prefix: &str, removed: usize) {
-    let Some((index, suffix)) = target
-        .as_deref()
-        .and_then(|som| som.strip_prefix(prefix)?.strip_prefix('[')?.split_once(']'))
-        .and_then(|(i, tail)| Some((i.parse::<usize>().ok()?, tail)))
-    else {
-        return;
-    };
-    if index == removed {
-        *target = None;
-    } else if index > removed {
-        *target = Some(format!("{prefix}[{}]{suffix}", index - 1));
+enum EventRequest {
+    Ready(Request),
+    Focus(String),
+    RemovedFocus,
+}
+
+impl EventRequest {
+    /// Keep focus on the same instance when deleting a row shifts layout addresses.
+    fn remove_row(&mut self, prefix: &str, removed: usize) {
+        let Self::Focus(som) = self else { return };
+        let Some((index, suffix)) = som
+            .strip_prefix(prefix)
+            .and_then(|path| path.strip_prefix('[')?.split_once(']'))
+            .and_then(|(index, suffix)| Some((index.parse::<usize>().ok()?, suffix)))
+        else {
+            return;
+        };
+        if index == removed {
+            *self = Self::RemovedFocus;
+        } else if index > removed {
+            *som = format!("{prefix}[{}]{suffix}", index - 1);
+        }
+    }
+
+    fn resolve(self, focus: impl FnOnce(&str) -> Option<Request>) -> Option<Request> {
+        match self {
+            Self::Ready(request) => Some(request),
+            Self::Focus(som) => focus(&som),
+            Self::RemovedFocus => None,
+        }
     }
 }
 
@@ -494,6 +518,25 @@ fn data_text(info: &FieldInfo) -> String {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RelayoutTiming {
+    Immediate,
+    Batch,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RelayoutDebt {
+    None,
+    Batched,
+    Capped,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LayoutReady {
+    Settled,
+    Pending,
+}
+
 /// Runs the scripts of one event (opening, a change, a click) against one document: what
 /// they change is kept in memory (data, field values, overrides) and written once, when the
 /// event ends or the form has to be laid out again.
@@ -505,15 +548,13 @@ struct Runner<'a, 'b> {
     runs: usize,
     skipped: usize,
     relayouts: usize,
-    relayouts_skipped: bool,
+    relayout_debt: RelayoutDebt,
     /// The form was laid out again since its layout:ready scripts last ran: they run once more
     /// when the event ends.
-    laid_out: bool,
+    layout_ready: LayoutReady,
     /// Lay the form out once, when the event ends, rather than after every script that changed
     /// its structure (opening: see [`on_open`]).
-    defer_relayout: bool,
-    /// A deferred layout is owed.
-    relayout_owed: bool,
+    relayout_timing: RelayoutTiming,
     dropped_output: usize,
     truncated_warned: bool,
     data: Option<xfa::DataNode>,
@@ -524,7 +565,7 @@ struct Runner<'a, 'b> {
     field_changes: std::collections::BTreeMap<String, Vec<String>>,
     by_som: Option<HashMap<String, String>>,
     objects_by_som: HashMap<String, craft_pdf::cos::ObjRef>,
-    focus_requests: Vec<(usize, Option<String>)>,
+    requests: Vec<EventRequest>,
     /// Widget names by the data node they bind to (built with `by_som`).
     by_path: Option<HashMap<xfa::DataPath, Vec<String>>>,
     fields: Option<HashMap<String, FieldInfo>>,
@@ -561,10 +602,9 @@ impl<'a, 'b> Runner<'a, 'b> {
             runs: 0,
             skipped: 0,
             relayouts: 0,
-            relayouts_skipped: false,
-            laid_out: false,
-            defer_relayout: false,
-            relayout_owed: false,
+            relayout_debt: RelayoutDebt::None,
+            layout_ready: LayoutReady::Settled,
+            relayout_timing: RelayoutTiming::Immediate,
             dropped_output: 0,
             truncated_warned: false,
             data,
@@ -574,7 +614,7 @@ impl<'a, 'b> Runner<'a, 'b> {
             field_changes: Default::default(),
             by_som: None,
             objects_by_som: HashMap::new(),
-            focus_requests: Vec::new(),
+            requests: Vec::new(),
             by_path: None,
             fields: None,
             cached: None,
@@ -813,8 +853,8 @@ impl<'a, 'b> Runner<'a, 'b> {
     /// Lay the form out again and give the new widgets their appearances.
     fn relayout(&mut self) -> Result<(), String> {
         if self.relayouts >= MAX_RELAYOUTS_PER_EVENT {
-            if !self.relayouts_skipped {
-                self.relayouts_skipped = true;
+            if self.relayout_debt != RelayoutDebt::Capped {
+                self.relayout_debt = RelayoutDebt::Capped;
                 self.error(format!(
                     "The form's scripts asked to lay it out again more than {MAX_RELAYOUTS_PER_EVENT} times; the form is laid out once more when they finish"
                 ));
@@ -822,7 +862,7 @@ impl<'a, 'b> Runner<'a, 'b> {
             return Ok(());
         }
         self.relayouts += 1;
-        self.laid_out = true;
+        self.layout_ready = LayoutReady::Pending;
         self.flush()?;
         // Set before the layout: one that fails part way may already have replaced fields.
         self.run.relaid = true;
@@ -944,7 +984,7 @@ impl<'a, 'b> Runner<'a, 'b> {
             }
         }
         // Resets in a row, applied together when the run of them ends.
-        let mut pending_reset: Option<ResetRun> = None;
+        let mut pending_reset = ResetRun::default();
         for (at, e) in effects.iter().enumerate() {
             // Only a click script may print, save, open links or move the focus (not the
             // calculations a click sets off, nor anything run on open or on a change).
@@ -991,8 +1031,8 @@ impl<'a, 'b> Runner<'a, 'b> {
                         // SOM indexes after the removed instance shift down. A focus on
                         // the deleted instance itself must never reach its replacement.
                         if let Some((prefix, removed)) = indexed_som_tail(som) {
-                            for (_, target) in &mut self.focus_requests {
-                                shift_focus_after_removal(target, prefix, removed);
+                            for request in &mut self.requests {
+                                request.remove_row(prefix, removed);
                             }
                         }
                         let mut path = parent;
@@ -1006,28 +1046,30 @@ impl<'a, 'b> Runner<'a, 'b> {
                 XfaEffect::ResetData(names) => {
                     // A script resetting several subforms in a row (`resetData` once for each)
                     // resets them together: the same fields end up at their defaults.
-                    pending_reset.get_or_insert_with(ResetRun::default).add(names);
+                    pending_reset.add(names);
                     let next_is_reset = effects.get(at.saturating_add(1)).is_some_and(|e| matches!(e, XfaEffect::ResetData(_)));
-                    if !next_is_reset && let Some(run) = pending_reset.take() {
-                        self.reset(run.names())?;
+                    if !next_is_reset {
+                        let batch = std::mem::take(&mut pending_reset);
+                        if let Some(targets) = batch.names() {
+                            self.reset(targets)?;
+                        }
                     }
                 }
-                XfaEffect::Print => self.run.out.requests.push(Request::Print),
-                XfaEffect::SaveAs => self.run.out.requests.push(Request::SaveAs),
-                XfaEffect::LaunchUrl(u) => self.run.out.requests.push(Request::LaunchUrl(u.clone())),
-                XfaEffect::OpenAttachment { name, open } => self.run.out.requests.push(Request::OpenAttachment { name: name.clone(), open: *open }),
-                XfaEffect::ShowPanel(p) => self.run.out.requests.push(Request::ShowPanel(*p)),
-                XfaEffect::SetFocus(som) => {
-                    self.focus_requests.push((self.run.out.requests.len(), Some(som.clone())));
-                    self.run.out.requests.push(Request::Focus(String::new()));
+                XfaEffect::Print => self.requests.push(EventRequest::Ready(Request::Print)),
+                XfaEffect::SaveAs => self.requests.push(EventRequest::Ready(Request::SaveAs)),
+                XfaEffect::LaunchUrl(u) => self.requests.push(EventRequest::Ready(Request::LaunchUrl(u.clone()))),
+                XfaEffect::OpenAttachment { name, open } => {
+                    self.requests.push(EventRequest::Ready(Request::OpenAttachment { name: name.clone(), open: *open }))
                 }
-                XfaEffect::Beep => self.run.out.requests.push(Request::Beep),
+                XfaEffect::ShowPanel(p) => self.requests.push(EventRequest::Ready(Request::ShowPanel(*p))),
+                XfaEffect::SetFocus(som) => self.requests.push(EventRequest::Focus(som.clone())),
+                XfaEffect::Beep => self.requests.push(EventRequest::Ready(Request::Beep)),
                 XfaEffect::Highlight(on) => {
                     self.run.highlight = *on;
                     // The session's scripts read the setting it started with: the next script
                     // gets a session that reads the new one.
                     self.session = None;
-                    self.run.out.requests.push(Request::Highlight(*on));
+                    self.requests.push(EventRequest::Ready(Request::Highlight(*on)));
                 }
                 XfaEffect::Recalculate => {}
                 XfaEffect::Relayout => relayout = true,
@@ -1097,10 +1139,9 @@ impl<'a, 'b> Runner<'a, 'b> {
             self.error(format!("{} ({}): {e}", ev.som, ev.activity));
         }
         if self.apply_effects(ev, &o.effects)? {
-            if self.defer_relayout {
-                self.relayout_owed = true;
-            } else {
-                self.relayout()?;
+            match self.relayout_timing {
+                RelayoutTiming::Batch => self.relayout_debt = RelayoutDebt::Batched,
+                RelayoutTiming::Immediate => self.relayout()?,
             }
         }
         Ok(Some(o))
@@ -1156,7 +1197,7 @@ impl<'a, 'b> Runner<'a, 'b> {
     /// layout gave each page: the value a script writes to it is dropped (one value would put the
     /// same number on every page).
     fn layout_ready(&mut self) -> Result<(), String> {
-        self.laid_out = false;
+        self.layout_ready = LayoutReady::Settled;
         let (ready, numbered) = {
             let live = self.live();
             let ready: Vec<ScriptEvent> = live.events.iter().filter(|e| e.activity == "layoutReady").cloned().collect();
@@ -1177,10 +1218,9 @@ impl<'a, 'b> Runner<'a, 'b> {
 
     /// Lay the form out once more if a capped relayout is owed.
     fn owed_relayout(&mut self) -> Result<(), String> {
-        if self.relayouts_skipped || self.relayout_owed || self.embedded_changed {
+        if self.relayout_debt != RelayoutDebt::None || self.embedded_changed {
             self.relayouts = 0;
-            self.relayouts_skipped = false;
-            self.relayout_owed = false;
+            self.relayout_debt = RelayoutDebt::None;
             self.relayout()?;
         }
         Ok(())
@@ -1193,21 +1233,23 @@ impl<'a, 'b> Runner<'a, 'b> {
         #[cfg(test)]
         self.check_live();
         self.owed_relayout()?;
-        if self.laid_out {
+        if self.layout_ready == LayoutReady::Pending {
             self.layout_ready()?;
             self.owed_relayout()?;
         }
         self.flush()?;
-        if !self.focus_requests.is_empty() {
+        if self.requests.iter().any(|request| matches!(request, EventRequest::Focus(_))) {
             self.by_som();
-            for (index, som) in self.focus_requests.into_iter().rev() {
-                if let Some((name, object)) = som.as_ref().and_then(|som| self.by_som.as_ref()?.get(som).zip(self.objects_by_som.get(som))) {
-                    self.run.out.requests[index] = Request::FocusField { name: name.clone(), object_id: crate::js::field_object_id(*object) };
-                } else {
-                    self.run.out.requests.remove(index);
-                }
-            }
         }
+        let names = self.by_som.as_ref();
+        let objects = &self.objects_by_som;
+        self.run.out.requests.extend(self.requests.drain(..).filter_map(|request| {
+            request.resolve(|som| {
+                let name = names?.get(som)?;
+                let object = objects.get(som)?;
+                Some(Request::FocusField { name: name.clone(), object_id: crate::js::field_object_id(*object) })
+            })
+        }));
         self.session = None;
         if self.skipped > 0 {
             let why = if self.run.ran_away {
@@ -1223,6 +1265,13 @@ impl<'a, 'b> Runner<'a, 'b> {
             self.run.out.errors.push(format!("The form's scripts produced too much output; {} more messages were left out", self.dropped_output));
         }
         Ok(self.changes)
+    }
+}
+
+impl Drop for Runner<'_, '_> {
+    fn drop(&mut self) {
+        // Immediate effects were already accepted. Focus requires a completed layout.
+        self.run.out.requests.extend(self.requests.drain(..).filter_map(|request| request.resolve(|_| None)));
     }
 }
 
@@ -1377,7 +1426,7 @@ pub(crate) fn on_open(doc: &mut craft_pdf::cos::Document, tpl: &Template, run: &
     // after every script that hides a subform spent the time limit on the first few, and the
     // form was kept half initialized: a page its initialize scripts hide stayed open to typing
     // until the next opening hid it and reset its data.
-    r.defer_relayout = true;
+    r.relayout_timing = RelayoutTiming::Batch;
     let initialize = children_first(r.events_named("initialize"));
     for ev in &initialize {
         r.run(ev, "")?;
@@ -1393,7 +1442,7 @@ pub(crate) fn on_open(doc: &mut craft_pdf::cos::Document, tpl: &Template, run: &
     }
     // Lay the form out once for what the scripts so far changed, then the layout:ready scripts
     // see the new pages.
-    r.defer_relayout = false;
+    r.relayout_timing = RelayoutTiming::Immediate;
     r.owed_relayout()?;
     r.layout_ready()?;
     for ev in &r.events_named("docReady") {
@@ -1665,15 +1714,15 @@ mod tests {
         let mut run = ResetRun::default();
         run.add(&v(&["a", "b", "a"]));
         run.add(&v(&["c", "b"]));
-        assert_eq!(run.names(), v(&["a", "b", "c"]).as_slice());
+        assert_eq!(run.names(), Some(v(&["a", "b", "c"]).as_slice()));
         run.add(&[]);
-        assert!(run.names().is_empty());
+        assert!(run.names().unwrap().is_empty());
         run.add(&v(&["d"]));
-        assert!(run.names().is_empty(), "still the whole form");
+        assert!(run.names().unwrap().is_empty(), "still the whole form");
         let mut first = ResetRun::default();
         first.add(&[]);
         first.add(&v(&["a"]));
-        assert!(first.names().is_empty());
+        assert!(first.names().unwrap().is_empty());
     }
 
     /// Adding a name to a run costs the same however many it holds: two runs of 60,000
@@ -1687,7 +1736,7 @@ mod tests {
         let mut run = ResetRun::default();
         run.add(&a);
         run.add(&b);
-        assert_eq!(run.names().len(), 120_000);
+        assert_eq!(run.names().unwrap().len(), 120_000);
         assert!(started.elapsed() < std::time::Duration::from_secs(2), "took {:?}", started.elapsed());
     }
 
@@ -1722,11 +1771,38 @@ mod tests {
             ("form[0].row[1].amount[0]", None),
             ("form[0].row[2].amount[0]", Some("form[0].row[1].amount[0]")),
         ] {
-            let mut target = Some(before.to_owned());
-            shift_focus_after_removal(&mut target, prefix, index);
+            let mut request = EventRequest::Focus(before.to_owned());
+            request.remove_row(prefix, index);
+            let target = match request {
+                EventRequest::Focus(target) => Some(target),
+                EventRequest::RemovedFocus => None,
+                EventRequest::Ready(_) => panic!("focus became a ready request"),
+            };
             assert_eq!(target.as_deref(), after);
         }
         assert!(indexed_som_tail("form[0].row[bad]").is_none());
+    }
+
+    #[test]
+    fn queued_requests_preserve_order_around_removed_focus() {
+        let mut requests = [
+            EventRequest::Ready(Request::Beep),
+            EventRequest::Focus("form[0].row[0].amount[0]".into()),
+            EventRequest::Ready(Request::Print),
+            EventRequest::Focus("form[0].row[1].amount[0]".into()),
+            EventRequest::Ready(Request::SaveAs),
+            EventRequest::Focus("form[0].missing[0]".into()),
+        ];
+        for request in &mut requests {
+            request.remove_row("form[0].row", 0);
+        }
+        let requests: Vec<_> = requests
+            .into_iter()
+            .filter_map(|request| {
+                request.resolve(|som| (som == "form[0].row[0].amount[0]").then(|| Request::FocusField { name: "amount".into(), object_id: 7 }))
+            })
+            .collect();
+        assert_eq!(requests, [Request::Beep, Request::Print, Request::FocusField { name: "amount".into(), object_id: 7 }, Request::SaveAs]);
     }
 
     #[test]

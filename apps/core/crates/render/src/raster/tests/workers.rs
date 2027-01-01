@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::raster::pool::ParserAcquisition;
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
@@ -13,16 +15,15 @@ fn shared_parser_is_lazy_and_initializes_once_under_contention() {
             let (parser, loads, barrier) = (parser.clone(), loads.clone(), barrier.clone());
             std::thread::spawn(move || {
                 barrier.wait();
-                parser
-                    .acquire(
-                        || {
-                            loads.fetch_add(1, Ordering::Relaxed);
-                            Pdf::new(ONE_PAGE.to_vec()).ok()
-                        },
-                        || false,
-                    )
-                    .unwrap()
-                    .unwrap()
+                let result = parser.acquire(
+                    || {
+                        loads.fetch_add(1, Ordering::Relaxed);
+                        Pdf::new(ONE_PAGE.to_vec()).ok()
+                    },
+                    || false,
+                );
+                let ParserAcquisition::Shared(pdf) = result else { panic!("expected the shared parser") };
+                pdf
             })
         })
         .collect();
@@ -43,18 +44,16 @@ fn initializer_panic_publishes_one_failure_and_wakes_waiters() {
             let (parser, loads, barrier) = (parser.clone(), loads.clone(), barrier.clone());
             std::thread::spawn(move || {
                 barrier.wait();
-                assert!(
-                    parser
-                        .acquire(
-                            || {
-                                loads.fetch_add(1, Ordering::Relaxed);
-                                panic!("injected parser panic");
-                            },
-                            || false
-                        )
-                        .unwrap()
-                        .is_none()
-                );
+                assert!(matches!(
+                    parser.acquire(
+                        || {
+                            loads.fetch_add(1, Ordering::Relaxed);
+                            panic!("injected parser panic");
+                        },
+                        || false
+                    ),
+                    ParserAcquisition::Failed
+                ));
             })
         })
         .collect();
@@ -62,7 +61,7 @@ fn initializer_panic_publishes_one_failure_and_wakes_waiters() {
         job.join().unwrap();
     }
     assert_eq!(loads.load(Ordering::Relaxed), 1);
-    assert!(parser.acquire(|| panic!("must not retry"), || false).unwrap().is_none());
+    assert!(matches!(parser.acquire(|| panic!("must not retry"), || false), ParserAcquisition::Failed));
 }
 
 /// The waits here only guard against a hang; they don't time anything. The initializer is
@@ -109,7 +108,7 @@ fn waiting_worker_can_cancel_before_initializer_returns() {
                     cancelled.load(Ordering::Acquire)
                 },
             );
-            done_tx.send(result.unwrap().is_none()).unwrap();
+            done_tx.send(matches!(result, ParserAcquisition::Cancelled)).unwrap();
         })
     };
     let deadline = std::time::Instant::now() + HANG_GUARD;
@@ -121,7 +120,7 @@ fn waiting_worker_can_cancel_before_initializer_returns() {
     assert!(done_rx.recv_timeout(HANG_GUARD).expect("the waiter cancels while the initializer is held"));
     waiter.join().unwrap();
     release_tx.send(()).unwrap();
-    assert!(initializer.join().unwrap().unwrap().is_some());
+    assert!(matches!(initializer.join().unwrap(), ParserAcquisition::Shared(_)));
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -260,7 +259,7 @@ fn a_slow_parse_is_not_a_timeout_and_its_pages_render() {
         }
         if !private {
             assert_eq!(pool.shared.parses.load(Ordering::Relaxed), 1, "one shared parse");
-            assert!(matches!(*lock(&pool.shared.parser.state), ParserState::Ready(Some(_))));
+            assert!(matches!(*lock(&pool.shared.parser.state), ParserState::Ready(_)));
         }
     }
 }
@@ -467,7 +466,7 @@ fn a_request_cancelled_while_waiting_for_the_parse_leaves_its_worker_usable() {
     let c = RenderRequest { page: 1, scale: 0.5, tag: 302, ..Default::default() };
     pool.set_queue(vec![a, c]);
     let started = Instant::now();
-    while lock(&pool.shared.busy).iter().flatten().count() < 2 {
+    while lock(&pool.shared.workers).iter().filter_map(|slot| slot.active()).count() < 2 {
         assert!(started.elapsed() < Duration::from_secs(2), "both requests never started");
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -517,7 +516,7 @@ fn re_sent_queues_render_each_page_once() {
     let mut got = vec![0; pages];
     let mut last = Vec::new();
     let t = std::time::Instant::now();
-    while got.contains(&0) || lock(&pool.shared.busy).iter().any(Option::is_some) {
+    while got.contains(&0) || lock(&pool.shared.workers).iter().any(|slot| slot.active().is_some()) {
         assert!(t.elapsed() < std::time::Duration::from_secs(30), "rendered so far: {got:?}");
         while let Some(p) = pool.try_recv() {
             assert!(p.error.is_none(), "{:?}", p.error);
@@ -603,7 +602,7 @@ endstream endobj
 trailer << /Root 1 0 R >>
 %%EOF";
     let pool = RenderPool::new(Arc::new(ONE_PAGE.to_vec()), 1, RenderConfig::default());
-    let flag = lock(&pool.shared.stop).first().cloned().expect("one worker");
+    let flag = lock(&pool.shared.workers).first().map(|slot| slot.stop.clone()).expect("one worker");
     let settings = worker_settings(&pool.config, &flag);
     assert!(settings.cancelled.as_ref().is_some_and(|c| Arc::ptr_eq(c, &flag)));
     let shapes = Pdf::new(Arc::new(ONE_PAGE.to_vec())).expect("parses");

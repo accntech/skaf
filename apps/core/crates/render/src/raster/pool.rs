@@ -11,23 +11,70 @@ pub const STUCK_AFTER: std::time::Duration = std::time::Duration::from_secs(20);
 
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum BusyStage {
-    /// Parsing the document, shared or private. Not timed: a huge or damaged file is slow to
-    /// open, not stuck, and giving up on it would fail every page of the pool. (Parsing has
-    /// its own limits.) Rendering is timed from the moment parsing ends.
-    Parsing,
-    SharedRender,
+enum ParserOwnership {
+    Shared,
     Private,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-#[derive(Clone)]
+enum WorkerDocument {
+    Shared(Arc<Pdf>),
+    Private(Option<Arc<Pdf>>),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl WorkerDocument {
+    fn ownership(&self) -> ParserOwnership {
+        match self {
+            Self::Shared(_) => ParserOwnership::Shared,
+            Self::Private(_) => ParserOwnership::Private,
+        }
+    }
+
+    fn pdf(&self) -> Option<&Pdf> {
+        match self {
+            Self::Shared(pdf) => Some(pdf),
+            Self::Private(pdf) => pdf.as_deref(),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+enum BusyStage {
+    /// Parsing is untimed by the watchdog; parsing has its own limits.
+    Parsing,
+    Rendering {
+        parser: ParserOwnership,
+        since: std::time::Instant,
+    },
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) struct Busy {
     pub(super) request: RenderRequest,
-    since: std::time::Instant,
     stage: BusyStage,
     pub(super) cancelled: Arc<AtomicBool>,
     valid: Arc<AtomicBool>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+enum WorkerState {
+    Idle,
+    Busy(Busy),
+    Retired,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) struct WorkerSlot {
+    state: WorkerState,
+    /// The worker stops at its next cooperative cancellation boundary.
+    pub(super) stop: Arc<AtomicBool>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct TimedOut {
+    request: RenderRequest,
+    parser: ParserOwnership,
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -61,17 +108,12 @@ pub(super) struct ParseGate {
 pub(super) struct Shared {
     /// Desired requests, active jobs and bounded completed results share one deduplication key.
     pub(super) queue: Arc<WorkQueue>,
-    /// Per worker id: the request it is rendering and since when.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) busy: Mutex<Vec<Option<Busy>>>,
+    pub(super) workers: Mutex<Vec<WorkerSlot>>,
     /// Exact requests the watchdog gave up on: answered with an error at once, so a pathological
     /// request cannot trap every worker in turn while other scales, tiles, or generations remain usable.
     pub(super) stuck: Mutex<std::collections::HashSet<RequestFailureKey>>,
     stats: AtomicRenderStats,
-    /// Per worker id: set to stop that worker's render at its next content operator once nobody
-    /// can receive its answer (the pool was dropped, or the watchdog gave up on the render).
-    /// Lock `busy` first when holding both.
-    pub(super) stop: Mutex<Vec<Arc<std::sync::atomic::AtomicBool>>>,
     /// Test hook: hold one worker at the render boundary until the test releases it.
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(super) render_gates: Mutex<Vec<RenderGate>>,
@@ -107,11 +149,21 @@ pub(super) enum ParserState {
     #[default]
     Empty,
     Loading,
-    Ready(Option<Arc<Pdf>>),
+    Ready(Arc<Pdf>),
+    /// Initialization completed without a usable PDF.
+    Rejected,
     /// A page failed after initialization: isolate subsequent work per worker.
     Private,
     /// Retired before it became ready (defensive: parsing is not timed, and only a shared
     /// render retires the parser). Retrying it on every worker cannot help.
+    Failed,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) enum ParserAcquisition {
+    Shared(Arc<Pdf>),
+    UsePrivate,
+    Cancelled,
     Failed,
 }
 
@@ -168,37 +220,87 @@ impl Busy {
         self.valid.store(false, Ordering::Release);
         self.cancelled.store(true, Ordering::Release);
     }
-    fn new(request: RenderRequest, stage: BusyStage) -> Self {
-        Self { request, stage, since: std::time::Instant::now(), cancelled: Arc::new(AtomicBool::default()), valid: Arc::new(AtomicBool::new(true)) }
+    fn new(request: RenderRequest, parser: Option<ParserOwnership>) -> Self {
+        let stage = parser.map_or(BusyStage::Parsing, |parser| BusyStage::Rendering { parser, since: std::time::Instant::now() });
+        Self { request, stage, cancelled: Arc::new(AtomicBool::default()), valid: Arc::new(AtomicBool::new(true)) }
+    }
+
+    fn begin_render(&mut self, parser: ParserOwnership) {
+        if !matches!(self.stage, BusyStage::Rendering { parser: current, .. } if current == parser) {
+            self.stage = BusyStage::Rendering { parser, since: std::time::Instant::now() };
+        }
+    }
+
+    fn timed_out(&self, timeout: Duration) -> Option<TimedOut> {
+        match self.stage {
+            BusyStage::Rendering { parser, since } if since.elapsed() > timeout => Some(TimedOut { request: self.request, parser }),
+            BusyStage::Parsing | BusyStage::Rendering { .. } => None,
+        }
     }
 }
+
 #[cfg(not(target_arch = "wasm32"))]
-impl Shared {
-    fn complete(&self, id: usize) -> bool {
-        lock(&self.busy).get_mut(id).and_then(Option::take).is_some()
-    }
-    fn transition(&self, id: usize, stage: BusyStage) -> bool {
-        let mut slots = lock(&self.busy);
-        let Some(job) = slots.get_mut(id).and_then(Option::as_mut) else { return false };
-        if job.stage != stage {
-            job.since = std::time::Instant::now();
-            job.stage = stage;
+impl WorkerSlot {
+    pub(super) fn active(&self) -> Option<&Busy> {
+        match &self.state {
+            WorkerState::Busy(job) => Some(job),
+            WorkerState::Idle | WorkerState::Retired => None,
         }
+    }
+
+    fn start(&mut self, job: Busy) -> bool {
+        if !matches!(self.state, WorkerState::Idle) {
+            return false;
+        }
+        self.state = WorkerState::Busy(job);
         true
     }
-    fn overdue(&self, timeout: Duration) -> Vec<Busy> {
-        let mut slots = lock(&self.busy);
-        let stops = lock(&self.stop);
-        slots
-            .iter_mut()
-            .zip(stops.iter())
-            .filter_map(|(entry, stop)| {
-                let job = entry.take_if(|j| j.stage != BusyStage::Parsing && j.since.elapsed() > timeout)?;
-                job.cancel();
-                stop.store(true, Ordering::Release);
-                Some(job)
-            })
-            .collect()
+
+    fn complete(&mut self) -> bool {
+        if !matches!(self.state, WorkerState::Busy(_)) {
+            return false;
+        }
+        self.state = WorkerState::Idle;
+        true
+    }
+
+    fn begin_render(&mut self, parser: ParserOwnership) -> bool {
+        let WorkerState::Busy(job) = &mut self.state else { return false };
+        job.begin_render(parser);
+        true
+    }
+
+    fn retire_if_overdue(&mut self, timeout: Duration) -> Option<TimedOut> {
+        let job = self.active()?.timed_out(timeout)?;
+        self.retire();
+        Some(job)
+    }
+
+    fn retire(&mut self) {
+        if let Some(job) = self.active() {
+            job.cancel();
+        }
+        self.stop.store(true, Ordering::Release);
+        self.state = WorkerState::Retired;
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Shared {
+    fn start_job(&self, id: usize, job: Busy) -> bool {
+        lock(&self.workers).get_mut(id).is_some_and(|slot| slot.start(job))
+    }
+
+    fn complete(&self, id: usize) -> bool {
+        lock(&self.workers).get_mut(id).is_some_and(WorkerSlot::complete)
+    }
+
+    fn begin_render(&self, id: usize, parser: ParserOwnership) -> bool {
+        lock(&self.workers).get_mut(id).is_some_and(|slot| slot.begin_render(parser))
+    }
+
+    fn overdue(&self, timeout: Duration) -> Vec<TimedOut> {
+        lock(&self.workers).iter_mut().filter_map(|slot| slot.retire_if_overdue(timeout)).collect()
     }
 }
 #[cfg(not(target_arch = "wasm32"))]
@@ -209,7 +311,7 @@ impl Default for PoolParser {
 }
 #[cfg(not(target_arch = "wasm32"))]
 impl PoolParser {
-    pub(super) fn acquire(&self, load: impl FnOnce() -> Option<Pdf>, cancelled: impl Fn() -> bool) -> Option<Option<Arc<Pdf>>> {
+    pub(super) fn acquire(&self, load: impl FnOnce() -> Option<Pdf>, cancelled: impl Fn() -> bool) -> ParserAcquisition {
         use ParserState::*;
         let mut guard = lock(&self.state);
         while matches!(*guard, Loading) && !cancelled() {
@@ -217,24 +319,24 @@ impl PoolParser {
             guard = next;
         }
         if cancelled() {
-            return Some(None);
+            return ParserAcquisition::Cancelled;
         }
         match &*guard {
-            Ready(p) => return Some(p.clone()),
-            Private => return None,
-            Loading | Failed => return Some(None),
+            Ready(p) => return ParserAcquisition::Shared(p.clone()),
+            Private => return ParserAcquisition::UsePrivate,
+            Loading | Rejected | Failed => return ParserAcquisition::Failed,
             Empty => *guard = Loading,
         }
         drop(guard);
         let value = catch_unwind(AssertUnwindSafe(load)).ok().flatten().map(Arc::new);
         let mut guard = lock(&self.state);
         if matches!(*guard, Loading) {
-            *guard = Ready(value.clone());
+            *guard = value.map_or(Rejected, Ready);
         }
         let answer = match &*guard {
-            Private => None,
-            Ready(_) => Some(value),
-            _ => Some(None),
+            Private => ParserAcquisition::UsePrivate,
+            Ready(pdf) => ParserAcquisition::Shared(pdf.clone()),
+            _ => ParserAcquisition::Failed,
         };
         drop(guard);
         self.ready.notify_all();
@@ -243,7 +345,11 @@ impl PoolParser {
     pub(super) fn abandon(&self) {
         let mut state = lock(&self.state);
         self.valid.store(false, Ordering::Release);
-        let next = if matches!(*state, ParserState::Ready(_) | ParserState::Private) { ParserState::Private } else { ParserState::Failed };
+        let next = if matches!(*state, ParserState::Ready(_) | ParserState::Rejected | ParserState::Private) {
+            ParserState::Private
+        } else {
+            ParserState::Failed
+        };
         let old = std::mem::replace(&mut *state, next);
         drop(state);
         self.ready.notify_all();
@@ -310,7 +416,7 @@ impl RenderPool {
     }
     #[cfg(not(target_arch = "wasm32"))]
     fn start(&self) -> bool {
-        let mut slots = lock(&self.shared.busy);
+        let mut slots = lock(&self.shared.workers);
         let idx = slots.len();
         let stop = Arc::new(AtomicBool::default());
         let signal = stop.clone();
@@ -327,8 +433,7 @@ impl RenderPool {
                 return false;
             }
         };
-        slots.push(None);
-        lock(&self.shared.stop).push(stop);
+        slots.push(WorkerSlot { state: WorkerState::Idle, stop });
         lock(&self._workers).push(handle);
         lock(&self.wake).push(tx);
         true
@@ -360,7 +465,7 @@ impl RenderPool {
         let _old = self.results_tx.replace(requests);
         #[cfg(not(target_arch = "wasm32"))]
         if !_old.is_empty() {
-            for job in lock(&self.shared.busy).iter().flatten() {
+            for job in lock(&self.shared.workers).iter().filter_map(WorkerSlot::active) {
                 if _old.iter().any(|r| same_request(*r, job.request)) {
                     job.cancel();
                 }
@@ -403,7 +508,7 @@ impl RenderPool {
             self.shared.parser.abandon();
             for job in timed_out {
                 let r = job.request;
-                if job.stage == BusyStage::Private {
+                if job.parser == ParserOwnership::Private {
                     lock(&self.shared.stuck).insert(r.into());
                     let prefix = if r.kind == RequestKind::Text { "text extraction for page" } else { "page" };
                     let seconds = self.stuck_after.as_secs_f32().max(1.);
@@ -428,10 +533,7 @@ impl RenderPool {
 impl Drop for RenderPool {
     fn drop(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
-        lock(&self.shared.busy).iter().flatten().for_each(Busy::cancel);
-        for stop in lock(&self.shared.stop).iter() {
-            stop.store(true, Ordering::Release);
-        }
+        lock(&self.shared.workers).iter_mut().for_each(WorkerSlot::retire);
         lock(&self.wake).clear();
     }
 }
@@ -470,14 +572,13 @@ pub(super) fn worker(
         parse(&bytes, config.password.as_deref())
     };
     'generation: while !stop.load(Ordering::Acquire) {
-        let input = std::cell::OnceCell::<(Option<Arc<Pdf>>, bool)>::new();
+        let document = std::cell::OnceCell::<WorkerDocument>::new();
         let cache = RenderCache::new();
-        let mut stage = BusyStage::Parsing;
         loop {
             if stop.load(Ordering::Acquire) {
                 return;
             }
-            if stage == BusyStage::SharedRender && !shared.parser.valid.load(Ordering::Acquire) {
+            if document.get().map(WorkerDocument::ownership) == Some(ParserOwnership::Shared) && !shared.parser.valid.load(Ordering::Acquire) {
                 continue 'generation;
             }
             let Some(req) = shared.queue.pop() else {
@@ -504,13 +605,11 @@ pub(super) fn worker(
             }
             let start = Stopwatch::start();
             shared.stats.record_request(req);
-            let ticket = Busy::new(req, stage);
+            let ticket = Busy::new(req, document.get().map(WorkerDocument::ownership));
             let request_cancelled = ticket.cancelled.clone();
             let permit = ticket.valid.clone();
-            {
-                let mut slots = lock(&shared.busy);
-                let Some(slot) = slots.get_mut(id) else { return };
-                *slot = Some(ticket);
+            if !shared.start_job(id, ticket) {
+                return;
             }
             if shared.queue.cancel_obsolete(req) {
                 if !shared.complete(id) {
@@ -521,12 +620,12 @@ pub(super) fn worker(
             #[cfg(test)]
             lock(&shared.parser_stage_entries).push(req);
             let abort = || request_cancelled.load(Ordering::Acquire) || stop.load(Ordering::Acquire);
-            if input.get().is_none() {
+            if document.get().is_none() {
                 let parser = shared.parser.acquire(load, || abort() || matches!(wake.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected)));
-                let document = match parser {
-                    Some(Some(pdf)) => (Some(pdf), true),
-                    None if !abort() => (load().map(Arc::new), false),
-                    _ => (None, false),
+                let prepared = match parser {
+                    ParserAcquisition::Shared(pdf) => WorkerDocument::Shared(pdf),
+                    ParserAcquisition::UsePrivate if !abort() => WorkerDocument::Private(load().map(Arc::new)),
+                    _ => WorkerDocument::Private(None),
                 };
                 if abort() {
                     if !shared.complete(id) {
@@ -535,14 +634,15 @@ pub(super) fn worker(
                     shared.queue.retry(req);
                     continue;
                 }
-                let _ = input.set(document);
+                let _ = document.set(prepared);
             }
-            let Some((pdf, shared_generation)) = input.get() else { return };
-            stage = if *shared_generation { BusyStage::SharedRender } else { BusyStage::Private };
-            if !shared.transition(id, stage) {
+            let Some(loaded) = document.get() else { return };
+            let ownership = loaded.ownership();
+            let shared_generation = ownership == ParserOwnership::Shared;
+            if !shared.begin_render(id, ownership) {
                 return;
             }
-            if abort() || (*shared_generation && !shared.parser.valid.load(Ordering::Acquire)) {
+            if abort() || (shared_generation && !shared.parser.valid.load(Ordering::Acquire)) {
                 if !shared.complete(id) {
                     return;
                 }
@@ -553,7 +653,7 @@ pub(super) fn worker(
             {
                 shared.render_started.fetch_add(1, Ordering::Relaxed);
                 let shared_delay = *lock(&shared.shared_render_delay);
-                if *shared_generation && let Some(delay) = shared_delay {
+                if shared_generation && let Some(delay) = shared_delay {
                     std::thread::sleep(delay);
                 }
                 // Copy out first: a guard held in the `if let` would block the other workers.
@@ -572,7 +672,7 @@ pub(super) fn worker(
                 .iter()
                 .find(|gate| {
                     gate.page == req.page
-                        && gate.shared_generation == *shared_generation
+                        && gate.shared_generation == shared_generation
                         && gate.claimed.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_ok()
                 })
                 .cloned();
@@ -590,7 +690,7 @@ pub(super) fn worker(
                     panic!("injected page panic");
                 }
 
-                let data = pdf.as_ref().ok_or_else(|| ("the document could not be parsed".into(), false))?;
+                let data = loaded.pdf().ok_or_else(|| ("the document could not be parsed".into(), false))?;
                 render_page(data, &cache, &settings, &config, req)
             };
             let result = match catch_unwind(AssertUnwindSafe(run)) {
@@ -609,13 +709,13 @@ pub(super) fn worker(
             if crashed {
                 shared.parser.abandon();
                 lock(&shared.stuck).insert(req.into());
-            } else if *shared_generation {
+            } else if shared_generation {
                 tokens.push(shared.parser.valid.clone());
             }
             let image = finish(req, start, result, take_warnings(&warnings));
-            if crashed || (*shared_generation && !shared.parser.valid.load(Ordering::Acquire)) {
+            if crashed || (shared_generation && !shared.parser.valid.load(Ordering::Acquire)) {
                 drop(cache);
-                drop(input);
+                drop(document);
                 if out.send_valid_with_tokens(image, tokens).is_err() {
                     return;
                 }

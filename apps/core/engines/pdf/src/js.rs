@@ -1796,7 +1796,7 @@ const XFA_CLICK_STACK: usize = 8 << 20;
 
 /// An XFA button click's edit, once its worker has run it ([`Session::start_javascript_target`]).
 #[cfg(not(target_arch = "wasm32"))]
-type XfaClick = std::sync::Arc<std::sync::Mutex<Option<(crate::session::BegunEdit, Result<(), EditError>)>>>;
+type XfaClick = std::sync::Arc<std::sync::Mutex<Option<crate::session::CheckedEdit>>>;
 
 /// A failed link action commits nothing: its field changes, requests and layer changes are
 /// dropped (the realm put its timers back), its alerts, console lines and error kept (#2081).
@@ -1908,23 +1908,35 @@ pub fn resolve_javascript_document_path(source: Option<&std::path::Path>, raw: &
 #[cfg(not(target_arch = "wasm32"))]
 pub struct PendingScript {
     pub id: DocId,
-    /// A link action's: a failed one commits nothing.
-    link: bool,
     generation: u64,
     runtime: Runtime,
-    states: std::sync::Arc<Vec<js::FieldState>>,
-    /// Whether the script may add or show pages from templates ([`may_change_pages`]).
-    may_change_pages: bool,
     pub receiver: std::sync::mpsc::Receiver<js::interaction::InteractiveEvent>,
-    /// An XFA button click: its edit, filled in by its worker before it completes.
-    xfa: Option<XfaClick>,
+    kind: PendingScriptKind,
+}
+#[cfg(not(target_arch = "wasm32"))]
+enum PendingScriptKind {
+    Realm {
+        invocation: RealmInvocation,
+        states: std::sync::Arc<Vec<js::FieldState>>,
+        /// Whether the script may add or show pages from templates ([`may_change_pages`]).
+        may_change_pages: bool,
+    },
+    /// The worker stages its edit before sending completion.
+    Xfa(XfaClick),
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RealmInvocation {
+    ConsoleOrField,
+    /// A failed link action commits nothing.
+    Link,
 }
 #[cfg(not(target_arch = "wasm32"))]
 impl PendingScript {
     /// Whether this is an XFA button's click ([`Session::start_javascript_target`]). It reads
     /// no view state (zoom, page) the way an AcroForm script does, and its own limits bound it.
     pub fn is_xfa(&self) -> bool {
-        self.xfa.is_some()
+        matches!(self.kind, PendingScriptKind::Xfa(_))
     }
 }
 #[cfg(not(target_arch = "wasm32"))]
@@ -1975,13 +1987,10 @@ impl Session {
         let may_change_pages = may_change_pages(target, &fields);
         Ok(PendingScript {
             id,
-            link: false,
             generation: doc.generation,
             runtime: doc.js_runtime.clone(),
-            states,
-            may_change_pages,
             receiver,
-            xfa: None,
+            kind: PendingScriptKind::Realm { invocation: RealmInvocation::ConsoleOrField, states, may_change_pages },
         })
     }
 
@@ -2001,17 +2010,14 @@ impl Session {
         let click: XfaClick = Default::default();
         let pending = PendingScript {
             id,
-            link: false,
             generation: doc.generation,
             runtime: doc.js_runtime.clone(),
-            states: Default::default(),
             // Its edit is kept as an undo step of its own (`finish_javascript`), never applied as a
             // script outcome, so it adds no pages from templates.
-            may_change_pages: false,
             receiver,
-            xfa: Some(click.clone()),
+            kind: PendingScriptKind::Xfa(click.clone()),
         };
-        let Some(mut begun) = begun else {
+        let Some(begun) = begun else {
             // Nothing to run: done at once.
             let _ = prompts.send(InteractiveEvent::Complete(Outcome::default()));
             return Ok(pending);
@@ -2021,12 +2027,12 @@ impl Session {
             .name("skaf-xfa-click".into())
             .stack_size(XFA_CLICK_STACK)
             .spawn(move || {
-                let checked = crate::session::run_checked_edit(&mut begun.next, &begun.edit, &mut begun.cx);
-                if begun.cx.xfa_ran_away {
+                let checked = begun.run();
+                if checked.xfa_ran_away() {
                     ran_away.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
                 // A poisoned lock only means a panic elsewhere while it was held: the slot is still ours.
-                *click.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((begun, checked));
+                *click.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(checked);
                 // The app may have stopped waiting: then nobody takes the click.
                 let _ = prompts.send(InteractiveEvent::Complete(Outcome::default()));
             })
@@ -2044,19 +2050,16 @@ impl Session {
         let may_change_pages = may_change_pages(None, &[]);
         Ok(PendingScript {
             id,
-            link: true,
             generation: doc.generation,
             runtime: doc.js_runtime.clone(),
-            states,
-            may_change_pages,
             receiver,
-            xfa: None,
+            kind: PendingScriptKind::Realm { invocation: RealmInvocation::Link, states, may_change_pages },
         })
     }
     /// Discard only the captured runtime, preserving a newer realm created by an intervening edit.
     pub fn discard_javascript(&mut self, p: &PendingScript) {
         // An XFA click's worker holds no realm: what it did is dropped with the pending script.
-        if p.xfa.is_some() {
+        if p.is_xfa() {
             return;
         }
         if let Some(doc) = self.docs.iter_mut().find(|d| d.id == p.id)
@@ -2068,7 +2071,7 @@ impl Session {
     /// Discard a timed-out invocation and retain the worker slot until its thread exits.
     pub fn timeout_javascript(&mut self, p: PendingScript) {
         // An XFA click's scripts are bounded on its worker; what it did is dropped.
-        if p.xfa.is_some() {
+        if p.is_xfa() {
             return;
         }
         if self.script_pending_current(&p)
@@ -2082,22 +2085,25 @@ impl Session {
 
     /// Apply a current worker result, or discard it and reset the realm when the document changed.
     pub fn finish_javascript(&mut self, p: PendingScript, mut out: Outcome) -> Result<Outcome, EditError> {
-        if let Some(click) = &p.xfa {
-            if !self.script_pending_current(&p) {
-                return Err(EditError::Invalid("document changed while the script was running".into()));
+        let (invocation, states, may_change_pages) = match &p.kind {
+            PendingScriptKind::Realm { invocation, states, may_change_pages } => (*invocation, states, *may_change_pages),
+            PendingScriptKind::Xfa(click) => {
+                if !self.script_pending_current(&p) {
+                    return Err(EditError::Invalid("document changed while the script was running".into()));
+                }
+                let ran = click.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+                let Some(checked) = ran else { return Ok(Outcome { rc: true, ..Default::default() }) };
+                let ran_away = checked.xfa_ran_away();
+                let ((), out) = self.with_own_js_output(p.id, |s| s.finish_edit(p.id, checked).map(|_| ()))?;
+                // Kept, a click that ran away turned the scripts off itself: not again. A flag another
+                // click set (one this commit makes stale) stays for the next edit.
+                if ran_away && let Some(d) = self.get(p.id) {
+                    d.xfa_ran_away.store(false, std::sync::atomic::Ordering::Relaxed);
+                }
+                return Ok(xfa_click_outcome(out));
             }
-            let ran = click.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
-            let Some((begun, checked)) = ran else { return Ok(Outcome { rc: true, ..Default::default() }) };
-            let ran_away = begun.cx.xfa_ran_away;
-            let ((), out) = self.with_own_js_output(p.id, |s| s.finish_edit(p.id, begun, checked).map(|_| ()))?;
-            // Kept, a click that ran away turned the scripts off itself: not again. A flag another
-            // click set (one this commit makes stale) stays for the next edit.
-            if ran_away && let Some(d) = self.get(p.id) {
-                d.xfa_ran_away.store(false, std::sync::atomic::Ordering::Relaxed);
-            }
-            return Ok(xfa_click_outcome(out));
-        }
-        if p.link {
+        };
+        if invocation == RealmInvocation::Link {
             drop_failed_link_effects(&mut out);
         }
         if !self.script_pending_current(&p) {
@@ -2105,11 +2111,11 @@ impl Session {
             return Err(EditError::Invalid("document changed while the script was running".into()));
         }
         p.runtime.lock().map_err(|_| EditError::Invalid("script runtime unavailable".into()))?.acknowledge_completion();
-        if p.link {
-            self.keep_read_only_link_requests(p.id, &p.states, &mut out);
+        if invocation == RealmInvocation::Link {
+            self.keep_read_only_link_requests(p.id, states, &mut out);
         }
         let discard = out.execution_refused && !out.realm_untouched;
-        let result = self.apply_script_outcome(p.id, &p.states, out, false, p.may_change_pages);
+        let result = self.apply_script_outcome(p.id, states, out, false, may_change_pages);
         if discard || result.is_err() {
             self.invalidate_javascript(p.id);
         }

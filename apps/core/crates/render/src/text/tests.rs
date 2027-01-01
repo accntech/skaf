@@ -181,7 +181,7 @@ fn replacement_text_is_charged_against_the_page_allowance() {
     for _ in 0..1000 {
         dev.begin_marked_content(b"Span", None);
         dev.actual_text(&text);
-        opened += usize::from(dev.actual.is_some());
+        opened += usize::from(dev.collecting_actual_text());
         dev.end_marked_content();
     }
     // Each is charged both kept copies; none may be opened beyond the allowance.

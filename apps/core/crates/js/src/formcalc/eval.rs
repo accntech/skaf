@@ -1,8 +1,8 @@
 use super::ast::{Expr, Stmt};
 use super::value::{Val, is_numeric_text, num_text};
 use super::{
-    CALLS_TOO_DEEP, Flow, Func, Interp, LIST_TOO_LONG, LOOPED_TOO_MUCH, MAX_LIST, Message, MessageButtons, MessageIcon, R, Rc, TOO_DEEP, XfaEffect,
-    child_named, clip, instances, reset_names, resolve_som,
+    CALLS_TOO_DEEP, Execution, Flow, Func, Interp, LIST_TOO_LONG, LOOPED_TOO_MUCH, MAX_LIST, Message, MessageButtons, MessageIcon, R, Rc, TOO_DEEP,
+    XfaEffect, child_named, clip, instances, reset_names, resolve_som,
 };
 
 impl Interp<'_> {
@@ -155,7 +155,9 @@ impl Interp<'_> {
         let r = self.block(&f.body);
         self.scopes.pop();
         let (signal, last) = r?;
-        self.exited |= matches!(signal, Flow::Exit);
+        if matches!(signal, Flow::Exit) && matches!(self.execution, Execution::Running) {
+            self.execution = Execution::ExitRequested;
+        }
         Ok(if let Flow::Return(result) = signal { result } else { last })
     }
 
@@ -271,7 +273,10 @@ impl Interp<'_> {
         let answer = self.h.message_box(Message { text, title, icon, buttons })?;
         #[cfg(not(target_arch = "wasm32"))]
         if crate::interaction::has_host() {
-            self.deadline = self.deadline.and_then(|until| until.checked_add(asked.elapsed()));
+            self.deadline = self.deadline.take().and_then(|mut deadline| {
+                deadline.at = deadline.at.checked_add(asked.elapsed())?;
+                Some(deadline)
+            });
         }
         Ok(Val::Num(answer.into()))
     }
@@ -381,7 +386,7 @@ impl Interp<'_> {
             if let Some(value) = value {
                 last = value;
             }
-            if self.exited {
+            if matches!(self.execution, Execution::ExitRequested) {
                 return Ok((Flow::Exit, last));
             }
         }

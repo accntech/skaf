@@ -279,44 +279,52 @@ fn links<'a>(names: impl Iterator<Item = &'a str>, reads: &[Vec<String>]) -> Vec
 /// Gabow's path-based SCC algorithm. `open` holds unassigned nodes and `roots` holds
 /// candidate roots. A back edge merges candidate roots after the target's discovery time.
 fn components(links: &[Vec<usize>]) -> Vec<usize> {
+    #[derive(Clone, Copy)]
+    enum Visit {
+        Unvisited,
+        Open(usize),
+        Assigned(usize),
+    }
+
     let size = links.len();
-    let mut discovered = vec![None; size];
-    let mut assigned = vec![usize::MAX; size];
+    let mut visits = vec![Visit::Unvisited; size];
     let mut open = Vec::new();
     let mut roots = Vec::new();
     let mut stack = Vec::new();
     let mut sequence = 0usize;
     let mut group = 0usize;
-    let discover = |node, sequence: &mut usize, discovered: &mut [Option<usize>], open: &mut Vec<usize>, roots: &mut Vec<usize>| {
-        discovered[node] = Some(*sequence);
+    let discover = |node, sequence: &mut usize, visits: &mut [Visit], open: &mut Vec<usize>, roots: &mut Vec<usize>| {
+        visits[node] = Visit::Open(*sequence);
         *sequence += 1;
         open.push(node);
         roots.push(node);
     };
     for start in 0..size {
-        if discovered[start].is_some() {
+        if !matches!(visits[start], Visit::Unvisited) {
             continue;
         }
-        discover(start, &mut sequence, &mut discovered, &mut open, &mut roots);
+        discover(start, &mut sequence, &mut visits, &mut open, &mut roots);
         stack.push((start, links[start].iter()));
         while let Some((node, edges)) = stack.last_mut() {
             if let Some(&target) = edges.next() {
-                if let Some(index) = discovered[target] {
-                    if assigned[target] == usize::MAX {
-                        while roots.last().and_then(|root| discovered[*root]).is_some_and(|root| root > index) {
+                match visits[target] {
+                    Visit::Unvisited => {
+                        discover(target, &mut sequence, &mut visits, &mut open, &mut roots);
+                        stack.push((target, links[target].iter()));
+                    }
+                    Visit::Open(index) => {
+                        while roots.last().is_some_and(|root| matches!(visits[*root], Visit::Open(order) if order > index)) {
                             roots.pop();
                         }
                     }
-                } else {
-                    discover(target, &mut sequence, &mut discovered, &mut open, &mut roots);
-                    stack.push((target, links[target].iter()));
+                    Visit::Assigned(_) => {}
                 }
                 continue;
             }
             if roots.last() == Some(node) {
                 roots.pop();
                 while let Some(member) = open.pop() {
-                    assigned[member] = group;
+                    visits[member] = Visit::Assigned(group);
                     if member == *node {
                         break;
                     }
@@ -326,7 +334,13 @@ fn components(links: &[Vec<usize>]) -> Vec<usize> {
             stack.pop();
         }
     }
-    assigned
+    visits
+        .into_iter()
+        .map(|visit| {
+            let Visit::Assigned(group) = visit else { unreachable!("completed graph walk leaves no unassigned nodes") };
+            group
+        })
+        .collect()
 }
 
 /// Fix order visits ready fields in their current order. Build the reverse edges in contiguous

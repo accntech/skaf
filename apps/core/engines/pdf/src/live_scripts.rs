@@ -4,6 +4,7 @@
 //! Everything runs in the document's script realm (#5699), shared with its buttons.
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, Weak};
 
 use js::{Outcome, Request};
 
@@ -24,16 +25,70 @@ struct Due {
     at: f64,
 }
 
+#[derive(Default)]
+enum TimerSchedule {
+    #[default]
+    Idle,
+    Bound {
+        realm: Weak<Mutex<js::session::ScriptSession>>,
+        timers: Vec<Due>,
+    },
+}
+
+impl TimerSchedule {
+    fn for_realm(&mut self, runtime: &Runtime) -> Option<&mut Vec<Due>> {
+        if let Self::Bound { realm, .. } = self
+            && realm.upgrade().is_none_or(|owner| !Arc::ptr_eq(&owner, runtime))
+        {
+            *self = Self::Idle;
+        }
+        match self {
+            Self::Idle => None,
+            Self::Bound { timers, .. } => Some(timers),
+        }
+    }
+
+    /// Reconcile with the realm's latest report. New timers count from the current clock.
+    fn schedule(&mut self, runtime: &Runtime, reported: &[js::Timer], clock: f64) {
+        let mut pending = self.for_realm(runtime).map(std::mem::take).unwrap_or_default();
+        pending.retain(|due| reported.iter().any(|timer| timer.id == due.id));
+        for timer in reported {
+            if !pending.iter().any(|due| due.id == timer.id) {
+                pending.push(Due { id: timer.id, period_ms: timer.period_ms, repeat: timer.repeat, at: clock + f64::from(timer.period_ms) });
+            }
+        }
+        *self = if pending.is_empty() { Self::Idle } else { Self::Bound { realm: Arc::downgrade(runtime), timers: pending } };
+    }
+
+    fn next(&mut self, runtime: &Runtime) -> Option<f64> {
+        self.for_realm(runtime)?.iter().map(|due| due.at).min_by(f64::total_cmp)
+    }
+
+    fn take_due(&mut self, runtime: &Runtime, now_ms: f64) -> Option<u32> {
+        let timers = self.for_realm(runtime)?;
+        let (index, &due) = timers.iter().enumerate().filter(|(_, due)| due.at <= now_ms).min_by(|a, b| a.1.at.total_cmp(&b.1.at))?;
+        if due.repeat {
+            let period = f64::from(due.period_ms);
+            let next = due.at + period;
+            timers[index].at = if next <= now_ms { now_ms + period } else { next };
+        } else {
+            timers.remove(index);
+            if timers.is_empty() {
+                *self = Self::Idle;
+            }
+        }
+        Some(due.id)
+    }
+}
+
 /// How a document's page actions and timers show it while it is read. Nothing here is part of
 /// the document: saving, printing and exporting never see it.
 #[derive(Default)]
 pub(crate) struct LiveView {
     /// The page whose open actions ran last.
     page: Option<usize>,
-    timers: Vec<Due>,
-    /// The realm the timers were set in: a fresh realm (an edit's reset, Revert, a full
-    /// save) starts without them.
-    timers_of: Option<std::sync::Weak<std::sync::Mutex<js::session::ScriptSession>>>,
+    /// Timers belong to a realm. An edit's reset, Revert, or full save can replace it.
+    timers: TimerSchedule,
     /// `display` page actions and timers gave fields, by name, over the document's own flags.
     shown: BTreeMap<String, i32>,
     /// Icons page actions and timers gave push buttons (`buttonSetIcon`), by name: the icon's
@@ -45,27 +100,8 @@ pub(crate) struct LiveView {
 }
 
 impl LiveView {
-    /// The timers, unless the realm that set them was replaced since.
-    fn timers(&mut self, runtime: &Runtime) -> &mut Vec<Due> {
-        if self.timers_of.as_ref().and_then(std::sync::Weak::upgrade).is_none_or(|r| !std::sync::Arc::ptr_eq(&r, runtime)) {
-            self.timers.clear();
-            self.timers_of = None;
-        }
-        &mut self.timers
-    }
-
-    /// Keep the timers realm `runtime` reported after a run: new ones count from the clock,
-    /// cleared ones go.
     fn schedule(&mut self, runtime: &Runtime, reported: &[js::Timer]) {
-        let clock = self.clock;
-        let timers = self.timers(runtime);
-        timers.retain(|d| reported.iter().any(|t| t.id == d.id));
-        for t in reported {
-            if !timers.iter().any(|d| d.id == t.id) {
-                timers.push(Due { id: t.id, period_ms: t.period_ms, repeat: t.repeat, at: clock + f64::from(t.period_ms) });
-            }
-        }
-        self.timers_of = (!self.timers.is_empty()).then(|| std::sync::Arc::downgrade(runtime));
+        self.timers.schedule(runtime, reported, self.clock);
     }
 }
 
@@ -349,7 +385,7 @@ impl Session {
         }
         let doc = self.docs.iter_mut().find(|d| d.id == id)?;
         let runtime = doc.js_runtime.clone();
-        doc.live.timers(&runtime).iter().map(|d| d.at).min_by(f64::total_cmp)
+        doc.live.timers.next(&runtime)
     }
 
     /// Run document `id`'s timers that are due at `now_ms`, earliest first, at most
@@ -374,20 +410,10 @@ impl Session {
             let Some(doc) = self.docs.iter_mut().find(|d| d.id == id) else { break };
             doc.live.clock = now_ms;
             let runtime = doc.js_runtime.clone();
-            let timers = doc.live.timers(&runtime);
-            let Some(i) = timers.iter().enumerate().filter(|(_, d)| d.at <= now_ms).min_by(|a, b| a.1.at.total_cmp(&b.1.at)).map(|(i, _)| i) else {
-                break;
-            };
-            let due = timers[i];
-            if due.repeat {
-                let next = due.at + f64::from(due.period_ms);
-                timers[i].at = if next <= now_ms { now_ms + f64::from(due.period_ms) } else { next };
-            } else {
-                timers.remove(i);
-            }
+            let Some(timer) = doc.live.timers.take_due(&runtime, now_ms) else { break };
             run.ran += 1;
             let event = js::Event { kind: "App".into(), ..js::Event::doc("Timer") };
-            self.live_step(id, "", event, Some(due.id), &mut run);
+            self.live_step(id, "", event, Some(timer), &mut run);
         }
         run
     }

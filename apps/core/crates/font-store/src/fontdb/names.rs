@@ -531,9 +531,7 @@ impl Found {
             coords,
             #[cfg(not(target_arch = "wasm32"))]
             hint_strike: super::face::HINT_DRAW_BUDGET,
-            #[cfg(not(target_arch = "wasm32"))]
-            hint_samples: Default::default(),
-            hinting_off: Default::default(),
+            hinting: Default::default(),
             retired: Default::default(),
             glyph_styles: Default::default(),
             outline_hinter: Default::default(),

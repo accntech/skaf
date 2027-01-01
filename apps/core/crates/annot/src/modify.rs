@@ -540,6 +540,11 @@ pub(crate) fn unlocked(doc: &Document, r: ObjRef) -> Result<(), AnnotError> {
     if flags(doc, r) & FLAG_LOCKED != 0 { Err(AnnotError::Invalid("the comment is locked".into())) } else { Ok(()) }
 }
 
+enum PopupTransition {
+    Update { popup: ObjRef, rect: Option<[f64; 4]> },
+    Create { rect: [f64; 4] },
+}
+
 /// Open, close or move a comment's pop-up window (Acrobat: double-click a comment to open it,
 /// drag its title bar to move it). `rect` is the pop-up's new `/Rect` in user space; `open` its
 /// `/Open`. A comment without a `/Popup` gets one, placed to the right of the comment as new
@@ -574,22 +579,28 @@ pub fn set_popup(doc: &mut Document, page: usize, index: usize, rect: Option<[f6
     let (_, r) = annot_ref(doc, page, index)?;
     let mut parent = annot_dict(doc, r);
     let beside = || rectangle_entry(doc, &parent, b"Rect").map_or([0.0, 0.0, 200.0, 120.0], |[_, _, x, y]| [x + 10.0, y - 120.0, x + 210.0, y]);
-    if let Some(popup) = own_popup(doc, Some(r), &parent) {
-        let rect = rect.or_else(|| popup_info(doc, Some(r), &parent).is_none().then(beside));
-        doc.update_dict(popup, |dict| {
-            if let Some(rect) = rect {
-                dict.set(b"Rect".to_vec(), num_array(&rect));
-            }
-            if let Some(open) = open {
-                dict.set(b"Open".to_vec(), Object::Bool(open));
-            }
-        })?;
-    } else {
-        let popup = doc.add(Object::Dict(popup_dict(r, rect.unwrap_or_else(beside), open.unwrap_or(false))));
-        parent.set(b"Popup".to_vec(), Object::Ref(popup));
-        let mut list = annots(doc, p);
-        list.push(Object::Ref(popup));
-        set_annots(doc, p, list)?;
+    let transition = match own_popup(doc, Some(r), &parent) {
+        Some(popup) => PopupTransition::Update { popup, rect: rect.or_else(|| popup_info(doc, Some(r), &parent).is_none().then(beside)) },
+        None => PopupTransition::Create { rect: rect.unwrap_or_else(beside) },
+    };
+    match transition {
+        PopupTransition::Update { popup, rect } => {
+            doc.update_dict(popup, |dict| {
+                if let Some(rect) = rect {
+                    dict.set(b"Rect".to_vec(), num_array(&rect));
+                }
+                if let Some(open) = open {
+                    dict.set(b"Open".to_vec(), Object::Bool(open));
+                }
+            })?;
+        }
+        PopupTransition::Create { rect } => {
+            let popup = doc.add(Object::Dict(popup_dict(r, rect, open.unwrap_or(false))));
+            parent.set(b"Popup".to_vec(), Object::Ref(popup));
+            let mut list = annots(doc, p);
+            list.push(Object::Ref(popup));
+            set_annots(doc, p, list)?;
+        }
     }
     if let Some(open) = open
         && (parent.name(b"Subtype") == Some(b"Text") || parent.contains(b"Open"))
@@ -628,13 +639,20 @@ pub fn set_marked(doc: &mut Document, page: usize, index: usize, marked: bool, a
     reply(doc, page, index, &text, author, meta, kind)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReplyTarget {
+    Visiting,
+    Root(ObjRef),
+    Detached,
+}
+
 /// `author`'s latest `model` state reply about `target` on page `p`, for the next change to reply
 /// to: ISO 32000-2 §12.5.6.3, "Additional state changes shall be made by adding text annotations
 /// in reply to the previous reply for a given user". A state reply is about the
 /// annotation its `/IRT` chain reaches past other state replies; a loop reaches nothing. Each
 /// reply's answer is kept, so a long history is walked once.
 fn last_state_reply(doc: &Document, p: ObjRef, target: ObjRef, author: &str, model: &str) -> Option<ObjRef> {
-    let mut targets: HashMap<ObjRef, Option<ObjRef>> = HashMap::new();
+    let mut targets = HashMap::new();
     let mut history = Vec::new();
     let mut answered = HashSet::new();
     let parent_of = |reference| doc.get(reference).as_dict().and_then(|dict| dict.reference(b"IRT"));
@@ -650,26 +668,29 @@ fn last_state_reply(doc: &Document, p: ObjRef, target: ObjRef, author: &str, mod
             let mut cursor = Some(r);
             let mut trace = Vec::new();
             let about = loop {
-                let Some(current) = cursor else { break None };
+                let Some(current) = cursor else { break ReplyTarget::Detached };
                 if let Some(&cached) = targets.get(&current) {
-                    break cached;
+                    break match cached {
+                        ReplyTarget::Visiting => ReplyTarget::Detached,
+                        resolved => resolved,
+                    };
                 }
                 let node = doc.get(current);
-                let Some(dict) = node.as_dict() else { break Some(current) };
+                let Some(dict) = node.as_dict() else { break ReplyTarget::Root(current) };
                 let state =
                     text_value(doc, dict, b"State").is_some() || matches!(text_value(doc, dict, b"StateModel").as_deref(), Some("Marked" | "Review"));
                 if !state {
-                    break Some(current);
+                    break ReplyTarget::Root(current);
                 }
-                // Mark this entry while visiting it. Hitting a temporary None ends a loop.
-                targets.insert(current, None);
+                // Revisiting an entry on the current trace identifies a cycle.
+                targets.insert(current, ReplyTarget::Visiting);
                 trace.push(current);
                 cursor = dict.reference(b"IRT");
             };
             for r in trace {
                 targets.insert(r, about);
             }
-            if about == Some(target) {
+            if about == ReplyTarget::Root(target) {
                 history.push(r);
                 answered.extend(parent_of(r));
             }

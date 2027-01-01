@@ -109,10 +109,15 @@ impl Structure for lopdf::Document {
         Self::get_page_fonts(self, page)
     }
 }
+enum ObjectResolution {
+    Found(Box<Object>),
+    Failed,
+}
+
 pub(crate) struct LazyStructure<'a> {
     source: Cow<'a, Document>,
     trailer: Dictionary,
-    objects: HashMap<u32, OnceLock<Option<Box<Object>>>>,
+    objects: HashMap<u32, OnceLock<ObjectResolution>>,
     failed: AtomicBool,
 }
 impl<'a> LazyStructure<'a> {
@@ -150,9 +155,11 @@ impl<'a> LazyStructure<'a> {
     pub(crate) fn failed(&self) -> bool {
         self.failed.load(Ordering::Acquire)
     }
-    fn fetch(&self, n: u32) -> Option<Box<Object>> {
-        let source = self.source.try_get(n).ok()?;
-        to_object(&source, 128).ok().map(Box::new)
+    fn fetch(&self, n: u32) -> ObjectResolution {
+        match self.source.try_get(n).ok().and_then(|source| to_object(&source, 128).ok()) {
+            Some(object) => ObjectResolution::Found(Box::new(object)),
+            None => ObjectResolution::Failed,
+        }
     }
 }
 impl Structure for LazyStructure<'_> {
@@ -169,12 +176,13 @@ impl Structure for LazyStructure<'_> {
         if self.source.generation(n) != generation {
             return Err(missing);
         }
-        let entry = cell.get_or_init(|| self.fetch(n));
-        if let Some(o) = entry.as_deref() {
-            return Ok(o);
+        match cell.get_or_init(|| self.fetch(n)) {
+            ObjectResolution::Found(object) => Ok(object),
+            ObjectResolution::Failed => {
+                self.failed.store(true, Ordering::Release);
+                Err(missing)
+            }
         }
-        self.failed.store(true, Ordering::Release);
-        Err(missing)
     }
 }
 fn to_dictionary(src: &craft_pdf::cos::Dict, remaining: usize) -> Result<Dictionary> {

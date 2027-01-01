@@ -41,6 +41,12 @@ impl Space {
 }
 
 #[derive(Clone, Copy)]
+enum PageClip {
+    Covers(usize),
+    Obscures,
+}
+
+#[derive(Clone, Copy)]
 struct Graphics {
     matrix: Matrix,
     space: Space,
@@ -48,12 +54,12 @@ struct Graphics {
     alpha: f64,
     ordinary: bool,
     // Intersecting another rectangle cannot extend a clipping path back over the page.
-    clip_depth: Option<usize>,
+    clip: PageClip,
 }
 
 impl Default for Graphics {
     fn default() -> Self {
-        Self { matrix: Matrix::IDENTITY, space: Space::Gray, color: Some([0.0; 3]), alpha: 1.0, ordinary: true, clip_depth: Some(0) }
+        Self { matrix: Matrix::IDENTITY, space: Space::Gray, color: Some([0.0; 3]), alpha: 1.0, ordinary: true, clip: PageClip::Covers(0) }
     }
 }
 
@@ -82,44 +88,77 @@ impl Graphics {
 }
 
 #[derive(Default)]
+enum PathGeometry {
+    #[default]
+    Empty,
+    Rectangles {
+        count: usize,
+        winding: Winding,
+        covers_page: bool,
+    },
+    Complex,
+}
+
+enum Winding {
+    Uniform(bool),
+    Mixed,
+}
+
+#[derive(Default)]
+enum PathUse {
+    #[default]
+    Paint,
+    Clip,
+}
+
+#[derive(Default)]
 struct Path {
-    rectangles: usize,
-    first_winding: Option<bool>,
-    mixed_winding: bool,
-    covers_page: bool,
-    complex: bool,
-    clip_pending: bool,
+    geometry: PathGeometry,
+    purpose: PathUse,
 }
 
 impl Path {
     fn add_rectangle(&mut self, graphics: Graphics, op: &Op, viewport: &Quad) {
         let Some([x, y, width, height]) = op.nums::<4>() else {
-            self.complex = true;
+            self.geometry = PathGeometry::Complex;
             return;
         };
         let [a, b, c, d, _, _] = graphics.matrix.0;
         let ccw = (width * height) * (a * d - b * c) > 0.0;
-        let first = *self.first_winding.get_or_insert(ccw);
-        self.mixed_winding |= first != ccw;
-        self.rectangles += 1;
-        if !self.covers_page {
+        let covers_viewport = || {
             let corners = [(x, y), (x + width, y), (x + width, y + height), (x, y + height)].map(|(x, y)| graphics.matrix.apply(x, y));
-            self.covers_page = covers(corners, viewport);
+            covers(corners, viewport)
+        };
+        match &mut self.geometry {
+            PathGeometry::Empty => {
+                self.geometry = PathGeometry::Rectangles { count: 1, winding: Winding::Uniform(ccw), covers_page: covers_viewport() };
+            }
+            PathGeometry::Rectangles { count, winding, covers_page } => {
+                *count += 1;
+                if matches!(winding, Winding::Uniform(first) if *first != ccw) {
+                    *winding = Winding::Mixed;
+                }
+                *covers_page = *covers_page || covers_viewport();
+            }
+            PathGeometry::Complex => {}
         }
     }
 
-    fn clipping(&self, prior: Option<usize>) -> Option<usize> {
-        let depth = prior?;
-        (!self.complex && self.rectangles == 1 && self.covers_page && depth < MAX_CLIPS).then_some(depth + 1)
+    fn finish(self, graphics: &mut Graphics) {
+        if matches!(self.purpose, PathUse::Clip) {
+            graphics.clip = match (self.geometry, graphics.clip) {
+                (PathGeometry::Rectangles { count: 1, covers_page: true, .. }, PageClip::Covers(depth)) if depth < MAX_CLIPS => {
+                    PageClip::Covers(depth + 1)
+                }
+                _ => PageClip::Obscures,
+            };
+        }
     }
 
     fn background(&self, graphics: Graphics, even_odd: bool) -> Option<Rgb> {
-        let solid = match self.rectangles {
-            0 => false,
-            1 => true,
-            _ => !even_odd && !self.mixed_winding,
-        };
-        let visible = !self.clip_pending && !self.complex && self.covers_page && graphics.clip_depth.is_some();
+        let PathGeometry::Rectangles { count, winding, covers_page: true } = &self.geometry else { return None };
+        let solid = *count == 1 || (!even_odd && matches!(winding, Winding::Uniform(_)));
+        let visible = matches!(self.purpose, PathUse::Paint) && matches!(graphics.clip, PageClip::Covers(_));
         graphics
             .color
             .filter(|_| solid && visible && graphics.ordinary && graphics.alpha >= 0.999)
@@ -171,14 +210,9 @@ pub fn page_background(doc: &Document, page: usize) -> Result<Option<Rgb>, EditE
                 }
             }
             b"re" => path.add_rectangle(graphics, op, &viewport),
-            b"m" | b"l" | b"c" | b"v" | b"y" | b"h" => path.complex = true,
-            b"W" | b"W*" => path.clip_pending = true,
-            b"n" => {
-                if path.clip_pending {
-                    graphics.clip_depth = path.clipping(graphics.clip_depth);
-                }
-                path = Path::default();
-            }
+            b"m" | b"l" | b"c" | b"v" | b"y" | b"h" => path.geometry = PathGeometry::Complex,
+            b"W" | b"W*" => path.purpose = PathUse::Clip,
+            b"n" => std::mem::take(&mut path).finish(&mut graphics),
             b"f" | b"F" | b"B" => return Ok(path.background(graphics, false)),
             b"f*" | b"B*" => return Ok(path.background(graphics, true)),
             b"S" | b"s" | b"b" | b"b*" | b"Tj" | b"TJ" | b"'" | b"\"" | b"Do" | b"sh" | b"BI" => return Ok(None),

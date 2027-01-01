@@ -193,9 +193,13 @@ struct OpacityScope {
 /// Identify private scopes containing this paint. A prior paint or an overriding gs invalidates
 /// a candidate opener; a later paint invalidates every candidate still open.
 fn opacity_scope(doc: &Document, states: &Dict, ops: &[Op], target: usize, end: usize) -> Option<OpacityScope> {
+    enum BeforeTarget {
+        NoCandidate,
+        PrivateStateCandidate { open: usize, state: usize },
+    }
+
     let mut stack = Vec::new();
-    let mut last_paint = None;
-    let mut last_state = None;
+    let mut candidate = BeforeTarget::NoCandidate;
     for (index, op) in ops.iter().take(target).enumerate() {
         match op.op.as_slice() {
             b"q" => {
@@ -205,35 +209,39 @@ fn opacity_scope(doc: &Document, states: &Dict, ops: &[Op], target: usize, end: 
                 stack.push(index);
             }
             b"Q" => {
-                stack.pop();
+                if let Some(closed) = stack.pop()
+                    && matches!(candidate, BeforeTarget::PrivateStateCandidate { open, .. } if open == closed)
+                {
+                    candidate = BeforeTarget::NoCandidate;
+                }
             }
-            b"gs" => last_state = Some(index),
-            _ if paints(op) => last_paint = Some(index),
+            b"gs" => {
+                candidate = match stack.last().copied() {
+                    Some(open) if open + 1 == index => BeforeTarget::PrivateStateCandidate { open, state: index },
+                    _ => BeforeTarget::NoCandidate,
+                };
+            }
+            _ if paints(op) => candidate = BeforeTarget::NoCandidate,
             _ => {}
         }
     }
 
-    let mut nested = 0usize;
-    let mut found = None;
-    for (index, op) in ops.iter().enumerate().take(end).skip(target + 1) {
+    let BeforeTarget::PrivateStateCandidate { open, state } = candidate else { return None };
+    let mut depth = stack.len().checked_sub(stack.iter().position(|&entry| entry == open)?)?;
+    for (close, op) in ops.iter().enumerate().take(end).skip(target + 1) {
         match op.op.as_slice() {
-            b"q" => nested += 1,
-            b"Q" if nested != 0 => nested -= 1,
+            b"q" => depth += 1,
             b"Q" => {
-                let Some(open) = stack.pop() else { break };
-                let first = open + 1;
-                if last_paint.is_none_or(|paint| paint < open)
-                    && last_state == Some(first)
-                    && ops.get(first).is_some_and(|state| owned_state(doc, states, state))
-                {
-                    found = Some(OpacityScope { open, state: first, close: index });
+                depth -= 1;
+                if depth == 0 {
+                    return ops.get(state).filter(|op| owned_state(doc, states, op)).map(|_| OpacityScope { open, state, close });
                 }
             }
-            _ if paints(op) => break,
+            _ if paints(op) => return None,
             _ => {}
         }
     }
-    found
+    None
 }
 
 fn owned_state(doc: &Document, states: &Dict, op: &Op) -> bool {
@@ -306,4 +314,37 @@ impl AlphaScan {
 
 fn depth_error() -> EditError {
     EditError::Invalid("the image graphics state is too deeply nested".into())
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+
+    #[test]
+    fn image_opacity_scope_requires_one_private_graphics_state_and_paint() {
+        let doc = Document::new_empty();
+        let mut alpha = Dict::new();
+        alpha.set(b"ca".to_vec(), Object::Real(0.5));
+        let mut states = Dict::new();
+        states.set(b"PCAlpha1".to_vec(), Object::Dict(alpha));
+
+        for (names, expected) in [
+            (&["q", "gs", "q", "Do", "Q", "Q"][..], Some((0, 1, 5))),
+            (&["q", "gs", "f", "Do", "Q"][..], None),
+            (&["q", "gs", "Do", "q", "f", "Q", "Q"][..], None),
+            (&["q", "gs", "q", "gs", "Do", "Q", "Q"][..], Some((2, 3, 5))),
+            (&["q", "gs", "q", "gs", "Q", "Do", "Q"][..], None),
+        ] {
+            let target = names.iter().position(|&name| name == "Do").unwrap();
+            let ops = names
+                .iter()
+                .map(|&name| {
+                    let operands = if name == "gs" { vec![Object::name("PCAlpha1")] } else { Vec::new() };
+                    Op::new(name, operands)
+                })
+                .collect::<Vec<_>>();
+            let scope = opacity_scope(&doc, &states, &ops, target, ops.len()).map(|scope| (scope.open, scope.state, scope.close));
+            assert_eq!(scope, expected, "{names:?}");
+        }
+    }
 }

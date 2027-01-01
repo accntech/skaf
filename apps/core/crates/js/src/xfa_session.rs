@@ -179,49 +179,94 @@ mod native {
         rx.recv_timeout(PROMPT_LIMIT).ok().flatten()
     }
 
+    struct Deadline {
+        began: Instant,
+        allowance: Duration,
+    }
+
+    impl Deadline {
+        fn new(allowance: Duration) -> Self {
+            Self { began: Instant::now(), allowance }
+        }
+
+        fn remaining(&self) -> Duration {
+            self.allowance.saturating_sub(self.began.elapsed())
+        }
+    }
+
+    enum Execution {
+        Starting(Deadline),
+        Running(Deadline),
+    }
+
+    impl Execution {
+        fn deadline(&mut self) -> &mut Deadline {
+            match self {
+                Self::Starting(deadline) | Self::Running(deadline) => deadline,
+            }
+        }
+
+        fn started(&mut self, budget: Duration) {
+            if matches!(self, Self::Starting(_)) {
+                *self = Self::Running(Deadline::new(budget));
+            }
+        }
+
+        fn timeout(&self, startup: Duration, budget: Duration) -> String {
+            match self {
+                Self::Starting(_) => format!("the script engine took longer than {:.0} s to start", startup.as_secs_f64()),
+                Self::Running(_) => format!("the script ran longer than {:.1} s and was abandoned", budget.as_secs_f64()),
+            }
+        }
+    }
+
+    enum ExecutionResult {
+        Complete(Box<XfaOutcome>),
+        Abandoned(Box<XfaOutcome>),
+    }
+
     impl Worker {
-        fn execute(&self, script: Script, startup: Duration, route: Option<&PromptRoute>) -> Result<XfaOutcome, String> {
+        fn execute(&self, script: Script, startup: Duration, route: Option<&PromptRoute>) -> Result<ExecutionResult, String> {
             let budget = script.timeout;
             self.to.send(Box::new(script)).map_err(|_| "the script engine stopped with an internal error".to_owned())?;
-            let mut started = None;
-            let mut origin = Instant::now();
-            let mut allowance = startup;
+            let mut execution = Execution::Starting(Deadline::new(startup));
             let mut waiting = Duration::ZERO;
             loop {
-                match self.from.recv_timeout(allowance.saturating_sub(origin.elapsed())) {
-                    Ok(Reply::Started) if started.is_none() => {
-                        started = Some(());
-                        allowance = budget;
-                        origin = Instant::now();
-                    }
-                    Ok(Reply::Started) => {}
+                match self.from.recv_timeout(execution.deadline().remaining()) {
+                    Ok(Reply::Started) => execution.started(budget),
                     Ok(Reply::Prompt(question, answer)) => {
                         let time = Instant::now();
                         let _ = answer.send(prompt_answer(route, question));
                         let pause = time.elapsed();
                         waiting = waiting.saturating_add(pause);
-                        allowance = allowance.saturating_add(pause);
+                        let deadline = execution.deadline();
+                        deadline.allowance = deadline.allowance.saturating_add(pause);
                     }
-                    Ok(Reply::Outcome(report)) => return Ok(XfaOutcome { waited: waiting, ..*report }),
+                    Ok(Reply::Outcome(mut report)) => {
+                        report.waited = waiting;
+                        return Ok(if report.abandoned { ExecutionResult::Abandoned(report) } else { ExecutionResult::Complete(report) });
+                    }
                     Err(RecvTimeoutError::Disconnected) => return Err("the script stopped with an internal error".into()),
                     Err(RecvTimeoutError::Timeout) => {
-                        let reason = match started {
-                            Some(()) => format!("the script ran longer than {:.1} s and was abandoned", budget.as_secs_f64()),
-                            None => format!("the script engine took longer than {:.0} s to start", startup.as_secs_f64()),
-                        };
-                        return Ok(XfaOutcome { abandoned: true, error: Some(reason), ..Default::default() });
+                        let error = execution.timeout(startup, budget);
+                        return Ok(ExecutionResult::Abandoned(Box::new(XfaOutcome { error: Some(error), abandoned: true, ..Default::default() })));
                     }
                 }
             }
         }
     }
 
+    enum WorkerState {
+        Dormant,
+        Ready(Worker),
+        /// A script ran past its limit. Its thread is left to it and nothing more runs.
+        Abandoned(String),
+    }
+
     /// The scripts of one event, run on one thread.
     pub struct XfaSession {
         doc: XfaDoc,
-        worker: Option<Worker>,
-        /// A script ran past its limit: its thread is left to it and nothing more runs.
-        dead: Option<String>,
+        worker: WorkerState,
         /// How long the engine has to be ready for a script ([`ENGINE_START_LIMIT`] by default).
         start_limit: Duration,
         /// Where the scripts' questions go, when the viewer can ask the user
@@ -231,7 +276,7 @@ mod native {
 
     impl XfaSession {
         pub fn new(doc: XfaDoc) -> XfaSession {
-            XfaSession { doc, worker: None, dead: None, start_limit: ENGINE_START_LIMIT, prompts: None }
+            XfaSession { doc, worker: WorkerState::Dormant, start_limit: ENGINE_START_LIMIT, prompts: None }
         }
 
         /// Let the scripts' message boxes ask the user: each question goes to `prompts` with a
@@ -255,17 +300,10 @@ mod native {
 
         /// Why nothing more runs, once a script was abandoned.
         pub fn dead(&self) -> Option<&str> {
-            self.dead.as_deref()
-        }
-
-        /// The thread, started now when there is none (the first script, or after one failed
-        /// with a fault in the engine). `Err`: it could not start.
-        fn worker(&mut self) -> Result<&mut Worker, String> {
-            if self.worker.is_none() {
-                let worker = Worker::start(self.doc.clone(), self.prompts.is_some(), self.start_limit)?;
-                return Ok(self.worker.insert(worker));
+            match &self.worker {
+                WorkerState::Abandoned(reason) => Some(reason),
+                WorkerState::Dormant | WorkerState::Ready(_) => None,
             }
-            self.worker.as_mut().ok_or_else(|| "the script engine is not running".into())
         }
 
         /// Run one script, waiting at most its `timeout` from when the engine is ready for it
@@ -273,25 +311,26 @@ mod native {
         /// [`XfaSession::with_time_scale`] changed it); past that it is abandoned on its thread
         /// and the session is dead.
         pub fn run(&mut self, script: Script) -> XfaOutcome {
-            if let Some(reason) = self.dead.as_ref() {
-                return XfaOutcome { error: Some(reason.clone()), abandoned: true, ..Default::default() };
+            if matches!(self.worker, WorkerState::Dormant) {
+                match Worker::start(self.doc.clone(), self.prompts.is_some(), self.start_limit) {
+                    Ok(worker) => self.worker = WorkerState::Ready(worker),
+                    Err(reason) => return XfaOutcome { error: Some(reason), ..Default::default() },
+                }
             }
-            let route = self.prompts.clone();
-            let startup = self.start_limit;
-            let outcome = match self.worker() {
-                Ok(thread) => thread.execute(script, startup, route.as_ref()),
-                Err(reason) => return XfaOutcome { error: Some(reason), ..Default::default() },
+            let outcome = match &self.worker {
+                WorkerState::Ready(worker) => worker.execute(script, self.start_limit, self.prompts.as_ref()),
+                WorkerState::Abandoned(reason) => return XfaOutcome { error: Some(reason.clone()), abandoned: true, ..Default::default() },
+                WorkerState::Dormant => return XfaOutcome { error: Some("the script engine is not running".into()), ..Default::default() },
             };
             match outcome {
-                Ok(report) => {
-                    if report.abandoned {
-                        self.dead.clone_from(&report.error);
-                        self.worker.take();
-                    }
-                    report
+                Ok(ExecutionResult::Complete(report)) => *report,
+                Ok(ExecutionResult::Abandoned(report)) => {
+                    let reason = report.error.clone().unwrap_or_else(|| "the script was abandoned".into());
+                    self.worker = WorkerState::Abandoned(reason);
+                    *report
                 }
                 Err(reason) => {
-                    self.worker.take();
+                    self.worker = WorkerState::Dormant;
                     XfaOutcome { error: Some(reason), ..Default::default() }
                 }
             }

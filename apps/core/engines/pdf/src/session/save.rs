@@ -3,6 +3,30 @@ use super::{
     editor_signatures, guard, writable, write_full, write_incremental, xfa_sync_datasets,
 };
 
+enum SaveRoute {
+    ReuseSavedBytes,
+    Serialize(SaveBaseline),
+}
+
+enum SaveBaseline {
+    CurrentGraph,
+    LastSavedRevision,
+}
+
+impl SaveRoute {
+    fn for_editor(doc: &Document, editor: &crate::history::Editor) -> Self {
+        let on_saved = Arc::ptr_eq(editor.cos.bytes(), &editor.saved);
+        if !editor.cos.is_modified() && on_saved && (!editor.cos.reconstructed() || doc.is_signed()) {
+            return Self::ReuseSavedBytes;
+        }
+        // Earlier undo snapshots append to the last saved revision. A full rewrite
+        // must use the current graph directly.
+        let rewrite = editor.cos.full_save_required() || editor.cos.encryption_changed() || editor.cos.revisions().is_empty();
+        let baseline = if on_saved || rewrite { SaveBaseline::CurrentGraph } else { SaveBaseline::LastSavedRevision };
+        Self::Serialize(baseline)
+    }
+}
+
 impl Session {
     /// Check an existing destination immediately before publication. Multiple handles
     /// to the same file may save only while their own last saved bytes are current.
@@ -44,21 +68,15 @@ impl Session {
     pub fn save_bytes(&self, id: DocId) -> Result<Arc<Vec<u8>>, EditError> {
         let doc = self.get(id).ok_or(EditError::NoDocument)?;
         let Some(editor) = doc.editor.as_ref() else { return Ok(doc.bytes.clone()) };
-        let on_saved = Arc::ptr_eq(editor.cos.bytes(), &editor.saved);
-        if !editor.cos.is_modified() && on_saved && (!editor.cos.reconstructed() || doc.is_signed()) {
+        let SaveRoute::Serialize(baseline) = SaveRoute::for_editor(doc, editor) else {
             return Ok(editor.saved.clone());
-        }
+        };
         // What the user removed again before saving (a cleared redaction mark) stays out of the file.
         let opts = SaveOptions { mod_date: self.now().map(craft_pdf::cos::pdf_date), drop_unlinked: true, ..SaveOptions::default() };
-        // A restored snapshot can be based on an earlier revision. Append to the last saved
-        // file so that revision stays in the chain. A full rewrite (redaction, new encryption,
-        // a reconstructed file) still writes the current graph on its own.
-        let rewrite = editor.cos.full_save_required() || editor.cos.encryption_changed() || editor.cos.revisions().is_empty();
         let cos = writable(&editor.cos)?;
-        guard(|| {
-            if on_saved || rewrite {
-                write_incremental(&cos, &opts)
-            } else {
+        guard(|| match baseline {
+            SaveBaseline::CurrentGraph => write_incremental(&cos, &opts),
+            SaveBaseline::LastSavedRevision => {
                 let mut base = craft_pdf::cos::Document::open_with_password(editor.saved.clone(), editor.saved_keys.reopen.as_deref())?;
                 base.overlay_changes_from(&cos)?;
                 write_incremental(&base, &opts)

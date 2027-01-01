@@ -144,21 +144,29 @@ impl ScriptSession {
     }
 }
 /// Boa context and initialization sources retained by exactly one open-document runtime.
-pub(crate) struct Realm {
-    context: Option<crate::Context>,
-    scripts: Vec<String>,
+pub(crate) enum Realm {
+    Uninitialized,
+    Initialized { context: crate::Context, scripts: Vec<String> },
 }
 impl Realm {
     /// Create an empty isolated realm; the first job initializes its document scripts.
     fn new() -> Self {
-        Self { context: None, scripts: Vec::new() }
+        Self::Uninitialized
     }
+
+    fn context(&self) -> Option<&crate::Context> {
+        match self {
+            Self::Uninitialized => None,
+            Self::Initialized { context, .. } => Some(context),
+        }
+    }
+
     /// Validate sources, initialize once when needed, and execute this job in the retained document realm.
     fn run(&mut self, job: Job) -> Outcome {
         let out = self.run_job(job);
         // The realm keeps its globals and field objects, not the job's field snapshot: the engine
         // keeps that snapshot and patches it in place for the next callback.
-        if let Some(ctx) = self.context.as_ref() {
+        if let Some(ctx) = self.context() {
             crate::run::release_fields(ctx);
         }
         out
@@ -178,25 +186,26 @@ impl Realm {
                 value: job.event.value.clone(),
                 change: job.event.change.clone(),
                 error: Some(why),
-                timers: self.context.as_ref().map(crate::timers::report).unwrap_or_default(),
+                timers: self.context().map(crate::timers::report).unwrap_or_default(),
                 ..Default::default()
             };
         }
         if job.doc_scripts.len() > 1024 || job.doc_scripts.iter().try_fold(0usize, |n, s| n.checked_add(s.len())).is_none_or(|n| n > 1 << 20) {
             return failed("document scripts exceed their budget".into());
         }
-        let initialize = self.context.is_none() || self.scripts != job.doc_scripts;
+        let initialize = match self {
+            Self::Uninitialized => true,
+            Self::Initialized { scripts, .. } => *scripts != job.doc_scripts,
+        };
         if initialize {
-            self.context = match crate::run::restricted_context() {
-                Ok(mut c) => {
-                    crate::timers::enable(&mut c);
-                    Some(c)
-                }
-                Err(e) => return failed(e.to_string()),
+            let mut context = match crate::run::restricted_context() {
+                Ok(context) => context,
+                Err(error) => return failed(error.to_string()),
             };
-            self.scripts = job.doc_scripts.clone();
+            crate::timers::enable(&mut context);
+            *self = Self::Initialized { context, scripts: job.doc_scripts.clone() };
         }
-        let Some(ctx) = self.context.as_mut() else {
+        let Self::Initialized { context: ctx, .. } = self else {
             return failed("script realm unavailable".into());
         };
         let mut fields = job.fields;
@@ -269,7 +278,10 @@ impl Realm {
     /// function it was given, in the realm that set it (#169).
     fn fire(&mut self, job: Job, id: u32) -> Outcome {
         let idle = |timers, error| Outcome { rc: true, realm_untouched: true, timers, error, ..Default::default() };
-        let Some(context) = self.context.as_mut().filter(|_| self.scripts == job.doc_scripts) else { return idle(Vec::new(), None) };
+        let context = match self {
+            Self::Initialized { context, scripts } if *scripts == job.doc_scripts => context,
+            Self::Uninitialized | Self::Initialized { .. } => return idle(Vec::new(), None),
+        };
         let mut setup = crate::run::ScriptSetup { calculations: &job.calculations, ..Default::default() };
         let source = match crate::timers::due(context, id) {
             None => return idle(crate::timers::report(context), None),
@@ -337,7 +349,8 @@ type HostTask = Box<dyn FnOnce(&mut crate::Context) -> Outcome + Send>;
 
 #[cfg(not(target_arch = "wasm32"))]
 enum WorkerRequest {
-    Script { job: Box<Job>, english_retry: bool },
+    Script(Box<Job>),
+    EnglishRetry(Box<Job>),
     Host(HostTask),
 }
 
@@ -345,17 +358,17 @@ enum WorkerRequest {
 impl WorkerRequest {
     fn run(self, realm: &mut Realm) -> Outcome {
         match self {
-            Self::Host(task) => match &mut realm.context {
-                Some(context) => task(context),
-                None => Outcome {
+            Self::Host(task) => match realm {
+                Realm::Initialized { context, .. } => task(context),
+                Realm::Uninitialized => Outcome {
                     execution_refused: true,
                     realm_untouched: true,
                     error: Some("the document script realm has not been initialized".into()),
                     ..Default::default()
                 },
             },
-            Self::Script { job, english_retry: false } => realm.run(*job),
-            Self::Script { job, english_retry: true } => crate::with_english_printd(true, || {
+            Self::Script(job) => realm.run(*job),
+            Self::EnglishRetry(job) => crate::with_english_printd(true, || {
                 crate::run::run_shared_here(&job.script, &job.event, &job.doc, job.fields, &job.doc_scripts, &job.calculations, Limits::default())
             }),
         }
@@ -363,10 +376,87 @@ impl WorkerRequest {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Default)]
+enum RealmPreparation {
+    #[default]
+    Reuse,
+    Reset,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 struct WorkerJob {
     request: WorkerRequest,
-    reset_realm: bool,
+    preparation: RealmPreparation,
     reply: mpsc::Sender<InteractiveEvent>,
+    ticket: Arc<()>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+enum WorkerConnection {
+    Attached { sender: mpsc::SyncSender<WorkerJob>, lifetime: std::sync::Weak<()> },
+    Detached { lifetime: std::sync::Weak<()> },
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Default for WorkerConnection {
+    fn default() -> Self {
+        Self::Detached { lifetime: std::sync::Weak::new() }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl WorkerConnection {
+    /// The predecessor keeps the lifetime reservation even after giving up its channel.
+    fn transfer(&mut self) -> Self {
+        match self {
+            Self::Attached { lifetime, .. } => {
+                let detached = Self::Detached { lifetime: lifetime.clone() };
+                std::mem::replace(self, detached)
+            }
+            Self::Detached { lifetime } => Self::Detached { lifetime: lifetime.clone() },
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+enum InvocationProgress {
+    #[default]
+    Idle,
+    Executing(Arc<()>),
+    FinishingDiscarded(Arc<()>),
+    AwaitingAcknowledgement(Arc<()>),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl InvocationProgress {
+    fn executing(&self) -> bool {
+        matches!(self, Self::Executing(_) | Self::FinishingDiscarded(_))
+    }
+
+    fn returned(&mut self, ticket: &Arc<()>) {
+        match self {
+            Self::Executing(active) if Arc::ptr_eq(active, ticket) => {
+                *self = Self::AwaitingAcknowledgement(ticket.clone());
+            }
+            Self::FinishingDiscarded(active) if Arc::ptr_eq(active, ticket) => {
+                *self = Self::Idle;
+            }
+            _ => {}
+        }
+    }
+
+    fn acknowledge(&mut self, ticket: &Arc<()>) {
+        match self {
+            Self::Executing(active) if Arc::ptr_eq(active, ticket) => {
+                *self = Self::FinishingDiscarded(ticket.clone());
+            }
+            Self::AwaitingAcknowledgement(active) if Arc::ptr_eq(active, ticket) => {
+                *self = Self::Idle;
+            }
+            _ => {}
+        }
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -374,11 +464,12 @@ struct WorkerJob {
 /// Dropping it releases the sender; after any active job finishes the worker exits and drops its realm.
 #[derive(Default)]
 pub struct ScriptSession {
-    sender: Option<mpsc::SyncSender<WorkerJob>>,
-    executing: Arc<std::sync::atomic::AtomicBool>,
-    reset_realm: bool,
-    busy: Arc<std::sync::atomic::AtomicBool>,
-    worker_lifetime: std::sync::Weak<()>,
+    worker: WorkerConnection,
+    /// Shared with a successor so the same document cannot execute two jobs at once.
+    progress: Arc<std::sync::Mutex<InvocationProgress>>,
+    preparation: RealmPreparation,
+    /// Belongs to this session until its host accepts or discards the outcome.
+    receipt: Option<Arc<()>>,
     instances: FieldInstances,
     icon_epoch: u64,
     icon_versions: Arc<std::collections::BTreeMap<u64, u64>>,
@@ -388,48 +479,53 @@ pub struct ScriptSession {
 impl ScriptSession {
     /// Start a bounded-stack native worker lazily and reject a second active job, including during prompts.
     pub fn start(&mut self, job: Job) -> Result<mpsc::Receiver<InteractiveEvent>, String> {
-        self.start_job(WorkerRequest::Script { job: Box::new(job), english_retry: false })
+        self.start_job(WorkerRequest::Script(Box::new(job)))
     }
 
     /// Reserve the document worker and enqueue a job. An English-date retry uses a fresh context and leaves the retained realm alone.
     fn start_job(&mut self, mut request: WorkerRequest) -> Result<mpsc::Receiver<InteractiveEvent>, String> {
-        use std::sync::atomic::Ordering::SeqCst;
         if self.is_executing() {
             return Err("another script is active in this document".into());
         }
-        if self.sender.is_none() {
+        if let WorkerConnection::Detached { lifetime } = &self.worker {
+            if lifetime.upgrade().is_some() {
+                return Err("the timed-out script is still stopping; retry once it exits".into());
+            }
             self.open_worker()?;
         }
-        if self.busy.swap(true, SeqCst) {
+        if self.receipt.is_some() {
             return Err("another script is active in this document".into());
         }
-        if let WorkerRequest::Script { job, english_retry: false } = &mut request {
+        if let WorkerRequest::Script(job) = &mut request {
             self.instances.stamp(job);
             self.stamp_icons(job);
         }
         let (tx, rx) = mpsc::channel();
-        let Some(sender) = self.sender.as_ref() else {
-            self.busy.store(false, std::sync::atomic::Ordering::SeqCst);
+        let WorkerConnection::Attached { sender, .. } = &self.worker else {
             return Err("script worker unavailable".into());
         };
-        self.executing.store(true, SeqCst);
-        sender.try_send(WorkerJob { request, reset_realm: self.reset_realm, reply: tx }).map_err(|_| {
-            self.executing.store(false, SeqCst);
-            self.busy.store(false, SeqCst);
-            "script worker disconnected"
-        })?;
-        self.reset_realm = false;
+        let ticket = Arc::new(());
+        {
+            let mut progress = self.progress.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if progress.executing() {
+                return Err("another script is active in this document".into());
+            }
+            *progress = InvocationProgress::Executing(ticket.clone());
+        }
+        self.receipt = Some(ticket.clone());
+        if sender.try_send(WorkerJob { request, preparation: self.preparation, reply: tx, ticket: ticket.clone() }).is_err() {
+            self.progress.lock().unwrap_or_else(std::sync::PoisonError::into_inner).returned(&ticket);
+            self.acknowledge_completion();
+            return Err("script worker disconnected".into());
+        }
+        self.preparation = RealmPreparation::Reuse;
         Ok(rx)
     }
     fn open_worker(&mut self) -> Result<(), String> {
-        use std::sync::atomic::Ordering::SeqCst;
-        if self.worker_lifetime.upgrade().is_some() {
-            return Err("the timed-out script is still stopping; retry once it exits".into());
-        }
         let permit = WorkerPermit::acquire()?;
         let lifetime = Arc::new(());
         let handle = Arc::downgrade(&lifetime);
-        let executing = self.executing.clone();
+        let progress = self.progress.clone();
         let (sender, jobs) = mpsc::sync_channel::<WorkerJob>(1);
         std::thread::Builder::new()
             .name("skaf-document-js".into())
@@ -438,10 +534,10 @@ impl ScriptSession {
                 let _reserved = (permit, lifetime);
                 let mut realm = Realm::new();
                 for job in jobs {
-                    if job.reset_realm {
+                    if matches!(job.preparation, RealmPreparation::Reset) {
                         realm = Realm::new();
                     }
-                    let interactive = matches!(&job.request, WorkerRequest::Script { english_retry: false, .. });
+                    let interactive = matches!(&job.request, WorkerRequest::Script(_));
                     crate::interaction::set_host(interactive.then(|| job.reply.clone()));
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.request.run(&mut realm)));
                     crate::interaction::set_host(None);
@@ -457,44 +553,39 @@ impl ScriptSession {
                             }
                         }
                     };
-                    executing.store(false, SeqCst);
+                    progress.lock().unwrap_or_else(std::sync::PoisonError::into_inner).returned(&job.ticket);
                     let _ = job.reply.send(InteractiveEvent::Complete(outcome));
                 }
             })
             .map_err(|e| e.to_string())?;
-        self.worker_lifetime = handle;
-        self.sender = Some(sender);
+        self.worker = WorkerConnection::Attached { sender, lifetime: handle };
         Ok(())
     }
     /// Whether the native worker still owns an invocation, including one waiting for a prompt.
     pub fn is_executing(&self) -> bool {
-        self.executing.load(std::sync::atomic::Ordering::SeqCst)
+        self.progress.lock().unwrap_or_else(std::sync::PoisonError::into_inner).executing()
     }
 
     /// An asynchronous completion remains pending until its document outcome is accepted or discarded.
     pub fn is_pending(&self) -> bool {
-        self.busy.load(std::sync::atomic::Ordering::SeqCst)
+        self.receipt.is_some()
     }
     /// Acknowledge a received completion before applying its edits on the same document realm.
     pub fn acknowledge_completion(&mut self) {
-        self.busy.store(false, std::sync::atomic::Ordering::SeqCst);
+        if let Some(ticket) = self.receipt.take() {
+            self.progress.lock().unwrap_or_else(std::sync::PoisonError::into_inner).acknowledge(&ticket);
+        }
     }
     /// Detach the old worker and retain its lifetime so it still occupies this document's slot.
     pub fn retire_timed_out_worker(&mut self) {
-        self.sender = None;
+        drop(self.worker.transfer());
         self.acknowledge_completion();
     }
 
     /// Fork the realm while keeping this document's worker reservation and execution gate.
     /// Old invocation handles cannot submit work through the successor's channel.
     pub fn fresh_realm(&mut self) -> Self {
-        Self {
-            sender: self.sender.take(),
-            executing: self.executing.clone(),
-            worker_lifetime: self.worker_lifetime.clone(),
-            reset_realm: true,
-            ..Self::default()
-        }
+        Self { worker: self.worker.transfer(), progress: self.progress.clone(), preparation: RealmPreparation::Reset, ..Self::default() }
     }
 
     /// Drop state from callbacks belonging to a rejected PDF edit.
@@ -508,12 +599,12 @@ impl ScriptSession {
     }
     /// Run a callback within the remaining time of a larger operation.
     pub fn run_with_limit(&mut self, job: Job, answers: &[Option<String>], limit: std::time::Duration) -> Outcome {
-        self.run_timed(WorkerRequest::Script { job: Box::new(job), english_retry: false }, answers, limit)
+        self.run_timed(WorkerRequest::Script(Box::new(job)), answers, limit)
     }
 
     /// Retry formatting in a fresh context on the document worker, within the caller's remaining time.
     pub fn run_english_retry(&mut self, job: Job, limit: std::time::Duration) -> Outcome {
-        self.run_timed(WorkerRequest::Script { job: Box::new(job), english_retry: true }, &[], limit)
+        self.run_timed(WorkerRequest::EnglishRetry(Box::new(job)), &[], limit)
     }
 
     /// Dispatch trusted host work to the document's already initialized realm.
@@ -921,6 +1012,31 @@ mod tests {
         session.acknowledge_completion();
         assert_eq!(session.run(job("buffer"), &[]).result.as_deref(), Some("pending"));
     }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn acknowledging_an_old_realm_does_not_release_its_successors_invocation() {
+        use std::time::Duration;
+
+        let mut predecessor = ScriptSession::default();
+        let completed = predecessor.start(job("1;")).unwrap();
+        assert!(matches!(completed.recv_timeout(Duration::from_secs(2)).unwrap(), InteractiveEvent::Complete(_)));
+
+        let mut successor = predecessor.fresh_realm();
+        let running = successor.start(job("app.alert('Pause');")).unwrap();
+        let InteractiveEvent::Prompt(_, reply) = running.recv_timeout(Duration::from_secs(2)).unwrap() else {
+            panic!("expected the successor to wait for the host");
+        };
+        predecessor.acknowledge_completion();
+        assert!(successor.is_executing());
+        assert!(successor.is_pending());
+        assert!(successor.start(job("2;")).is_err());
+
+        reply.send(None).unwrap();
+        assert!(matches!(running.recv_timeout(Duration::from_secs(2)).unwrap(), InteractiveEvent::Complete(_)));
+        successor.acknowledge_completion();
+        assert_eq!(successor.run(job("3;"), &[]).result.as_deref(), Some("3"));
+    }
     /// Multiple prompt round trips share one wall-clock budget.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
@@ -953,7 +1069,8 @@ mod tests {
         let out = session.run_with_limit(job("buffer='late';held.custom=99;"), &[], Duration::ZERO);
         assert!(out.execution_refused);
         let deadline = Instant::now() + Duration::from_secs(2);
-        while session.worker_lifetime.upgrade().is_some() {
+        while matches!(&session.worker, WorkerConnection::Attached { lifetime, .. } | WorkerConnection::Detached { lifetime } if lifetime.upgrade().is_some())
+        {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -963,10 +1080,10 @@ mod tests {
     #[test]
     fn a_detached_worker_holds_the_documents_slot_until_it_exits() {
         let worker = Arc::new(());
-        let mut session = ScriptSession { worker_lifetime: Arc::downgrade(&worker), ..Default::default() };
+        let mut session = ScriptSession { worker: WorkerConnection::Detached { lifetime: Arc::downgrade(&worker) }, ..Default::default() };
         let out = session.run(job("1+1"), &[]);
         assert!(out.execution_refused);
-        assert!(session.sender.is_none());
+        assert!(matches!(session.worker, WorkerConnection::Detached { .. }));
         drop(worker);
         assert_eq!(session.run(job("1+1"), &[]).result.as_deref(), Some("2"));
     }
@@ -1163,14 +1280,14 @@ mod cache_lifecycle_tests {
             assert_eq!(out.error, None);
             assert_eq!(out.result.as_deref(), Some("true"));
             assert_eq!(out.requests, [crate::Request::FocusField { name: field.name.clone(), object_id: 17 }]);
-            assert_eq!(crate::host::host(realm.context.as_ref().unwrap()).unwrap().borrow().objects.len(), 1);
+            assert_eq!(crate::host::host(realm.context().unwrap()).unwrap().borrow().objects.len(), 1);
         }
         field.object_id = Some(18);
         field.name = "replacement".into();
         job.fields = Arc::new(vec![field]);
         job.script = "getField('replacement');".into();
         assert_eq!(realm.run(job.clone()).error, None);
-        assert_eq!(crate::host::host(realm.context.as_ref().unwrap()).unwrap().borrow().objects.len(), 1);
+        assert_eq!(crate::host::host(realm.context().unwrap()).unwrap().borrow().objects.len(), 1);
         job.script = "held.value;".into();
         assert!(realm.run(job).error.is_some());
     }

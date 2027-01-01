@@ -735,20 +735,28 @@ pub(crate) fn scand(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResul
 /// `util.printx(cFormat, cSource)`: `?` any character, `X` letter or digit, `A` letter, `9`
 /// digit, `*` the rest, `\` escape, `>` / `<` / `=` upper / lower / as is.
 pub(crate) fn printx(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    enum MaskCase {
+        AsWritten,
+        Upper,
+        Lower,
+    }
+
     let mask = text(&arg(args, 0), ctx)?;
     let value = text(&arg(args, 1), ctx)?;
     let mut pattern = mask.chars();
     let mut input = value.chars();
     let mut out = String::new();
-    let mut mode = '=';
+    let mut case = MaskCase::AsWritten;
     while let Some(token) = pattern.next() {
-        let mut append = |c: char| match mode {
-            '>' => out.extend(c.to_uppercase()),
-            '<' => out.extend(c.to_lowercase()),
-            _ => out.push(c),
+        let mut append = |c: char| match case {
+            MaskCase::AsWritten => out.push(c),
+            MaskCase::Upper => out.extend(c.to_uppercase()),
+            MaskCase::Lower => out.extend(c.to_lowercase()),
         };
         match token {
-            '>' | '<' | '=' => mode = token,
+            '>' => case = MaskCase::Upper,
+            '<' => case = MaskCase::Lower,
+            '=' => case = MaskCase::AsWritten,
             '\\' => out.push(pattern.next().unwrap_or('\\')),
             '*' => input.by_ref().for_each(append),
             'X' | 'A' | '9' | '?' => {

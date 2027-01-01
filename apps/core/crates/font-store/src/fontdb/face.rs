@@ -7,11 +7,12 @@ use super::{
 };
 use kurbo::{PathEl, Point};
 use skrifa::{FontRef, raw::TableProvider};
-#[cfg(not(target_arch = "wasm32"))]
-use std::sync::atomic::AtomicU64;
 use std::{
     cell::RefCell,
-    sync::{OnceLock, Weak, atomic::AtomicBool},
+    sync::{
+        OnceLock, Weak,
+        atomic::{AtomicBool, AtomicU8},
+    },
 };
 
 pub const FALLBACK_FAMILY: &str = "Source Sans 3";
@@ -53,6 +54,40 @@ pub(super) enum FontBytes {
     Static(&'static [u8]),
 }
 
+#[derive(Clone, Copy)]
+#[repr(u8)]
+enum HintingPhase {
+    #[cfg(not(target_arch = "wasm32"))]
+    Enabled = 0,
+    #[cfg(not(target_arch = "wasm32"))]
+    SlowDraw = 1,
+    Disabled = 2,
+}
+
+#[derive(Default)]
+pub(super) struct HintingState(AtomicU8);
+
+impl HintingState {
+    fn disabled(&self) -> bool {
+        self.0.load(Ordering::Relaxed) == HintingPhase::Disabled as u8
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn record(&self, slow: bool) -> bool {
+        self.0
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |phase| {
+                let next = match (phase, slow) {
+                    (phase, _) if phase == HintingPhase::Disabled as u8 => return None,
+                    (phase, true) if phase == HintingPhase::SlowDraw as u8 => HintingPhase::Disabled,
+                    (_, true) => HintingPhase::SlowDraw,
+                    (_, false) => HintingPhase::Enabled,
+                };
+                Some(next as u8)
+            })
+            .is_ok_and(|previous| slow && previous == HintingPhase::SlowDraw as u8)
+    }
+}
+
 impl AsRef<[u8]> for FontBytes {
     fn as_ref(&self) -> &[u8] {
         match self {
@@ -92,9 +127,7 @@ pub struct FontFace {
     pub(super) glyph_styles: OnceLock<GlyphStyles>,
     pub(super) outline_hinter: OnceLock<Option<HintingInstance>>,
     pub(super) retired: AtomicBool,
-    pub(super) hinting_off: AtomicBool,
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(super) hint_samples: AtomicU64,
+    pub(super) hinting: HintingState,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) hint_strike: std::time::Duration,
 }
@@ -388,8 +421,19 @@ impl FontFace {
     pub(super) fn count_hinted(&self, slow: bool) -> bool {
         // Tolerate an isolated delay. Two consecutive missed budgets switch the
         // current face to unhinted drawing, regardless of older activity.
-        let previous = self.hint_samples.swap(u64::from(slow), Ordering::Relaxed);
-        slow && previous != 0 && self.hinting_off.compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed).is_ok()
+        self.hinting.record(slow)
+    }
+
+    pub(super) fn hinting_disabled(&self) -> bool {
+        self.hinting.disabled()
+    }
+
+    pub(super) fn retire(&self) {
+        self.retired.store(true, Ordering::Release);
+    }
+
+    pub(super) fn is_retired(&self) -> bool {
+        self.retired.load(Ordering::Acquire)
     }
 
     pub(super) fn draw_outline(&self, gid: u32, limit: usize) -> FlipPen {
@@ -401,7 +445,7 @@ impl FontFace {
             return result;
         };
         let needed = glyph.draw_memory_size(Hinting::Embedded);
-        if !self.hinting_off.load(Ordering::Relaxed)
+        if !self.hinting_disabled()
             && needed <= HINT_WORKSPACE
             && let Some(interpreter) = self.hinter()
         {
@@ -413,7 +457,7 @@ impl FontFace {
             if self.count_hinted(clock.elapsed() > self.hint_strike) {
                 log::warn!("Disabling slow font interpreter for {:?}", self.family);
             }
-            if !self.hinting_off.load(Ordering::Relaxed) && drawn.is_ok() {
+            if !self.hinting_disabled() && drawn.is_ok() {
                 return result;
             }
             // Discard partial pen output before retrying without instructions.
@@ -458,13 +502,13 @@ impl FontFace {
         self.outline_hinter.get_or_init(|| self.rasterizer(None)).as_ref()
     }
     pub(super) fn screen_hinter(&self, ppem: f32) -> Option<HintingInstance> {
-        if !HINT_PPEM.contains(&ppem) || self.hinting_off.load(Ordering::Relaxed) {
+        if !HINT_PPEM.contains(&ppem) || self.hinting_disabled() {
             return None;
         }
         self.rasterizer(Some(ppem))
     }
     pub(super) fn hinted_glyph_outline(&self, gid: u32, hinter: &HintingInstance) -> Option<BezPath> {
-        if self.hinting_off.load(Ordering::Relaxed) {
+        if self.hinting_disabled() {
             return None;
         }
         let font = self.skrifa()?;
@@ -479,7 +523,7 @@ impl FontFace {
         let result = shared_workspace(needed, |buffer| glyph.draw(DrawSettings::hinted(hinter, false).with_memory(buffer), &mut output));
         #[cfg(not(target_arch = "wasm32"))]
         self.count_hinted(clock.elapsed() > self.hint_strike);
-        if self.hinting_off.load(Ordering::Relaxed) {
+        if self.hinting_disabled() {
             return None;
         }
         result.ok()?;

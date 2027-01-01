@@ -119,6 +119,18 @@ struct FlowMark {
 /// A flowed subform being laid out ([`Layouter::frames`]): where it sits across, its margins and
 /// border, its part on the content area the flow is in, and its parts on earlier ones (page
 /// index, the page's first item of the part, the part's box).
+#[derive(Clone, Copy)]
+enum FrameBorder {
+    Intact,
+    Omitted,
+}
+
+#[derive(Clone, Copy)]
+enum FragmentContent {
+    ItemsOnly,
+    HoldsSplitField,
+}
+
 struct Frame {
     x: f64,
     w: f64,
@@ -132,14 +144,22 @@ struct Frame {
     /// Something inside didn't fit its content area: an item cut across areas, or one placed past
     /// the area's bottom (a table row taller than an area, an overflow leader and the row after it
     /// that don't fit together). The border is left out ([`Layouter::finish_frame`]).
-    lost: bool,
+    border_state: FrameBorder,
     /// A piece of a field being split sits in the part on this content area, whether or not it
     /// drew anything there (a widget with no border or fill draws nothing below the break): the
     /// part counts as holding something, as one that got items does.
-    held: bool,
+    content: FragmentContent,
 }
 
 impl Frame {
+    fn omit_border(&mut self) {
+        self.border_state = FrameBorder::Omitted;
+    }
+
+    fn holds_split_field(&self) -> bool {
+        matches!(self.content, FragmentContent::HoldsSplitField)
+    }
+
     fn fit_width(&mut self, (x, w): (f64, f64)) {
         if let Some((min, max)) = self.width_limits {
             self.x = x;
@@ -152,13 +172,73 @@ impl Frame {
     }
 }
 
+#[derive(Clone, Copy)]
+enum AreaFlow {
+    Empty,
+    Occupied,
+}
+
 struct Cursor {
     area: usize,
     content: usize,
     rect: Rect,
     y: f64,
-    /// Something from the flow was placed in this content area.
-    placed: bool,
+    flow: AreaFlow,
+}
+
+impl Cursor {
+    fn occupied(&self) -> bool {
+        matches!(self.flow, AreaFlow::Occupied)
+    }
+
+    fn record_placement(&mut self) {
+        self.flow = AreaFlow::Occupied;
+    }
+
+    fn page_has_flow(&self) -> bool {
+        self.occupied() || self.content > 0
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+enum PageTarget {
+    #[default]
+    Default,
+    Break(usize),
+    Overflow(usize),
+}
+
+#[derive(Clone, Copy, Default)]
+struct PagePreference {
+    target: PageTarget,
+    /// Invalidates saved overflow scopes whenever an explicit break chooses a new target.
+    generation: u64,
+}
+
+impl PagePreference {
+    fn area(self) -> Option<usize> {
+        match self.target {
+            PageTarget::Default => None,
+            PageTarget::Break(id) | PageTarget::Overflow(id) => Some(id),
+        }
+    }
+
+    fn select_break(&mut self, target: usize) {
+        self.target = PageTarget::Break(target);
+        self.generation = self.generation.saturating_add(1);
+    }
+
+    fn enter_overflow(&mut self, target: usize) -> Self {
+        let previous = *self;
+        self.target = PageTarget::Overflow(target);
+        previous
+    }
+
+    fn leave_overflow(&mut self, previous: Self) {
+        if self.generation == previous.generation {
+            *self = previous;
+        }
+    }
 }
 
 /// An empty field a page break is splitting ([`Layouter::splitting`]): its widget's SOM path, its
@@ -217,12 +297,8 @@ struct Layouter<'t> {
     /// The flowed subforms being laid out, outermost first: a break between their children
     /// closes their parts on one content area and opens new ones on the next.
     frames: Vec<Frame>,
-    /// The `pageArea` index used for an untargeted new page. Explicit break targets stick.
-    /// An `overflow` target is installed only while its subform is laid out, then the previous
-    /// selection returns unless a later explicit break replaced it (`preferred_epoch`).
-    preferred_area: Option<usize>,
-    /// Bumped when an explicit break selects [`Self::preferred_area`].
-    preferred_epoch: u64,
+    /// The selected page area for an untargeted new page and its overflow scope.
+    page_preference: PagePreference,
     /// What scripts set on page-master content, applied to each page's copy by its own SOM path.
     overrides: Option<&'t crate::script::Overrides>,
     /// The pages' copies of master content that overrides changed, kept for the whole layout so
@@ -305,8 +381,7 @@ fn layout_inner(tpl: &Template, data: Option<&DataNode>, overrides: Option<&crat
         field_border: None,
         views: Views::ALL,
         frames: Vec::new(),
-        preferred_area: None,
-        preferred_epoch: 0,
+        page_preference: PagePreference::default(),
         overrides,
         master_copies: Vec::new(),
     };

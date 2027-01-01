@@ -545,17 +545,24 @@ type Point = [f32; 2];
 type Contour = (Vec<Point>, bool);
 
 #[derive(Default)]
+enum ContourState {
+    #[default]
+    Between,
+    Open(Vec<Point>),
+}
+
+#[derive(Default)]
 struct PathBuilder {
     contours: Vec<Contour>,
-    open: Vec<Point>,
+    current: ContourState,
 }
 
 impl PathBuilder {
     fn end(&mut self, closed: bool) {
-        if self.open.len() < 2 {
-            self.open.clear();
-        } else {
-            self.contours.push((std::mem::take(&mut self.open), closed));
+        if let ContourState::Open(points) = std::mem::take(&mut self.current)
+            && points.len() >= 2
+        {
+            self.contours.push((points, closed));
         }
     }
 
@@ -563,20 +570,22 @@ impl PathBuilder {
         match command {
             'M' => {
                 self.end(false);
-                self.open.push([x, y]);
+                self.current = ContourState::Open(vec![[x, y]]);
             }
             'L' | 'H' | 'V' | 'Q' | 'C' => {
-                let origin = self.open.last().ok_or_else(|| format!("{command} without a current point"))?;
-                let [px, py] = *origin;
+                let ContourState::Open(points) = &mut self.current else {
+                    return Err(format!("{command} without a current point"));
+                };
+                let [px, py] = points[points.len() - 1];
                 match command {
-                    'L' => self.open.push([x, y]),
-                    'H' => self.open.push([x, py]),
-                    'V' => self.open.push([px, x]),
+                    'L' => points.push([x, y]),
+                    'H' => points.push([x, py]),
+                    'V' => points.push([px, x]),
                     'Q' => {
                         for i in 1..=12 {
                             let t = i as f32 / 12.0;
                             let u = 1.0 - t;
-                            self.open.push([u * u * px + 2.0 * u * t * x + t * t * a, u * u * py + 2.0 * u * t * y + t * t * b]);
+                            points.push([u * u * px + 2.0 * u * t * x + t * t * a, u * u * py + 2.0 * u * t * y + t * t * b]);
                         }
                     }
                     _ => {
@@ -585,7 +594,7 @@ impl PathBuilder {
                             let u = 1.0 - t;
                             let weights = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
                             let sum = |points: [f32; 4]| weights.into_iter().zip(points).map(|(w, p)| w * p).sum();
-                            self.open.push([sum([px, x, a, c]), sum([py, y, b, d])]);
+                            points.push([sum([px, x, a, c]), sum([py, y, b, d])]);
                         }
                     }
                 }
@@ -596,7 +605,11 @@ impl PathBuilder {
                     return Err("bad arc".into());
                 }
                 let count = (sweep.abs() / 7.5).ceil().max(2.0) as usize;
-                self.open.extend((0..=count).map(|i| polar(x, y, a, b + sweep * i as f32 / count as f32)));
+                let arc = (0..=count).map(|i| polar(x, y, a, b + sweep * i as f32 / count as f32));
+                match &mut self.current {
+                    ContourState::Between => self.current = ContourState::Open(arc.collect()),
+                    ContourState::Open(points) => points.extend(arc),
+                }
             }
             'O' => {
                 if a <= 0.0 {

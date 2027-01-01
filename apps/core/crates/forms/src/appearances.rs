@@ -32,8 +32,28 @@ pub fn with_field_appearances(doc: &Document) -> Option<Document> {
 /// the same objects as then (see [`FieldAppearanceCache`]).
 pub fn with_field_appearances_cached(doc: &Document, cache: &mut FieldAppearanceCache) -> Option<Document> {
     let draw_all = need_appearances(doc);
-    let mut target = None;
-    let mut forms_checked = false;
+    enum Appearance<'a> {
+        Toggle(&'a str),
+        PushButton,
+        Value,
+    }
+
+    enum Regeneration {
+        Unchanged,
+        Draft(Document),
+    }
+
+    impl Regeneration {
+        fn draft(&mut self, source: &Document) -> &mut Document {
+            if matches!(self, Self::Unchanged) {
+                *self = Self::Draft(source.clone());
+            }
+            let Self::Draft(document) = self else { unreachable!() };
+            document
+        }
+    }
+
+    let mut output = Regeneration::Unchanged;
     for field in fields(doc) {
         for widget in &field.widgets {
             let object = doc.get(widget.obj);
@@ -43,7 +63,7 @@ pub fn with_field_appearances_cached(doc: &Document, cache: &mut FieldAppearance
                 .map(|value| doc.resolve(value))
                 .and_then(|value| value.as_dict().and_then(|ap| ap.get(b"N")).map(|value| doc.resolve(value)));
             let normal = normal.as_deref();
-            let state = match field.kind {
+            let appearance = match field.kind {
                 FieldKind::CheckBox | FieldKind::Radio => {
                     let active = field.value.first().map(String::as_str).filter(|value| !value.is_empty() && *value != "Off");
                     let ours = active.filter(|value| widget.on_state.as_deref().map_or(field.kind == FieldKind::CheckBox, |state| state == *value));
@@ -53,34 +73,35 @@ pub fn with_field_appearances_cached(doc: &Document, cache: &mut FieldAppearance
                     if !described && (empty_off_state || shows_stream(doc, normal, Some(state))) {
                         continue;
                     }
-                    Some(state)
+                    Appearance::Toggle(state)
                 }
-                FieldKind::PushButton if !shows_stream(doc, normal, widget.state.as_deref()) => None,
-                FieldKind::Text | FieldKind::Combo | FieldKind::List if draw_all || !shows_stream(doc, normal, widget.state.as_deref()) => None,
+                FieldKind::PushButton if !shows_stream(doc, normal, widget.state.as_deref()) => Appearance::PushButton,
+                FieldKind::Text | FieldKind::Combo | FieldKind::List if draw_all || !shows_stream(doc, normal, widget.state.as_deref()) => {
+                    Appearance::Value
+                }
                 _ => continue,
             };
 
-            if !forms_checked {
+            if matches!(output, Regeneration::Unchanged) {
                 cache.check_form(form_inputs(doc));
-                forms_checked = true;
             }
             let inputs = widget_inputs(doc, widget);
             let mut stream = if let Some(cached) = cache.get(widget.obj, &inputs) {
                 cached
             } else {
-                let stream = match (state, field.kind) {
-                    (Some(state), _) => appearance::button_state_shown(doc, &field, widget, state != "Off"),
-                    (None, FieldKind::PushButton) => appearance::push_button_shown(doc, &field, widget),
-                    _ => appearance::field_appearance_drawn(doc, &field, widget, &field.value, true).0,
+                let stream = match appearance {
+                    Appearance::Toggle(state) => appearance::button_state_shown(doc, &field, widget, state != "Off"),
+                    Appearance::PushButton => appearance::push_button_shown(doc, &field, widget),
+                    Appearance::Value => appearance::field_appearance_drawn(doc, &field, widget, &field.value, true).0,
                 };
                 cache.insert(widget.obj, inputs, &stream);
                 stream
             };
-            let draft = target.get_or_insert_with(|| doc.clone());
+            let draft = output.draft(doc);
             fonts::shaped_text::store_streams(draft, &mut stream.dict);
             let stream = Object::Ref(draft.add(Object::Stream(stream)));
             let mut normal = Dict::new();
-            let replacement = if let Some(state) = state {
+            let replacement = if let Appearance::Toggle(state) = appearance {
                 normal.set(name_bytes(state), stream);
                 Object::Dict(normal)
             } else {
@@ -88,16 +109,19 @@ pub fn with_field_appearances_cached(doc: &Document, cache: &mut FieldAppearance
             };
             let mut fresh = Dict::new();
             fresh.set(b"N".to_vec(), replacement);
-            let appearance = merged_appearance(draft, widget.obj, &fresh);
+            let merged = merged_appearance(draft, widget.obj, &fresh);
             let _ = draft.update_dict(widget.obj, |object| {
-                object.set(b"AP".to_vec(), Object::Dict(appearance));
-                if let Some(state) = state {
+                object.set(b"AP".to_vec(), Object::Dict(merged));
+                if let Appearance::Toggle(state) = appearance {
                     object.set(b"AS".to_vec(), Object::Name(name_bytes(state)));
                 }
             });
         }
     }
-    target
+    match output {
+        Regeneration::Unchanged => None,
+        Regeneration::Draft(document) => Some(document),
+    }
 }
 
 /// Whether a widget's normal appearance `normal` (`/AP /N`, resolved) gives a stream to draw: the

@@ -345,9 +345,13 @@ fn with_entry<T>(doc: &Document, dict: &Dict, key: &[u8], read: impl FnOnce(&Obj
 }
 
 #[derive(Default)]
-struct Intent {
-    chosen_channels: Option<Option<i64>>,
-    has_stream: bool,
+enum Intent {
+    #[default]
+    Absent,
+    FirstProfileUnusable,
+    StreamFound {
+        first_channels: Option<i64>,
+    },
 }
 
 impl Intent {
@@ -357,35 +361,45 @@ impl Intent {
             if intent.name(b"S") != Some(b"GTS_PDFA1") {
                 return true;
             }
-            with_entry(doc, intent, b"DestOutputProfile", |profile| {
-                let stream = match profile {
-                    Object::Stream(stream) => Some(stream),
-                    _ => None,
-                };
-                result.has_stream |= stream.is_some();
-                if result.chosen_channels.is_none() {
-                    result.chosen_channels = Some(stream.and_then(|stream| {
-                        stream.dict.int(b"N").or_else(|| {
-                            let profile = stream.decoded_within(MAX_ICC_PROFILE).ok()?;
-                            match profile.get(16..20)? {
-                                b"GRAY" => Some(1),
-                                b"RGB " => Some(3),
-                                b"CMYK" => Some(4),
-                                _ => None,
-                            }
-                        })
-                    }));
+            with_entry(doc, intent, b"DestOutputProfile", |profile| match (&result, profile) {
+                (Self::Absent, Object::Stream(stream)) => {
+                    let first_channels = stream.dict.int(b"N").or_else(|| {
+                        let profile = stream.decoded_within(MAX_ICC_PROFILE).ok()?;
+                        match profile.get(16..20)? {
+                            b"GRAY" => Some(1),
+                            b"RGB " => Some(3),
+                            b"CMYK" => Some(4),
+                            _ => None,
+                        }
+                    });
+                    result = Self::StreamFound { first_channels };
                 }
+                (Self::Absent, _) => result = Self::FirstProfileUnusable,
+                // Later streams satisfy the stream requirement. Channels still come from the first profile.
+                (Self::FirstProfileUnusable, Object::Stream(_)) => result = Self::StreamFound { first_channels: None },
+                _ => {}
             });
-            !result.has_stream
+            !result.has_stream()
         });
         result
+    }
+
+    fn has_stream(&self) -> bool {
+        matches!(self, Self::StreamFound { .. })
+    }
+
+    fn chosen_channels(&self) -> Option<Option<i64>> {
+        match *self {
+            Self::Absent => None,
+            Self::FirstProfileUnusable => Some(None),
+            Self::StreamFound { first_channels } => Some(first_channels),
+        }
     }
 }
 
 #[cfg(test)]
 fn pdfa_intent_profile(doc: &Document) -> Option<Option<i64>> {
-    Intent::inspect(doc).chosen_channels
+    Intent::inspect(doc).chosen_channels()
 }
 
 fn has_pdfa_intent(doc: &Document) -> bool {
@@ -428,7 +442,7 @@ pub fn verify(doc: &Document, level: Level) -> Vec<Issue> {
             }
         });
     }
-    scan.transparency(&pages, intent.has_stream);
+    scan.transparency(&pages, intent.has_stream());
     let fonts = drawing_fonts(doc, &objects);
     for (reference, object) in &objects {
         scan.inspect(object, fonts.contains(reference), uses.get(reference).copied());
@@ -628,7 +642,7 @@ impl Verification<'_> {
         if colour.incomplete {
             self.issue("6.2.3", "Some content could not be read for device colour", None, None, false);
         }
-        if let Some(components) = intent.chosen_channels {
+        if let Some(components) = intent.chosen_channels() {
             if colour.cmyk && !(colour.default_cmyk || components == Some(4)) {
                 self.issue("6.2.4.3", "DeviceCMYK is used, but the PDF/A output intent isn't a CMYK profile", None, None, false);
             }

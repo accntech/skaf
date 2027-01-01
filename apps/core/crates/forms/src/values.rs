@@ -329,16 +329,27 @@ pub fn calculations_changed(before: &[Field], after: &[Field]) -> Vec<String> {
 }
 
 pub(crate) fn write_value(doc: &mut Document, f: &Field, value: &FieldValue, scripts: &mut dyn Scripts) -> Result<(), FormError> {
-    write_value_impl(doc, f, value, scripts, false)
+    write_value_impl(doc, f, value, scripts, WriteIntent::Commit)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WriteIntent {
+    Commit,
+    Reset,
+}
+
+enum TextAppearance {
+    Draw(scripting::TargetSnapshot),
+    Deferred,
 }
 
 /// Persist a value according to the field kind. A reset bypasses custom input validation and
 /// defers text and choice appearances.
-fn write_value_impl(doc: &mut Document, f: &Field, value: &FieldValue, scripts: &mut dyn Scripts, resetting: bool) -> Result<(), FormError> {
+fn write_value_impl(doc: &mut Document, f: &Field, value: &FieldValue, scripts: &mut dyn Scripts, intent: WriteIntent) -> Result<(), FormError> {
     match f.kind {
         FieldKind::Text => {
             let FieldValue::Text(text) = value else { return wrong_value(f, value) };
-            write_text(doc, f, text, scripts, resetting)
+            write_text(doc, f, text, scripts, intent)
         }
         FieldKind::CheckBox | FieldKind::Radio => {
             let (state, widget) = button_selection(f, value)?;
@@ -349,7 +360,7 @@ fn write_value_impl(doc: &mut Document, f: &Field, value: &FieldValue, scripts: 
         }
         FieldKind::Combo | FieldKind::List => {
             let plan = Selection::read(f, value)?;
-            plan.write(doc, f, scripts, resetting)
+            plan.write(doc, f, scripts, intent)
         }
         FieldKind::PushButton => invalid(format!("{:?} is a button; it has no value", f.name)),
         FieldKind::Signature => invalid(format!("{:?} is a signature field; sign it with Fill & Sign or a digital ID", f.name)),
@@ -360,7 +371,7 @@ fn wrong_value(field: &Field, value: &FieldValue) -> Result<(), FormError> {
     invalid(format!("{:?} is a {:?} field and can't take {value:?}", field.name, field.kind))
 }
 
-fn write_text(doc: &mut Document, field: &Field, value: &str, scripts: &mut dyn Scripts, resetting: bool) -> Result<(), FormError> {
+fn write_text(doc: &mut Document, field: &Field, value: &str, scripts: &mut dyn Scripts, intent: WriteIntent) -> Result<(), FormError> {
     if let Some(max) = field.max_len
         && value.chars().nth(max).is_some()
     {
@@ -371,7 +382,13 @@ fn write_text(doc: &mut Document, field: &Field, value: &str, scripts: &mut dyn 
     }
     let checked = field.actions.keystroke(&field.name, value).map_err(FormError::Format)?;
     af::validate(&field.actions.validate, &checked).map_err(FormError::Rejected)?;
-    let (text, refresh) = if resetting { (checked, false) } else { scripting::accept(doc, field, &checked, scripts)? };
+    let (text, appearance) = match intent {
+        WriteIntent::Reset => (checked, TextAppearance::Deferred),
+        WriteIntent::Commit => {
+            let accepted = scripting::accept(doc, field, &checked, scripts)?;
+            (accepted.value, TextAppearance::Draw(accepted.snapshot))
+        }
+    };
     let empty = text.is_empty() && !crate::author::ancestor_sets(doc, field.obj, b"V");
     doc.update_dict(field.obj, |dict| {
         if empty {
@@ -381,11 +398,16 @@ fn write_text(doc: &mut Document, field: &Field, value: &str, scripts: &mut dyn 
         }
         dict.remove(b"RV");
     })?;
-    if !resetting {
-        let current = if refresh { fields(doc).into_iter().find(|current| current.obj == field.obj) } else { None };
-        redraw(doc, current.as_ref().unwrap_or(field), std::slice::from_ref(&text), scripts)?;
+    match appearance {
+        TextAppearance::Deferred => Ok(()),
+        TextAppearance::Draw(snapshot) => {
+            let current = match snapshot {
+                scripting::TargetSnapshot::Refresh => fields(doc).into_iter().find(|current| current.obj == field.obj),
+                scripting::TargetSnapshot::BeforeScripts => None,
+            };
+            redraw(doc, current.as_ref().unwrap_or(field), std::slice::from_ref(&text), scripts)
+        }
     }
-    Ok(())
 }
 
 fn button_selection<'a>(field: &'a Field, requested: &'a FieldValue) -> Result<(Option<&'a str>, Option<usize>), FormError> {
@@ -519,7 +541,7 @@ impl Selection {
         Ok(chosen)
     }
 
-    fn write(self, doc: &mut Document, field: &Field, scripts: &mut dyn Scripts, resetting: bool) -> Result<(), FormError> {
+    fn write(self, doc: &mut Document, field: &Field, scripts: &mut dyn Scripts, intent: WriteIntent) -> Result<(), FormError> {
         let top = list_scroll(field, &self.positions, field.options.len());
         let value = match self.exports.as_slice() {
             [] if crate::author::ancestor_sets(doc, field.obj, b"V") => Some(Object::String(PdfString::text(""))),
@@ -542,7 +564,7 @@ impl Selection {
             }
         })?;
         scroll_widgets(doc, field, &self.positions, field.options.len())?;
-        if !resetting {
+        if intent == WriteIntent::Commit {
             let mut shown = field.clone();
             shown.value = self.exports;
             shown.selected = self.positions;
@@ -1099,7 +1121,7 @@ pub fn reset_with_formatting(
             FieldKind::PushButton | FieldKind::Signature => continue,
         };
         field.flags &= !flags::NO_TOGGLE_TO_OFF;
-        match write_value_impl(doc, &field, &value, scripts, true) {
+        match write_value_impl(doc, &field, &value, scripts, WriteIntent::Reset) {
             Err(FormError::ReadOnly(_)) => continue,
             result => result?,
         }

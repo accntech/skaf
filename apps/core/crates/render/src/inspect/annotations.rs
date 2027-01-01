@@ -738,18 +738,37 @@ impl<'a> Inspector<'a> {
         let ft = self.name(d, b"FT").or(ft);
         let ff = d.get(b"Ff").ok().and_then(|v| v.as_i64().ok()).or(ff);
         let kids = self.list(d, b"Kids").unwrap_or_default();
-        let mut branches = false;
-        let mut first = None;
-        let mut widget = None;
+        enum WidgetCandidate<'a> {
+            Missing,
+            Fallback(&'a Dictionary),
+            Explicit(&'a Dictionary),
+        }
+
+        enum Children<'a> {
+            Terminal(WidgetCandidate<'a>),
+            Branch(WidgetCandidate<'a>),
+        }
+
+        impl<'a> Children<'a> {
+            fn candidate(&mut self) -> &mut WidgetCandidate<'a> {
+                match self {
+                    Self::Terminal(widget) | Self::Branch(widget) => widget,
+                }
+            }
+        }
+
+        let mut children = Children::Terminal(WidgetCandidate::Missing);
         if let Some(id) = here {
             walk.path.push(id)
         }
         for kid in kids {
             let Some(k) = self.dict(kid) else { continue };
             if !k.has(b"T") {
-                first.get_or_insert(k);
-                if widget.is_none() && self.name(k, b"Subtype").as_deref() == Some("Widget") {
-                    widget = Some(k)
+                let candidate = children.candidate();
+                if !matches!(candidate, WidgetCandidate::Explicit(_)) && self.name(k, b"Subtype").as_deref() == Some("Widget") {
+                    *candidate = WidgetCandidate::Explicit(k);
+                } else if matches!(candidate, WidgetCandidate::Missing) {
+                    *candidate = WidgetCandidate::Fallback(k);
                 }
                 continue;
             }
@@ -757,7 +776,9 @@ impl<'a> Inspector<'a> {
             if kid.as_reference().is_ok_and(|id| walk.path.contains(&id) || (walk.roots.contains(&id) && (here.is_none() || here != actual))) {
                 continue;
             }
-            branches = true;
+            children = match children {
+                Children::Terminal(candidate) | Children::Branch(candidate) => Children::Branch(candidate),
+            };
             let own;
             let parent = if actual == here {
                 &name
@@ -770,15 +791,24 @@ impl<'a> Inspector<'a> {
         if here.is_some() {
             walk.path.pop();
         }
-        if branches && widget.is_none() {
-            return;
-        }
+        let (has_named_children, candidate) = match children {
+            Children::Terminal(candidate) => (false, candidate),
+            Children::Branch(candidate @ WidgetCandidate::Explicit(_)) => (true, candidate),
+            Children::Branch(_) => return,
+        };
         let kind = field_kind(ft.as_deref().unwrap_or_default(), ff.unwrap_or_default());
         let value = self.field_value(d, kind == FieldKind::Signature);
-        let named = if first.is_none() && !d.has(b"Rect") { here.and_then(|id| self.backing_widget(id)) } else { None };
-        let w = widget.or_else(|| d.has(b"Rect").then_some(d)).or(first).or_else(|| self.doc.get_dictionary(named?).ok());
+        let named = if matches!(candidate, WidgetCandidate::Missing) && !d.has(b"Rect") { here.and_then(|id| self.backing_widget(id)) } else { None };
+        let w = match candidate {
+            WidgetCandidate::Explicit(widget) => Some(widget),
+            _ if d.has(b"Rect") => Some(d),
+            WidgetCandidate::Fallback(first) => Some(first),
+            WidgetCandidate::Missing => named.and_then(|named| self.doc.get_dictionary(named).ok()),
+        };
         let relevant = || {
-            kids.iter().filter(|k| !branches || self.dict(k).is_some_and(|a| !a.has(b"T") && self.name(a, b"Subtype").as_deref() == Some("Widget")))
+            kids.iter().filter(|k| {
+                !has_named_children || self.dict(k).is_some_and(|a| !a.has(b"T") && self.name(a, b"Subtype").as_deref() == Some("Widget"))
+            })
         };
         let page = w.and_then(|a| self.page_of(a.get(b"P").ok()?)).or_else(|| {
             let places = self.annotation_pages.get_or_init(|| self.index_annots(|page, id| Some((id, page))));

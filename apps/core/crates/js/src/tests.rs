@@ -270,11 +270,11 @@ fn util_printf_printd_and_printx() {
     let o = go(
         "event.value = [util.printf('%,0.2f', 1234567.891), util.printf('%05d|%s|%x', 42, 'hi', 255), util.printf('%,2.2f', 1234.5), \
          util.printd('mmm d, yyyy HH:MM', new Date(2024, 0, 5, 9, 7)), util.printd('dddd', new Date(2024, 0, 5)), \
-         util.printx('(999) 999-9999', '5551234567'), util.printx('>AAA', 'abc')].join('|');",
+         util.printx('(999) 999-9999', '5551234567'), util.printx('>AAA', 'abc'), util.printx('>A<A=A', 'aBC')].join('|');",
         &Event::field("Calculate", "total", ""),
     );
     assert_eq!(o.error, None);
-    assert_eq!(o.value, "1,234,567.89|00042|hi|FF|1.234,50|Jan 5, 2024 09:07|Friday|(555) 123-4567|ABC");
+    assert_eq!(o.value, "1,234,567.89|00042|hi|FF|1.234,50|Jan 5, 2024 09:07|Friday|(555) 123-4567|ABC|AbC");
 }
 
 #[test]

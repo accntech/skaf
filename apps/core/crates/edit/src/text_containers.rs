@@ -67,6 +67,13 @@ struct Scan<'a> {
     path: Vec<usize>,
     items: Vec<Panel>,
 }
+
+enum PanelPath {
+    Empty,
+    Rectangle { bounds: Bounds, matrix: Matrix },
+    Complex,
+}
+
 impl Scan<'_> {
     fn record(&mut self, [x, y, w, h]: Bounds, matrix: Matrix) {
         let right = x + w;
@@ -90,8 +97,7 @@ impl Scan<'_> {
     }
     fn visit(&mut self, ops: &[Op], res: &Dict, mut matrix: Matrix) {
         let mut stack = vec![];
-        let mut pending = None;
-        let mut complex = false;
+        let mut path = PanelPath::Empty;
         self.path.push(0);
         let slot = self.path.len() - 1;
         for (i, op) in ops.iter().enumerate() {
@@ -118,25 +124,33 @@ impl Scan<'_> {
                     }
                 }
                 b"re" => {
-                    complex |= pending.is_some();
-                    pending = op.nums().map(|r| (r, matrix))
+                    path = match path {
+                        PanelPath::Empty => op.nums().map_or(PanelPath::Empty, |bounds| PanelPath::Rectangle { bounds, matrix }),
+                        PanelPath::Rectangle { .. } | PanelPath::Complex => PanelPath::Complex,
+                    };
                 }
-                b"m" | b"l" | b"c" | b"v" | b"y" => complex = true,
-                b"n" | b"s" | b"S" => {
-                    complex = false;
-                    pending = None
-                }
+                b"m" | b"l" | b"c" | b"v" | b"y" => path = PanelPath::Complex,
+                b"n" | b"s" | b"S" => path = PanelPath::Empty,
                 b"F" | b"f" | b"f*" | b"B" | b"B*" | b"b" | b"b*" => {
-                    if let Some((bounds, ctm)) = pending.take()
-                        && !complex
-                    {
-                        self.record(bounds, ctm)
+                    if let PanelPath::Rectangle { bounds, matrix } = std::mem::replace(&mut path, PanelPath::Empty) {
+                        self.record(bounds, matrix)
                     }
-                    complex = false
                 }
                 _ => (),
             }
         }
         self.path.pop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filled_text_panels_require_one_complete_rectangle() {
+        let ops = parse(b"re 0 0 20 40 re f 40 0 20 40 re re f 80 0 20 40 re 100 0 20 40 re f 120 0 20 40 re f").ops;
+        let panels = Containers::collect(&Document::new_empty(), &ops, &Dict::new());
+        assert_eq!(panels.0.iter().map(|panel| panel.local).collect::<Vec<_>>(), [[0., 0., 20., 40.], [120., 0., 140., 40.]]);
     }
 }

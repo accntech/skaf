@@ -116,7 +116,11 @@ impl<'a> Glyphs<'a> {
         let (names, based) = match encoding.as_ref().map(Held::get) {
             Some(Object::Dict(e)) => {
                 let list = encoding.as_ref().and_then(|e| e.key(doc, b"Differences"));
-                let names = differences(doc, list.as_ref().map(Held::get), tick)?.ok_or("has a /Differences array that can't be read");
+                let names = match differences(doc, list.as_ref().map(Held::get), tick) {
+                    Differences::Decoded(names) => Ok(names),
+                    Differences::Malformed => Err("has a /Differences array that can't be read"),
+                    Differences::Stopped => return None,
+                };
                 (names, e.get(b"BaseEncoding").is_some())
             }
             Some(Object::Name(_)) => (Err("names its encoding instead of giving its glyph names"), false),
@@ -128,33 +132,42 @@ impl<'a> Glyphs<'a> {
     }
 }
 
-/// The glyph names a `/Differences` array gives to single-byte codes (§9.6.5.1), calling `tick`
-/// before each element. `None` when `tick` says to stop; `Some(None)` when it isn't an array, or
-/// an element isn't an integer code in range or a name with a code before it, so some names
-/// can't be placed.
-fn differences(doc: &Document, list: Option<&Object>, tick: &mut impl FnMut() -> bool) -> Option<Option<BTreeMap<u8, Vec<u8>>>> {
+enum Differences {
+    Decoded(BTreeMap<u8, Vec<u8>>),
+    Malformed,
+    Stopped,
+}
+
+enum EncodingCursor {
+    AwaitingCode,
+    Next(u8),
+    Exhausted,
+}
+
+/// Read the glyph names a `/Differences` array assigns to single-byte codes.
+fn differences(doc: &Document, list: Option<&Object>, tick: &mut impl FnMut() -> bool) -> Differences {
     let mut names = BTreeMap::new();
-    let Some(list) = list else { return Some(Some(names)) };
-    let Some(items) = list.as_array() else { return Some(None) };
-    let mut code: Option<u8> = None;
+    let Some(list) = list else { return Differences::Decoded(names) };
+    let Some(items) = list.as_array() else { return Differences::Malformed };
+    let mut cursor = EncodingCursor::AwaitingCode;
     for item in items {
         if !tick() {
-            return None;
+            return Differences::Stopped;
         }
-        match Held::of(doc, item).get() {
+        cursor = match Held::of(doc, item).get() {
             Object::Int(n) => match u8::try_from(*n) {
-                Ok(n) => code = Some(n),
-                Err(_) => return Some(None),
+                Ok(code) => EncodingCursor::Next(code),
+                Err(_) => return Differences::Malformed,
             },
             Object::Name(name) => {
-                let Some(c) = code else { return Some(None) };
-                names.insert(c, name.clone());
-                code = c.checked_add(1);
+                let EncodingCursor::Next(code) = cursor else { return Differences::Malformed };
+                names.insert(code, name.clone());
+                code.checked_add(1).map_or(EncodingCursor::Exhausted, EncodingCursor::Next)
             }
-            _ => return Some(None),
-        }
+            _ => return Differences::Malformed,
+        };
     }
-    Some(Some(names))
+    Differences::Decoded(names)
 }
 
 /// The codes a text-showing operator's last operand shows: a string's bytes, or those of every

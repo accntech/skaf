@@ -65,7 +65,11 @@ impl Layouter<'_> {
             if let Some(label) = target {
                 self.warn_once(format!("a break names {label}, which is no content area; it moves to the next one"));
             }
-            return if after || start_new || self.cur.as_ref().is_some_and(|c| c.placed) { self.break_frames(0.0, false) } else { Ok(()) };
+            return if after || start_new || self.cur.as_ref().is_some_and(|cursor| cursor.occupied()) {
+                self.break_frames(0.0, false)
+            } else {
+                Ok(())
+            };
         };
         let current = self.cur.as_ref().map(|c| (c.area, c.content));
         if !start_new && current == Some(original) {

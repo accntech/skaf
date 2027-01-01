@@ -1,7 +1,7 @@
-#[cfg(not(target_arch = "wasm32"))]
-use super::CLOCK_EVERY;
 use super::ast::{Expr, Idx};
 use super::value::{Val, num_text, parse_num};
+#[cfg(not(target_arch = "wasm32"))]
+use super::{CLOCK_EVERY, Execution};
 use super::{
     HNode, HashSet, Interp, LIST_TOO_LONG, MAX_LIST, MAX_PARSE_DEPTH, MAX_STEPS, R, RAN_TOO_LONG, child_named, descendants_named, instances,
     resolve_som,
@@ -22,8 +22,11 @@ impl Interp<'_> {
             return Err(RAN_TOO_LONG.into());
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if check_time && self.deadline.is_some_and(|until| std::time::Instant::now() > until) {
-            self.out_of_time = true;
+        if check_time
+            && let Some(deadline) = self.deadline.as_ref()
+            && std::time::Instant::now() > deadline.at
+        {
+            self.execution = Execution::Abandoned { limit: deadline.limit };
             return Err(RAN_TOO_LONG.into());
         }
         Ok(())

@@ -6,6 +6,12 @@ pub(crate) const MAX_DEPTH: usize = 64;
 pub(crate) const MAX_XFDF_TEXT: usize = 64 << 20;
 pub(crate) const MAX_XML_DEPTH: usize = 1_024;
 
+#[derive(Clone, Copy)]
+enum TagText {
+    Markup,
+    Quoted(u8),
+}
+
 pub(crate) fn xml_nesting_depth(mut text: &str) -> usize {
     let mut open = 0usize;
     let mut peak = 0;
@@ -21,12 +27,12 @@ pub(crate) fn xml_nesting_depth(mut text: &str) -> usize {
             continue;
         }
         peak = peak.max(open + 1);
-        let mut quote = None;
+        let mut tag = TagText::Markup;
         let end = rest.bytes().position(|byte| {
-            match (quote, byte) {
-                (Some(c), value) if c == value => quote = None,
-                (None, b'\'' | b'"') => quote = Some(byte),
-                (None, b'>') => return true,
+            match (tag, byte) {
+                (TagText::Quoted(c), value) if c == value => tag = TagText::Markup,
+                (TagText::Markup, b'\'' | b'"') => tag = TagText::Quoted(byte),
+                (TagText::Markup, b'>') => return true,
                 _ => {}
             }
             false

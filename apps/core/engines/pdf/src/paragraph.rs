@@ -68,11 +68,10 @@ impl Session {
         let id = source.doc;
         let label = if formatting { FORMAT_TEXT } else { "Edit paragraph" };
         let edit = Edit::Batch { label: label.into(), edits: vec![prepared.edit] };
-        let Some(mut begun) = self.begin_edit(id, edit)? else {
+        let Some(begun) = self.begin_edit(id, edit)? else {
             return Err(EditError::Invalid("The text edit could not be prepared.".into()));
         };
-        begun.next = prepared.result;
-        self.finish_edit(id, begun, Ok(()))?;
+        self.finish_edit(id, begun.accept_prepared(prepared.result))?;
         source.advance(self.get(id).ok_or(EditError::NoDocument)?);
         Ok(())
     }

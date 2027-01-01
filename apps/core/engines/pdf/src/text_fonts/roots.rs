@@ -15,6 +15,18 @@ const MAX_CONFIG_BYTES: u64 = 1 << 20;
 const MAX_DIRECTORY_ENTRIES: usize = 16_384;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum ConfigDirective {
+    Include,
+    FontDirectory,
+}
+
+struct ConfigEntry {
+    directive: ConfigDirective,
+    prefix: Option<String>,
+    value: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Platform {
     Mac,
     Windows,
@@ -265,50 +277,51 @@ impl<'a, 'system> ConfigWalk<'a, 'system> {
 
     fn parse(&mut self, source: &str, base: &Path, root: &Path, depth: usize) {
         let mut xml = Reader::from_str(source);
-        let mut current: Option<(bool, Option<String>, String)> = None;
+        let mut current: Option<ConfigEntry> = None;
         while let Ok(event) = xml.read_event() {
             match event {
                 Event::Start(tag) => {
-                    current = match tag.name().as_ref() {
-                        "include" | "dir" | "remap-dir" if current.is_none() => {
-                            let prefix = tag
-                                .attributes()
-                                .flatten()
-                                .find(|a| a.key.as_ref() == "prefix")
-                                .and_then(|a| a.normalized_value(XmlVersion::Implicit1_0).ok().map(|v| v.into_owned()));
-                            Some((tag.name().as_ref() == "include", prefix, String::new()))
-                        }
+                    let directive = match tag.name().as_ref() {
+                        "include" if current.is_none() => Some(ConfigDirective::Include),
+                        "dir" | "remap-dir" if current.is_none() => Some(ConfigDirective::FontDirectory),
                         _ => None,
                     };
+                    current = directive.map(|directive| {
+                        let prefix = tag
+                            .attributes()
+                            .flatten()
+                            .find(|a| a.key.as_ref() == "prefix")
+                            .and_then(|a| a.normalized_value(XmlVersion::Implicit1_0).ok().map(|v| v.into_owned()));
+                        ConfigEntry { directive, prefix, value: String::new() }
+                    });
                 }
                 Event::Empty(_) => current = None,
                 Event::End(_) => {
-                    if let Some((include, prefix, text)) = current.take()
-                        && let Some(path) = self.resolve(text.trim(), base, root, prefix.as_deref(), include)
+                    if let Some(entry) = current.take()
+                        && let Some(path) = self.resolve(&entry, base, root)
                     {
-                        if include {
-                            self.walk(path, root, depth + 1, true);
-                        } else {
-                            self.roots.push(path);
+                        match entry.directive {
+                            ConfigDirective::Include => self.walk(path, root, depth + 1, true),
+                            ConfigDirective::FontDirectory => self.roots.push(path),
                         }
                     }
                 }
                 Event::Text(text) => {
-                    if let Some((_, _, value)) = &mut current {
-                        value.push_str(&text.xml10_content());
+                    if let Some(entry) = &mut current {
+                        entry.value.push_str(&text.xml10_content());
                     }
                 }
                 Event::CData(text) => {
-                    if let Some((_, _, value)) = &mut current {
-                        value.push_str(&text.xml10_content());
+                    if let Some(entry) = &mut current {
+                        entry.value.push_str(&text.xml10_content());
                     }
                 }
                 Event::GeneralRef(entity) => {
-                    if let Some((_, _, value)) = &mut current {
+                    if let Some(entry) = &mut current {
                         if let Ok(Some(character)) = entity.resolve_char_ref() {
-                            value.push(character);
+                            entry.value.push(character);
                         } else if let Some(predefined) = resolve_xml_entity(entity.as_ref()) {
-                            value.push_str(predefined);
+                            entry.value.push_str(predefined);
                         } else {
                             current = None;
                         }
@@ -320,7 +333,8 @@ impl<'a, 'system> ConfigWalk<'a, 'system> {
         }
     }
 
-    fn resolve(&self, text: &str, base: &Path, root: &Path, prefix: Option<&str>, include: bool) -> Option<PathBuf> {
+    fn resolve(&self, entry: &ConfigEntry, base: &Path, root: &Path) -> Option<PathBuf> {
+        let text = entry.value.trim();
         if text.is_empty() {
             return None;
         }
@@ -332,8 +346,8 @@ impl<'a, 'system> ConfigWalk<'a, 'system> {
         if path.is_absolute() {
             return Some(rooted(root, path));
         }
-        let anchor = match prefix {
-            Some("xdg") if include => settings.config_home.clone()?,
+        let anchor = match entry.prefix.as_deref() {
+            Some("xdg") if entry.directive == ConfigDirective::Include => settings.config_home.clone()?,
             Some("xdg") => settings.data_home.clone()?,
             Some("cwd" | "default") => std::env::current_dir().ok()?,
             _ => return Some(base.join(path)),

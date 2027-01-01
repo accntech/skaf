@@ -29,6 +29,12 @@ pub(crate) const MAX_CONDITIONALS: usize = 4096;
 /// keeping the larger counts; past this, the script is refused.
 const MAX_READINGS: usize = 16;
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum RegexPosition {
+    Pattern,
+    CharacterClass,
+}
+
 /// Where a reading is in the script.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Mode {
@@ -39,7 +45,7 @@ enum Mode {
     Template,
     /// In a regular expression literal: in a class (`[...]`), and the groups open outside one.
     Regex {
-        class: bool,
+        position: RegexPosition,
         groups: usize,
     },
     /// In a `//`, `<!--` or `-->` comment, to the end of the line.
@@ -124,11 +130,11 @@ impl Reading {
                 self.skip = 1;
             }
             Mode::BlockComment => {}
-            Mode::Regex { mut class, mut groups } => {
+            Mode::Regex { mut position, mut groups } => {
                 if newline_bytes(input) != 0 || c == b'\\' && newline_bytes(tail) != 0 {
                     return false;
                 }
-                if c == b'/' && !class {
+                if c == b'/' && position == RegexPosition::Pattern {
                     if groups != 0 {
                         return false;
                     }
@@ -137,10 +143,10 @@ impl Reading {
                 } else {
                     match c {
                         b'\\' => self.skip = 1,
-                        b'[' => class = true,
-                        b']' => class = false,
-                        b'(' if !class => groups += 1,
-                        b')' if !class => {
+                        b'[' => position = RegexPosition::CharacterClass,
+                        b']' => position = RegexPosition::Pattern,
+                        b'(' if position == RegexPosition::Pattern => groups += 1,
+                        b')' if position == RegexPosition::Pattern => {
                             let Some(open) = groups.checked_sub(1) else {
                                 return false;
                             };
@@ -148,7 +154,7 @@ impl Reading {
                         }
                         _ => {}
                     }
-                    self.mode = Mode::Regex { class, groups };
+                    self.mode = Mode::Regex { position, groups };
                 }
             }
         }
@@ -160,7 +166,7 @@ impl Reading {
         let branch = if input.starts_with(b"<!--") || input.starts_with(b"-->") {
             Some(Mode::LineComment)
         } else if c == b'/' && !input.starts_with(b"//") && !input.starts_with(b"/*") {
-            Some(Mode::Regex { class: false, groups: 0 })
+            Some(Mode::Regex { position: RegexPosition::Pattern, groups: 0 })
         } else {
             None
         };

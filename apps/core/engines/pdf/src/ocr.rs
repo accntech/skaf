@@ -290,13 +290,17 @@ fn ocrs_loaded() -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 const NEGATIVE_TTL: Duration = Duration::from_secs(30);
 
-/// The remembered Tesseract probe: the configured location it answers for, the engine it
-/// found (`None` for a probe that failed), and when that probe happened.
+/// The remembered Tesseract probe for one configured location.
 #[cfg(not(target_arch = "wasm32"))]
 struct CachedTesseract {
     key: Option<String>,
-    found: Option<Arc<dyn Recognizer>>,
-    at: Instant,
+    outcome: EngineDiscovery,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+enum EngineDiscovery {
+    Available(Arc<dyn Recognizer>),
+    Unavailable { observed: Instant },
 }
 
 /// Whether a probe result still counts: a found engine for the session, a failed probe until
@@ -314,6 +318,23 @@ static TESSERACT_PROBE: Mutex<Option<CachedTesseract>> = Mutex::new(None);
 /// At most one runs at a time.
 #[cfg(not(target_arch = "wasm32"))]
 static PROBING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(not(target_arch = "wasm32"))]
+struct ProbePermit;
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ProbePermit {
+    fn claim() -> Option<Self> {
+        (!PROBING.swap(true, std::sync::atomic::Ordering::AcqRel)).then(|| Self)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for ProbePermit {
+    fn drop(&mut self) {
+        PROBING.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
 
 /// The Tesseract engine: found once (it answers `--list-langs` through a process) and then
 /// remembered, per configured path; a failed probe is retried after [`NEGATIVE_TTL`]. No
@@ -335,7 +356,8 @@ fn tesseract_engine(configured: Option<&str>) -> Option<Arc<dyn Recognizer>> {
         Some(path) => ocr::tesseract::TesseractCli::at(std::path::PathBuf::from(path)).map(|t| Arc::new(t) as Arc<dyn Recognizer>),
         None => ocr::tesseract::TesseractCli::find().map(|t| Arc::new(t) as Arc<dyn Recognizer>),
     };
-    *TESSERACT_PROBE.lock().unwrap_or_else(|e| e.into_inner()) = Some(CachedTesseract { key, found: found.clone(), at: Instant::now() });
+    let outcome = found.clone().map_or_else(|| EngineDiscovery::Unavailable { observed: Instant::now() }, EngineDiscovery::Available);
+    *TESSERACT_PROBE.lock().unwrap_or_else(|e| e.into_inner()) = Some(CachedTesseract { key, outcome });
     found
 }
 
@@ -371,15 +393,12 @@ fn tesseract_engine_now(configured: Option<&str>) -> Probe {
         Cached::Stale(found) => Some(found),
         Cached::Missing => None,
     };
-    if !PROBING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+    if let Some(permit) = ProbePermit::claim() {
         let configured = configured.map(str::to_string);
-        let started = std::thread::Builder::new().name("skaf-tesseract-probe".into()).spawn(move || {
+        let _ = std::thread::Builder::new().name("skaf-tesseract-probe".into()).spawn(move || {
+            let _permit = permit;
             let _ = tesseract_engine(configured.as_deref());
-            PROBING.store(false, std::sync::atomic::Ordering::Release);
         });
-        if started.is_err() {
-            PROBING.store(false, std::sync::atomic::Ordering::Release);
-        }
     }
     known.map_or(Probe::Pending, Probe::Known)
 }
@@ -408,13 +427,11 @@ fn cached_tesseract(configured: Option<&str>) -> Cached {
 #[cfg(not(target_arch = "wasm32"))]
 fn cache_lookup(slot: Option<&CachedTesseract>, configured: Option<&str>, now: Instant) -> Cached {
     match slot {
-        Some(c) if c.key.as_deref() == configured => {
-            if probe_fresh(c.found.is_some(), c.at, now) {
-                Cached::Fresh(c.found.clone())
-            } else {
-                Cached::Stale(c.found.clone())
-            }
-        }
+        Some(c) if c.key.as_deref() == configured => match &c.outcome {
+            EngineDiscovery::Available(engine) => Cached::Fresh(Some(engine.clone())),
+            EngineDiscovery::Unavailable { observed } if probe_fresh(false, *observed, now) => Cached::Fresh(None),
+            EngineDiscovery::Unavailable { .. } => Cached::Stale(None),
+        },
         _ => Cached::Missing,
     }
 }
@@ -1552,12 +1569,13 @@ mod tests {
     fn the_cache_lookup_keeps_a_stale_answer_and_knows_its_location() {
         let now = Instant::now();
         let old = now.checked_sub(Duration::from_secs(31)).unwrap();
-        let failed = |key: Option<&str>, at| CachedTesseract { key: key.map(str::to_string), found: None, at };
+        let failed =
+            |key: Option<&str>, observed| CachedTesseract { key: key.map(str::to_string), outcome: EngineDiscovery::Unavailable { observed } };
         assert!(matches!(cache_lookup(None, None, now), Cached::Missing));
         assert!(matches!(cache_lookup(Some(&failed(None, now)), None, now), Cached::Fresh(None)));
         assert!(matches!(cache_lookup(Some(&failed(None, old)), None, now), Cached::Stale(None)));
         assert!(matches!(cache_lookup(Some(&failed(Some("/x"), now)), None, now), Cached::Missing), "another location is another question");
-        let found = CachedTesseract { key: None, found: Some(Arc::new(Fake::new())), at: old };
+        let found = CachedTesseract { key: None, outcome: EngineDiscovery::Available(Arc::new(Fake::new())) };
         assert!(matches!(cache_lookup(Some(&found), None, now), Cached::Fresh(Some(_))), "a found engine stays fresh");
     }
 

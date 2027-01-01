@@ -105,13 +105,35 @@ struct State {
     ctm: [f64; 6],
     width: f64,
     stack: std::collections::VecDeque<([f64; 6], f64)>,
-    in_path: bool,
+    path: PathContinuation,
 }
 
 impl State {
     /// A stream drawn under `base` with line width `width` in effect.
     fn new(base: [f64; 6], width: f64) -> Self {
-        Self { ctm: base, width, stack: Default::default(), in_path: false }
+        Self { ctm: base, width, stack: Default::default(), path: PathContinuation::Closed }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum PathContinuation {
+    Closed,
+    Open,
+}
+
+enum StrokePath {
+    Closed,
+    FromEarlierStream,
+    StartedHere(usize),
+}
+
+impl StrokePath {
+    fn finish(&mut self, paint_at: usize) -> Option<usize> {
+        match std::mem::replace(self, Self::Closed) {
+            Self::Closed => Some(paint_at),
+            Self::StartedHere(start) => Some(start),
+            Self::FromEarlierStream => None,
+        }
     }
 }
 
@@ -170,7 +192,10 @@ fn rewrite(
     let objects = group(b"XObject");
     let mut strokes = Vec::new();
     let mut renamed = false;
-    let mut first = None;
+    let mut path = match state.path {
+        PathContinuation::Closed => StrokePath::Closed,
+        PathContinuation::Open => StrokePath::FromEarlierStream,
+    };
     for (index, op) in ops.iter_mut().enumerate() {
         let code = op.op.as_slice();
         match code {
@@ -203,9 +228,8 @@ fn rewrite(
                     state.width = value;
                 }
             }
-            b"m" | b"re" if !state.in_path => {
-                state.in_path = true;
-                first = Some(index);
+            b"m" | b"re" if matches!(path, StrokePath::Closed) => {
+                path = StrokePath::StartedHere(index);
             }
             b"Do" => {
                 let Some(Object::Name(name)) = op.operands.first_mut() else { continue };
@@ -222,8 +246,7 @@ fn rewrite(
                 }
             }
             b"S" | b"s" | b"B" | b"B*" | b"b" | b"b*" | b"f" | b"F" | b"f*" | b"n" => {
-                let start = first.take().or_else(|| (!state.in_path).then_some(index));
-                state.in_path = false;
+                let start = path.finish(index);
                 if matches!(code, b"f" | b"F" | b"f*" | b"n") {
                     continue;
                 }
@@ -238,6 +261,10 @@ fn rewrite(
             _ => {}
         }
     }
+    state.path = match path {
+        StrokePath::Closed => PathContinuation::Closed,
+        StrokePath::FromEarlierStream | StrokePath::StartedHere(_) => PathContinuation::Open,
+    };
     let fixed = strokes.len();
     if fixed == 0 {
         return (renamed.then(|| serialize_ops(&ops)), 0);
@@ -256,6 +283,30 @@ fn rewrite(
         }
     }
     (Some(serialize_ops(&result)), fixed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cross_stream_paths_keep_their_width_and_the_next_local_path_is_fixed() {
+        let doc = Document::new_empty();
+        let mut state = State::new(IDENTITY, 1.0);
+        let mut forms = Vec::new();
+        let renames = Renames::new();
+        let mut stream = |bytes: &[u8]| rewrite(bytes, &mut state, &Hairlines::default(), None, &doc, &mut forms, &renames);
+
+        assert_eq!(stream(b"q 0 w 0 0 m"), (None, 0));
+        let (rewritten, fixed) = stream(b"10 10 l S 20 20 m 30 30 l S Q");
+        assert_eq!(fixed, 1);
+        let ops = parse(&rewritten.unwrap()).ops;
+        let sequence: Vec<_> = ops.iter().map(|op| op.op.as_slice()).collect();
+        assert_eq!(sequence, [b"l", b"S", b"w", b"m", b"l", b"S", b"w", b"Q"]);
+        assert_eq!(ops[2].nums::<1>(), Some([0.72]));
+        assert_eq!(ops[6].nums::<1>(), Some([0.0]));
+        assert_eq!(stream(b"0 0 m 10 10 l S"), (None, 0));
+    }
 }
 
 /// What a run keeps across pages.

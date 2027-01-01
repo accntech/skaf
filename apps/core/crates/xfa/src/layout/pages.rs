@@ -2,8 +2,8 @@
 use super::EMBED_COPIED;
 use super::items::{Item, Page, UNDERLINE_DROP};
 use super::{
-    Block, Border, Common, Ctx, Cursor, FlowMark, Font, Frame, Layouter, MAX_DRAW_CHARS, MAX_ITEMS, MAX_MEASURES, MAX_PAGES, PAGE_COUNT_MARK,
-    PageRole, Para, Rc, Rect, SomIndices, Views, XfaError, data_path, text,
+    AreaFlow, Block, Border, Common, Ctx, Cursor, FlowMark, Font, FragmentContent, Frame, FrameBorder, Layouter, MAX_DRAW_CHARS, MAX_ITEMS,
+    MAX_MEASURES, MAX_PAGES, PAGE_COUNT_MARK, PageRole, Para, Rc, Rect, SomIndices, Views, XfaError, data_path, text,
 };
 
 /// What a break `target` names: an `#id`, or a name or a SOM path whose last segment is one.
@@ -176,13 +176,13 @@ impl Layouter<'_> {
     /// replaces it. An `overflow` target may hide it while that subform is open; it returns
     /// afterwards unless a later explicit break replaced the overflow.
     pub(super) fn select_break_area(&mut self, idx: usize) {
-        self.preferred_area = Some(idx);
-        self.preferred_epoch = self.preferred_epoch.saturating_add(1);
+        self.page_preference.select_break(idx);
     }
 
     pub(super) fn new_page(&mut self) -> Result<(), XfaError> {
         let area = self
-            .preferred_area
+            .page_preference
+            .area()
             .into_iter()
             .chain(0..self.areas.len())
             .find(|&id| self.area_left(id))
@@ -242,7 +242,7 @@ impl Layouter<'_> {
         let ordinal = self.uses[idx];
         self.uses[idx] += 1;
         self.pages.push(Page { area: master.name.clone(), width: bounds.w, height: bounds.h, items: Vec::new() });
-        self.cur = Some(Cursor { area: idx, content: 0, rect: region, y: region.y, placed: false });
+        self.cur = Some(Cursor { area: idx, content: 0, rect: region, y: region.y, flow: AreaFlow::Empty });
         self.refresh_frame_widths(before);
         self.page_fields = self.fields;
         self.page_names.clear();
@@ -301,7 +301,7 @@ impl Layouter<'_> {
         let prior = std::mem::replace(&mut cursor.rect, rect);
         cursor.content = i;
         cursor.y = rect.y;
-        cursor.placed = false;
+        cursor.flow = AreaFlow::Empty;
         self.refresh_frame_widths(prior);
         true
     }
@@ -323,7 +323,7 @@ impl Layouter<'_> {
     /// placed in it; before the first page, an empty letter-size page from its top.
     pub(super) fn cursor(&self) -> (Rect, f64, bool) {
         match &self.cur {
-            Some(c) => (c.rect, c.y, c.placed),
+            Some(c) => (c.rect, c.y, c.occupied()),
             None => (Rect::new(0.0, 0.0, 612.0, 792.0), 0.0, false),
         }
     }
@@ -371,10 +371,12 @@ impl Layouter<'_> {
         for i in (0..self.frames.len()).rev() {
             let frame = &self.frames[i];
             let same = self.on_area(&frame.part);
-            let has_items = frame.held || self.has_items_from(page, frame.part.items);
+            let has_items = frame.holds_split_field() || self.has_items_from(page, frame.part.items);
             let frame = &mut self.frames[i];
             y = (y + frame.margin.bottom).min(area.bottom());
-            frame.lost |= !same;
+            if !same {
+                frame.omit_border();
+            }
             let height = y - frame.part.y;
             if same && has_items && height >= 0.01 {
                 frame.parts.push((page, frame.part.items, Rect::new(frame.x, frame.part.y, frame.w, height)));
@@ -393,7 +395,7 @@ impl Layouter<'_> {
             let frame = &mut self.frames[i];
             frame.part = mark;
             if clear {
-                frame.held = false;
+                frame.content = FragmentContent::ItemsOnly;
             }
             let top = frame.margin.top.max(0.).min(remaining);
             remaining -= top;
@@ -428,18 +430,18 @@ impl Layouter<'_> {
 
     /// Close flowed subform `f` once its content is placed: its last part ends where the flow
     /// is, and its border (edges and fill) is drawn round each part, closed on every side, under
-    /// that part's content. One holding something that didn't fit its content area ([`Frame::lost`])
+    /// that part's content. One holding something that didn't fit its content area
     /// is drawn without its border, and the layout says so.
     pub(super) fn finish_frame(&mut self, mut f: Frame) -> Result<(), XfaError> {
         let Some(border) = f.border.take().filter(|b| b.fill().is_some() || b.visible_edges().contains(&true)) else { return Ok(()) };
-        if f.lost || !self.on_area(&f.part) {
+        if matches!(f.border_state, FrameBorder::Omitted) || !self.on_area(&f.part) {
             self.warn_once("a bordered section holding an item that doesn't fit on its page is drawn without its border");
             return Ok(());
         }
         let (region, y, _) = self.cursor();
         let page = self.pages.len().saturating_sub(1);
         let h = y.min(region.bottom()).max(y - f.margin.bottom) - f.part.y;
-        if h >= 0.01 && (f.held || self.has_items_from(page, f.part.items)) {
+        if h >= 0.01 && (f.holds_split_field() || self.has_items_from(page, f.part.items)) {
             f.parts.push((page, f.part.items, Rect::new(f.x, f.part.y, f.w, h)));
         }
         f.parts.into_iter().rev().try_for_each(|(page, at, box_)| self.insert_border(&border, box_, page, at))
@@ -477,7 +479,7 @@ impl Layouter<'_> {
     pub(super) fn place(&mut self, dy: f64) {
         self.advance(dy);
         if let Some(c) = &mut self.cur {
-            c.placed = true;
+            c.record_placement();
             let y = c.y;
             self.overflowed(y);
         } else {
@@ -491,7 +493,7 @@ impl Layouter<'_> {
         let (rect, _, _) = self.cursor();
         if bottom > rect.bottom() + 0.01 {
             for f in &mut self.frames {
-                f.lost = true;
+                f.omit_border();
             }
         }
     }

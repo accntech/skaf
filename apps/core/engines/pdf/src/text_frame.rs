@@ -124,6 +124,23 @@ fn structure(pieces: &Pieces) -> Result<Vec<(u8, usize)>, EditError> {
     Ok(events)
 }
 
+enum GroupText {
+    Empty,
+    Open,
+    Complete,
+}
+
+impl GroupText {
+    fn advance(self, op: u8) -> Option<Self> {
+        match (self, op) {
+            (Self::Empty | Self::Complete, b'B') => Some(Self::Open),
+            (Self::Open, b'E') => Some(Self::Complete),
+            (_, b'B' | b'E') => None,
+            (text, _) => Some(text),
+        }
+    }
+}
+
 fn inserted_group(old: &[(u8, usize)], new: &[(u8, usize)]) -> Option<usize> {
     let extra = new.len().checked_sub(old.len()).filter(|n| *n >= 4)?;
     let prefix = old.iter().zip(new).take_while(|(a, b)| a.0 == b.0).count();
@@ -147,22 +164,15 @@ fn inserted_group(old: &[(u8, usize)], new: &[(u8, usize)]) -> Option<usize> {
     }
     let group = found?;
     let mut depth = 0usize;
-    let mut in_text = false;
-    let mut painted = false;
+    let mut text = GroupText::Empty;
     for &(op, _) in &group[1..group.len() - 1] {
         match op {
             b'q' => depth += 1,
             b'Q' => depth = depth.checked_sub(1)?,
-            b'B' if !in_text => in_text = true,
-            b'E' if in_text => {
-                in_text = false;
-                painted = true;
-            }
-            b'B' | b'E' => return None,
-            _ => {}
+            _ => text = text.advance(op)?,
         }
     }
-    (painted && !in_text && depth == 0).then_some(group[0].1)
+    (matches!(text, GroupText::Complete) && depth == 0).then_some(group[0].1)
 }
 
 impl FramedText {
@@ -282,24 +292,56 @@ pub(crate) fn move_frames(doc: &mut Document, page: usize, selected: &[usize], [
     streams.replace(doc, updated, false).map_err(Into::into)
 }
 
-fn frame_markers(doc: &Document, page: usize, blocks: &[TextBlock], data: &[u8]) -> Vec<Option<(TextFrame, std::ops::Range<usize>)>> {
+type FrameMark = (TextFrame, std::ops::Range<usize>);
+
+#[derive(Clone, Default)]
+enum MarkerScope {
+    #[default]
+    Unmarked,
+    Marked(FrameMark),
+}
+
+#[derive(Default)]
+struct FrameMarkers {
+    current: MarkerScope,
+    saved: Vec<MarkerScope>,
+}
+
+impl FrameMarkers {
+    fn advance(&mut self, op: Op) -> std::ops::ControlFlow<()> {
+        match op.op.as_slice() {
+            b"q" if self.saved.len() < 512 => self.saved.push(self.current.clone()),
+            b"q" => return std::ops::ControlFlow::Break(()),
+            b"Q" => self.current = self.saved.pop().unwrap_or_default(),
+            b"DP" if op.name(0) == Some(TEXT_FRAME_NAME.as_bytes()) => {
+                self.current = TextFrame::read(&op).map_or(MarkerScope::Unmarked, |frame| MarkerScope::Marked((frame, op.span)));
+            }
+            _ => {}
+        }
+        std::ops::ControlFlow::Continue(())
+    }
+
+    fn for_rotation(&self, rotation: f64) -> Option<FrameMark> {
+        match &self.current {
+            MarkerScope::Marked(mark) if (mark.0.rotation - rotation).to_radians().cos() > 0.99999 => Some(mark.clone()),
+            MarkerScope::Unmarked | MarkerScope::Marked(_) => None,
+        }
+    }
+}
+
+fn frame_markers(doc: &Document, page: usize, blocks: &[TextBlock], data: &[u8]) -> Vec<Option<FrameMark>> {
     let Ok(lines) = edit::text_lines(doc, page) else { return vec![] };
     let mut starts = blocks.iter().enumerate().filter_map(|(i, b)| Some((lines.get(*b.lines.first()?)?.first_paint_pos().1, i))).collect::<Vec<_>>();
     starts.sort_unstable();
     let mut starts = starts.into_iter().peekable();
     let mut result = vec![None; blocks.len()];
-    let mut active = None;
-    let mut stack = Vec::new();
+    let mut markers = FrameMarkers::default();
     for (index, op) in craft_pdf::cos::content::ops(data).enumerate() {
-        match op.op.as_slice() {
-            b"q" if stack.len() < 512 => stack.push(active.clone()),
-            b"q" => break,
-            b"Q" => active = stack.pop().unwrap_or_default(),
-            b"DP" if op.name(0) == Some(TEXT_FRAME_NAME.as_bytes()) => active = TextFrame::read(&op).map(|frame| (frame, op.span)),
-            _ => {}
+        if markers.advance(op).is_break() {
+            break;
         }
         while let Some(&(_, i)) = starts.peek().filter(|(at, _)| *at == index) {
-            result[i] = active.clone().filter(|(f, _)| (f.rotation - blocks[i].rotation).to_radians().cos() > 0.99999);
+            result[i] = markers.for_rotation(blocks[i].rotation);
             starts.next();
         }
         if starts.peek().is_none() {

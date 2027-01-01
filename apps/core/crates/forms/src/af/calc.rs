@@ -31,8 +31,40 @@ const BEFORE_CONDITION: [&str; 4] = ["if", "while", "for", "with"];
 enum Delimiter {
     Group,
     Condition,
-    For { left: bool },
+    For(ForHeader),
     Template,
+}
+
+#[derive(Clone, Copy)]
+enum ForHeader {
+    Binding,
+    Expression,
+}
+
+#[derive(Clone, Copy)]
+enum ExpressionPosition {
+    Operand,
+    AfterValue,
+}
+
+impl ExpressionPosition {
+    fn expecting_operand(expected: bool) -> Self {
+        if expected { Self::Operand } else { Self::AfterValue }
+    }
+}
+
+enum RegexSearch {
+    Ready,
+    SuppressedUntil(usize),
+}
+
+impl RegexSearch {
+    fn can_start(&self, offset: usize) -> bool {
+        match *self {
+            Self::Ready => true,
+            Self::SuppressedUntil(end) => offset >= end,
+        }
+    }
 }
 
 /// Scans template-literal text from `start` (past the opening `` ` `` or substitution `}`) to its
@@ -60,11 +92,11 @@ pub(super) fn js_tokens(js: &str) -> (Vec<Token>, Vec<Range<usize>>) {
     JavascriptTokens {
         source: js,
         cursor: 0,
-        division_until: 0,
+        regex: RegexSearch::Ready,
         delimiters: Vec::new(),
         tokens: Vec::new(),
         comments: Vec::new(),
-        expression_expected: true,
+        position: ExpressionPosition::Operand,
     }
     .collect()
 }
@@ -72,11 +104,11 @@ pub(super) fn js_tokens(js: &str) -> (Vec<Token>, Vec<Range<usize>>) {
 struct JavascriptTokens<'a> {
     source: &'a str,
     cursor: usize,
-    division_until: usize,
+    regex: RegexSearch,
     delimiters: Vec<(char, Delimiter)>,
     tokens: Vec<Token>,
     comments: Vec<Range<usize>>,
-    expression_expected: bool,
+    position: ExpressionPosition,
 }
 
 impl JavascriptTokens<'_> {
@@ -88,7 +120,7 @@ impl JavascriptTokens<'_> {
                 break;
             };
             let entry = (start..self.cursor, token);
-            self.expression_expected = accepts_expression(self.source, &entry, &self.tokens, &mut self.delimiters);
+            self.position = expression_position(self.source, &entry, &self.tokens, &mut self.delimiters);
             self.tokens.push(entry);
         }
         (self.tokens, self.comments)
@@ -137,19 +169,19 @@ impl JavascriptTokens<'_> {
                 self.delimiters.pop();
                 self.template_chunk()
             }
-            '/' if self.expression_expected && start >= self.division_until => Some(match regex_body(rest) {
+            '/' if matches!(self.position, ExpressionPosition::Operand) && self.regex.can_start(start) => Some(match regex_body(rest) {
                 Ok(end) => {
                     self.cursor = start + end;
                     self.word(false);
                     Js::Other
                 }
                 Err(stop) => {
-                    self.division_until = start + stop;
+                    self.regex = RegexSearch::SuppressedUntil(start + stop);
                     self.cursor += 1;
                     Js::Punct('/')
                 }
             }),
-            '+' | '-' if !self.expression_expected && !line_break && rest.as_bytes().get(1) == Some(&(first as u8)) => {
+            '+' | '-' if matches!(self.position, ExpressionPosition::AfterValue) && !line_break && rest.as_bytes().get(1) == Some(&(first as u8)) => {
                 self.cursor += 2;
                 Some(Js::Other)
             }
@@ -185,10 +217,15 @@ fn js_word(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | '$') || (!c.is_ascii() && !js_newline(c))
 }
 
+enum RegexPart {
+    Body,
+    CharacterClass,
+}
+
 /// Read one regex and record where a failed search stopped so later slashes can reuse it.
 fn regex_body(rest: &str) -> Result<usize, usize> {
     let mut chars = rest.char_indices().skip(1);
-    let mut in_class = false;
+    let mut part = RegexPart::Body;
     while let Some((offset, c)) = chars.next() {
         match c {
             c if js_newline(c) => return Err(offset),
@@ -197,9 +234,9 @@ fn regex_body(rest: &str) -> Result<usize, usize> {
                 None => return Err(rest.len()),
                 Some(_) => {}
             },
-            '[' => in_class = true,
-            ']' => in_class = false,
-            '/' if !in_class => return Ok(offset + 1),
+            '[' => part = RegexPart::CharacterClass,
+            ']' => part = RegexPart::Body,
+            '/' if matches!(part, RegexPart::Body) => return Ok(offset + 1),
             _ => {}
         }
     }
@@ -207,21 +244,21 @@ fn regex_body(rest: &str) -> Result<usize, usize> {
 }
 
 /// Update open delimiters and decide whether the following slash can start a regular expression.
-fn accepts_expression(source: &str, entry: &Token, prior: &[Token], delimiters: &mut Vec<(char, Delimiter)>) -> bool {
+fn expression_position(source: &str, entry: &Token, prior: &[Token], delimiters: &mut Vec<(char, Delimiter)>) -> ExpressionPosition {
     let follows_dot = matches!(prior.last(), Some((_, Js::Punct('.'))));
     match entry.1 {
         Js::Ident => {
             let word = source.get(entry.0.clone()).unwrap_or_default();
             let mut opens_expression = !follows_dot && BEFORE_REGEX.contains(&word);
-            if let Some((_, Delimiter::For { left })) = delimiters.last_mut() {
+            if let Some((_, Delimiter::For(phase))) = delimiters.last_mut() {
                 if !follows_dot && word == "in" {
-                    *left = false;
-                } else if *left && word == "of" && for_target_ends(source, prior) {
-                    *left = false;
+                    *phase = ForHeader::Expression;
+                } else if matches!(phase, ForHeader::Binding) && word == "of" && for_target_ends(source, prior) {
+                    *phase = ForHeader::Expression;
                     opens_expression = true;
                 }
             }
-            opens_expression
+            ExpressionPosition::expecting_operand(opens_expression)
         }
         Js::Punct(punctuation) => {
             let opening = match punctuation {
@@ -235,23 +272,25 @@ fn accepts_expression(source: &str, entry: &Token, prior: &[Token], delimiters: 
             };
             if let Some(opening) = opening {
                 delimiters.push(opening);
-                return true;
+                return ExpressionPosition::Operand;
             }
             match punctuation {
                 ';' | '=' => {
-                    if let Some((_, Delimiter::For { left })) = delimiters.last_mut() {
-                        *left = false;
+                    if let Some((_, Delimiter::For(phase))) = delimiters.last_mut() {
+                        *phase = ForHeader::Expression;
                     }
-                    true
+                    ExpressionPosition::Operand
                 }
                 ')' | ']' | '}' => {
                     let context = delimiters.last().is_some_and(|(closing, _)| *closing == punctuation).then(|| delimiters.pop()).flatten();
-                    punctuation == ')' && matches!(context, Some((_, Delimiter::Condition | Delimiter::For { .. })))
+                    ExpressionPosition::expecting_operand(
+                        punctuation == ')' && matches!(context, Some((_, Delimiter::Condition | Delimiter::For(_)))),
+                    )
                 }
-                _ => true,
+                _ => ExpressionPosition::Operand,
             }
         }
-        Js::Other | Js::Str(_) => false,
+        Js::Other | Js::Str(_) => ExpressionPosition::AfterValue,
     }
 }
 
@@ -272,7 +311,7 @@ fn opens_condition(source: &str, tokens: &[Token]) -> Delimiter {
     };
     let dot = head.checked_sub(1).and_then(|before| tokens.get(before)).is_some_and(|(_, kind)| *kind == Js::Punct('.'));
     match keyword_at(head).filter(|_| !dot) {
-        Some("for") => Delimiter::For { left: true },
+        Some("for") => Delimiter::For(ForHeader::Binding),
         Some(word) if BEFORE_CONDITION.contains(&word) => Delimiter::Condition,
         _ => Delimiter::Group,
     }

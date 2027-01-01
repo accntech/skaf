@@ -274,14 +274,83 @@ impl PageStreams {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ContentScope {
+    Drawing,
+    Text,
+}
+
+#[derive(PartialEq, Eq)]
+enum PathPurpose {
+    Artwork,
+    Interrupted,
+    Clip,
+}
+
+struct PathRun {
+    start: usize,
+    geometry: Geometry,
+    purpose: PathPurpose,
+}
+
+impl PathRun {
+    fn interrupt(&mut self) {
+        if self.purpose == PathPurpose::Artwork {
+            self.purpose = PathPurpose::Interrupted;
+        }
+    }
+
+    fn append(&mut self, op: &Op, matrix: Matrix, scope: ContentScope) {
+        if scope == ContentScope::Text || self.geometry.op(op, matrix).is_none() {
+            self.interrupt();
+        }
+    }
+}
+
+#[derive(Default)]
+enum PathConstruction {
+    #[default]
+    Empty,
+    ClipAwaitingPath,
+    Building(PathRun),
+}
+
+impl PathConstruction {
+    fn append(&mut self, op: &Op, matrix: Matrix, scope: ContentScope) {
+        let purpose = match self {
+            Self::Building(run) => {
+                run.append(op, matrix, scope);
+                return;
+            }
+            Self::Empty => PathPurpose::Artwork,
+            Self::ClipAwaitingPath => PathPurpose::Clip,
+        };
+        let mut run = PathRun { start: op.span.start, geometry: Geometry::default(), purpose };
+        run.append(op, matrix, scope);
+        *self = Self::Building(run);
+    }
+
+    fn mark_clip(&mut self) {
+        match self {
+            Self::Building(run) => run.purpose = PathPurpose::Clip,
+            Self::Empty | Self::ClipAwaitingPath => *self = Self::ClipAwaitingPath,
+        }
+    }
+
+    fn finish(&mut self, close: bool) -> Option<PathRun> {
+        let Self::Building(mut run) = std::mem::take(self) else { return None };
+        if close && run.geometry.close().is_none() {
+            run.interrupt();
+        }
+        Some(run)
+    }
+}
+
 fn inventory(ops: impl Iterator<Item = Op>, pieces: &Pieces, marked: &[bool], clip_rect: Rect) -> Result<Vec<Target>, EditError> {
     let mut graphics = GraphicsState { matrix: Matrix::IDENTITY, pen_width: 1., clip_rect };
     let mut stack = Vec::new();
-    let mut in_text = false;
-    let mut start = None;
-    let mut path = Geometry::default();
-    let mut path_is_contiguous = true;
-    let mut clip_path = false;
+    let mut scope = ContentScope::Drawing;
+    let mut path = PathConstruction::Empty;
     let mut targets = Vec::new();
     for (order, op) in ops.enumerate() {
         if order >= MAX_OPERATORS {
@@ -289,26 +358,20 @@ fn inventory(ops: impl Iterator<Item = Op>, pieces: &Pieces, marked: &[bool], cl
         }
         let keyword = op.op.as_slice();
         if matches!(keyword, b"m" | b"l" | b"c" | b"v" | b"y" | b"re" | b"h") {
-            if start.is_none() {
-                start = Some(op.span.start);
-            }
-            path_is_contiguous &= !in_text && path.op(&op, graphics.matrix).is_some();
+            path.append(&op, graphics.matrix, scope);
             continue;
         }
         if matches!(keyword, b"f" | b"F" | b"f*" | b"b" | b"b*" | b"B" | b"B*" | b"S" | b"s" | b"n") {
-            if matches!(keyword, b"b" | b"b*" | b"s") {
-                path_is_contiguous &= path.close().is_some();
-            }
-            if let Some(start) = start.take()
-                && let Some(bounds) = path.bounds()
+            if let Some(PathRun { start, geometry, purpose }) = path.finish(matches!(keyword, b"b" | b"b*" | b"s"))
+                && let Some(bounds) = geometry.bounds()
             {
-                if clip_path {
+                if purpose == PathPurpose::Clip {
                     graphics.clip_rect = intersection(graphics.clip_rect, bounds);
-                } else if path_is_contiguous
+                } else if purpose == PathPurpose::Artwork
                     && keyword != b"n"
                     && !marked[pieces.piece_of(start)..=pieces.piece_of(op.span.end.saturating_sub(1))].iter().any(|&m| m)
                     && stack.len() < MAX_GRAPHICS_DEPTH
-                    && let Some(target) = path_target(path, bounds, graphics, keyword, start..op.span.end, targets.len(), order)
+                    && let Some(target) = path_target(geometry, bounds, graphics, keyword, start..op.span.end, targets.len(), order)
                 {
                     targets.push(target);
                     if targets.len() >= MAX_TARGETS {
@@ -316,14 +379,13 @@ fn inventory(ops: impl Iterator<Item = Op>, pieces: &Pieces, marked: &[bool], cl
                     }
                 }
             }
-            path = Geometry::default();
-            path_is_contiguous = true;
-            clip_path = false;
             continue;
         }
-        if start.is_some() && !matches!(keyword, b"W" | b"W*") {
+        if let PathConstruction::Building(run) = &mut path
+            && !matches!(keyword, b"W" | b"W*")
+        {
             // A wrapped path cannot contain operators whose state later page objects use.
-            path_is_contiguous = false;
+            run.interrupt();
         }
         match keyword {
             b"q" if stack.len() < MAX_GRAPHICS_DEPTH => stack.push(graphics),
@@ -334,9 +396,9 @@ fn inventory(ops: impl Iterator<Item = Op>, pieces: &Pieces, marked: &[bool], cl
                 graphics.matrix = transform.then(&graphics.matrix);
             }
             b"w" => graphics.pen_width = op.num_back(0).unwrap_or(1.).abs(),
-            b"BT" => in_text = true,
-            b"ET" => in_text = false,
-            b"W" | b"W*" => clip_path = true,
+            b"BT" => scope = ContentScope::Text,
+            b"ET" => scope = ContentScope::Drawing,
+            b"W" | b"W*" => path.mark_clip(),
             _ => {}
         }
     }

@@ -77,14 +77,32 @@ impl Found {
 }
 
 #[derive(Clone, Copy)]
+enum FillSpace {
+    Gray,
+    Rgb,
+    Cmyk,
+    Unsupported,
+}
+
+impl FillSpace {
+    fn components(self) -> usize {
+        match self {
+            Self::Gray => 1,
+            Self::Rgb => 3,
+            Self::Cmyk => 4,
+            Self::Unsupported => 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 struct State {
     ctm: Matrix,
     /// Clip in default user space, when it is a known rectangle; `None` = unknown shape.
     clip: Option<[f64; 4]>,
     /// The fill colour is white.
     white: bool,
-    /// Non-stroking colour space components (1, 3, 4), or 0 for a space we don't read.
-    space: usize,
+    space: FillSpace,
     paint: Paint,
 }
 
@@ -432,15 +450,33 @@ fn sub(doc: &Document, resources: &Dict, category: &[u8], name: &[u8]) -> Option
 
 /// Walk the operators until the first one that paints; a backdrop is that one, or nothing.
 fn walk(doc: &Document, res: &Dict, crop: [f64; 4], ops: &[Op]) -> Option<(Backdrop, Option<std::ops::Range<usize>>)> {
-    let mut st = State { ctm: Matrix::IDENTITY, clip: Some([f64::MIN, f64::MIN, f64::MAX, f64::MAX]), white: false, space: 1, paint: Paint::INITIAL };
+    let mut st = State {
+        ctm: Matrix::IDENTITY,
+        clip: Some([f64::MIN, f64::MIN, f64::MAX, f64::MAX]),
+        white: false,
+        space: FillSpace::Gray,
+        paint: Paint::INITIAL,
+    };
     let mut saved: Vec<State> = Vec::new();
     enum CandidatePath {
         Empty,
         Rectangle([f64; 4]),
         Complex,
     }
-    let mut path = CandidatePath::Empty;
-    let mut clip_next = false;
+    enum PathUse {
+        Fill(CandidatePath),
+        Clip(CandidatePath),
+    }
+
+    impl PathUse {
+        fn geometry(&mut self) -> &mut CandidatePath {
+            match self {
+                Self::Fill(path) | Self::Clip(path) => path,
+            }
+        }
+    }
+
+    let mut path = PathUse::Fill(CandidatePath::Empty);
     for op in ops.iter().take(SCAN_OPS) {
         match op.op.as_slice() {
             b"q" => {
@@ -458,15 +494,15 @@ fn walk(doc: &Document, res: &Dict, crop: [f64; 4], ops: &[Op]) -> Option<(Backd
                 st.ctm = m.then(&st.ctm);
             }
             b"gs" => apply_state(doc, res, op.name(0)?, &mut st.paint)?,
-            b"g" => set_colour(&mut st, 1, op),
-            b"rg" => set_colour(&mut st, 3, op),
-            b"k" => set_colour(&mut st, 4, op),
+            b"g" => set_colour(&mut st, FillSpace::Gray, op),
+            b"rg" => set_colour(&mut st, FillSpace::Rgb, op),
+            b"k" => set_colour(&mut st, FillSpace::Cmyk, op),
             b"cs" => {
                 st.space = match op.name(0)? {
-                    b"DeviceGray" => 1,
-                    b"DeviceRGB" => 3,
-                    b"DeviceCMYK" => 4,
-                    _ => 0,
+                    b"DeviceGray" => FillSpace::Gray,
+                    b"DeviceRGB" => FillSpace::Rgb,
+                    b"DeviceCMYK" => FillSpace::Cmyk,
+                    _ => FillSpace::Unsupported,
                 };
                 // The initial colour of these spaces is black.
                 st.white = false;
@@ -478,7 +514,7 @@ fn walk(doc: &Document, res: &Dict, crop: [f64; 4], ops: &[Op]) -> Option<(Backd
             b"re" => {
                 let [x, y, w, h] = op.nums::<4>()?;
                 let finite = [x, y, w, h].iter().all(|v| v.is_finite());
-                path = if matches!(path, CandidatePath::Empty) && finite && axis_aligned(&st.ctm) {
+                *path.geometry() = if matches!(path.geometry(), CandidatePath::Empty) && finite && axis_aligned(&st.ctm) {
                     let x1 = x + w;
                     let y1 = y + h;
                     CandidatePath::Rectangle(st.ctm.bbox([x.min(x1), y.min(y1), x.max(x1), y.max(y1)]))
@@ -486,25 +522,23 @@ fn walk(doc: &Document, res: &Dict, crop: [f64; 4], ops: &[Op]) -> Option<(Backd
                     CandidatePath::Complex
                 };
             }
-            b"m" | b"l" | b"c" | b"v" | b"y" | b"h" => path = CandidatePath::Complex,
-            b"W" | b"W*" => clip_next = true,
+            b"m" | b"l" | b"c" | b"v" | b"y" | b"h" => *path.geometry() = CandidatePath::Complex,
+            b"W" | b"W*" => path = PathUse::Clip(std::mem::replace(path.geometry(), CandidatePath::Empty)),
             b"n" => {
-                if clip_next {
-                    st.clip = match (st.clip, &path) {
-                        (Some(clip), CandidatePath::Rectangle(rect)) => Some(intersect(clip, *rect).unwrap_or([0.0; 4])),
+                if let PathUse::Clip(geometry) = std::mem::replace(&mut path, PathUse::Fill(CandidatePath::Empty)) {
+                    st.clip = match (st.clip, geometry) {
+                        (Some(clip), CandidatePath::Rectangle(rect)) => Some(intersect(clip, rect).unwrap_or([0.0; 4])),
                         _ => None,
                     };
                 }
-                path = CandidatePath::Empty;
-                clip_next = false;
             }
             b"f" | b"F" | b"f*" => {
                 // One rectangle: with two, a fill rule can cut a hole where content shows.
                 let covers = match path {
-                    CandidatePath::Rectangle(rect) => covers_crop(st.clip, rect, crop),
+                    PathUse::Fill(CandidatePath::Rectangle(rect)) => covers_crop(st.clip, rect, crop),
                     _ => false,
                 };
-                return (covers && st.white && st.paint.plain() && !clip_next).then(|| (Backdrop::Fill, Some(op.span.clone())));
+                return (covers && st.white && st.paint.plain()).then(|| (Backdrop::Fill, Some(op.span.clone())));
             }
             b"Do" => {
                 let xo = sub(doc, res, b"XObject", op.name(0)?)?;
@@ -539,9 +573,10 @@ fn covers_crop(clip: Option<[f64; 4]>, rect: [f64; 4], crop: [f64; 4]) -> bool {
     clip.and_then(|clip| intersect(rect, clip)).is_some_and(|covered| craft_pdf::cos::content::contains(covered, crop, COVER_EPS))
 }
 
-fn set_colour(st: &mut State, components: usize, op: &Op) {
-    st.space = components;
-    st.white = matches!(components, 1 | 3 | 4);
+fn set_colour(st: &mut State, space: FillSpace, op: &Op) {
+    st.space = space;
+    let components = space.components();
+    st.white = !matches!(space, FillSpace::Unsupported);
     if !st.white {
         return;
     }

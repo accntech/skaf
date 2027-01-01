@@ -1,6 +1,6 @@
 //! Schedule visible pages by current rank. Both pending jobs and completed
 //! frames are re-keyed on a viewport change. Priorities remain unique.
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 #[cfg(any(test, not(target_arch = "wasm32")))]
@@ -60,38 +60,117 @@ impl Frame {
         Frame { image, cost, tokens }
     }
 }
+/// A running request keeps its identity even when it leaves the viewport. If
+/// demand returns before cancellation, the same worker still owns the request.
+#[derive(Clone, Copy)]
+enum RequestState {
+    Queued(usize),
+    Running { rank: Option<usize> },
+    Buffered(usize),
+    Delivered(usize),
+}
+
+impl RequestState {
+    fn rank(self) -> Option<usize> {
+        match self {
+            Self::Queued(rank) | Self::Buffered(rank) | Self::Delivered(rank) => Some(rank),
+            Self::Running { rank } => rank,
+        }
+    }
+}
+
+enum State {
+    Open(OpenQueue),
+    Closed,
+}
+
 #[derive(Default)]
-struct State {
-    priority: HashMap<Key, usize>,
-    active: HashSet<Key>,
+struct OpenQueue {
+    requests: HashMap<Key, RequestState>,
     ready: BTreeMap<usize, Key>,
     results: BTreeMap<usize, Frame>,
     bytes: usize,
-    closed: bool,
 }
-impl State {
-    fn retry(&mut self, key: Key) {
-        self.active.remove(&key);
-        if let Some(&rank) = self.priority.get(&key)
-            && !self.results.contains_key(&rank)
-        {
-            self.ready.insert(rank, key);
+
+impl OpenQueue {
+    fn rank(&self, key: Key) -> Option<usize> {
+        self.requests.get(&key).and_then(|state| state.rank())
+    }
+
+    fn reorder(&mut self, mut next: Self) -> Vec<RenderRequest> {
+        let mut stale = Vec::new();
+        for (&key, state) in &self.requests {
+            if !matches!(state, RequestState::Running { .. }) {
+                continue;
+            }
+            let rank = next.rank(key);
+            if let Some(rank) = rank {
+                next.ready.remove(&rank);
+            } else {
+                stale.push(key.render());
+            }
+            next.requests.insert(key, RequestState::Running { rank });
+        }
+        for frame in std::mem::take(&mut self.results).into_values() {
+            if let Some(rank) = next.rank(frame.image.request.into())
+                && frame.current()
+            {
+                next.hold(rank, frame);
+            }
+        }
+        *self = next;
+        stale
+    }
+
+    fn activate(&mut self) -> Option<RenderRequest> {
+        let (rank, key) = self.ready.pop_first()?;
+        self.requests.insert(key, RequestState::Running { rank: Some(rank) });
+        Some(key.render())
+    }
+
+    fn finish(&mut self, key: Key) {
+        match self.requests.get(&key) {
+            Some(RequestState::Running { rank: Some(rank) }) => {
+                self.requests.insert(key, RequestState::Delivered(*rank));
+            }
+            Some(RequestState::Running { rank: None }) => {
+                self.requests.remove(&key);
+            }
+            _ => {}
         }
     }
+
+    fn retry(&mut self, key: Key) {
+        match self.rank(key) {
+            Some(rank) if !self.results.contains_key(&rank) => {
+                self.requests.insert(key, RequestState::Queued(rank));
+                self.ready.insert(rank, key);
+            }
+            None => {
+                self.requests.remove(&key);
+            }
+            Some(_) => {}
+        }
+    }
+
     fn hold(&mut self, rank: usize, frame: Frame) {
+        self.requests.insert(frame.image.request.into(), RequestState::Buffered(rank));
         self.bytes = self.bytes.saturating_add(frame.cost);
         self.ready.remove(&rank);
         if let Some(replaced) = self.results.insert(rank, frame) {
             self.bytes = self.bytes.saturating_sub(replaced.cost);
         }
     }
+
     fn next(&mut self) -> Option<RenderedPage> {
-        while let Some((_, frame)) = self.results.pop_first() {
+        while let Some((rank, frame)) = self.results.pop_first() {
             self.bytes = self.bytes.saturating_sub(frame.cost);
+            let key = frame.image.request.into();
             if frame.current() {
+                self.requests.insert(key, RequestState::Delivered(rank));
                 return Some(frame.image);
             }
-            self.retry(frame.image.request.into());
+            self.retry(key);
         }
         None
     }
@@ -104,72 +183,56 @@ pub(super) struct WorkQueue {
 }
 impl Default for WorkQueue {
     fn default() -> Self {
-        Self { state: Mutex::new(State::default()), changed: Condvar::default(), max_bytes: RESULT_BYTES, max_count: RESULT_COUNT }
+        Self { state: Mutex::new(State::Open(OpenQueue::default())), changed: Condvar::default(), max_bytes: RESULT_BYTES, max_count: RESULT_COUNT }
     }
 }
 impl WorkQueue {
     pub(super) fn replace(&self, requests: Vec<RenderRequest>) -> Vec<RenderRequest> {
-        let mut order = HashMap::with_capacity(requests.len());
-        let mut pending = BTreeMap::new();
+        let mut next = OpenQueue { requests: HashMap::with_capacity(requests.len()), ..Default::default() };
         for (rank, request) in requests.into_iter().enumerate() {
             let key = Key::from(request);
-            if let std::collections::hash_map::Entry::Vacant(e) = order.entry(key) {
-                e.insert(rank);
-                pending.insert(rank, key);
+            if let std::collections::hash_map::Entry::Vacant(entry) = next.requests.entry(key) {
+                entry.insert(RequestState::Queued(rank));
+                next.ready.insert(rank, key);
             }
         }
-        let mut s = lock(&self.state);
-        if s.closed {
-            return vec![];
-        }
-        let mut stale = vec![];
-        for &key in &s.active {
-            if let Some(rank) = order.get(&key) {
-                pending.remove(rank);
-            } else {
-                stale.push(key.render());
-            }
-        }
-        s.ready = pending;
-        s.priority = order;
-        s.bytes = 0;
-        for frame in std::mem::take(&mut s.results).into_values() {
-            if let Some(&i) = s.priority.get(&frame.image.request.into())
-                && frame.current()
-            {
-                s.hold(i, frame);
-            }
-        }
-        drop(s);
+        let mut state = lock(&self.state);
+        let State::Open(queue) = &mut *state else { return vec![] };
+        let stale = queue.reorder(next);
+        drop(state);
         self.changed.notify_all();
         stale
     }
     pub(super) fn pop(&self) -> Option<RenderRequest> {
-        let mut s = lock(&self.state);
-        if s.results.len() >= self.max_count || s.bytes >= self.max_bytes {
+        let mut state = lock(&self.state);
+        let State::Open(queue) = &mut *state else { return None };
+        if queue.results.len() >= self.max_count || queue.bytes >= self.max_bytes {
             return None;
         }
-        let (_, key) = s.ready.pop_first()?;
-        s.active.insert(key);
-        Some(key.render())
+        queue.activate()
     }
     pub(super) fn finish_inline(&self, req: RenderRequest) {
-        lock(&self.state).active.remove(&req.into());
+        if let State::Open(queue) = &mut *lock(&self.state) {
+            queue.finish(req.into());
+        }
     }
 }
 #[cfg(any(test, not(target_arch = "wasm32")))]
 impl WorkQueue {
     pub(super) fn cancel_obsolete(&self, req: RenderRequest) -> bool {
-        let mut s = lock(&self.state);
+        let mut state = lock(&self.state);
+        let State::Open(queue) = &mut *state else { return true };
         let key = req.into();
-        if s.priority.contains_key(&key) {
+        if queue.rank(key).is_some() {
             return false;
         }
-        s.active.remove(&key);
+        queue.finish(key);
         true
     }
     pub(super) fn retry(&self, req: RenderRequest) {
-        lock(&self.state).retry(req.into());
+        if let State::Open(queue) = &mut *lock(&self.state) {
+            queue.retry(req.into());
+        }
         self.changed.notify_all();
     }
     #[cfg(test)]
@@ -187,32 +250,34 @@ impl WorkQueue {
     }
     fn publish(&self, frame: Frame, evict: bool) -> Result<(), ()> {
         let key = frame.image.request.into();
-        let mut s = lock(&self.state);
-        while let Some(&rank) = s.priority.get(&key) {
+        let mut state = lock(&self.state);
+        let result = loop {
+            let State::Open(queue) = &mut *state else { break Err(()) };
+            let Some(rank) = queue.rank(key) else {
+                queue.finish(key);
+                break Ok(());
+            };
             if !frame.current() {
-                s.retry(key);
-                break;
+                queue.retry(key);
+                break Ok(());
             }
-            if s.results.is_empty() || (s.results.len() < self.max_count && frame.cost <= self.max_bytes.saturating_sub(s.bytes)) {
-                s.hold(rank, frame);
-                break;
+            if queue.results.is_empty() || (queue.results.len() < self.max_count && frame.cost <= self.max_bytes.saturating_sub(queue.bytes)) {
+                queue.hold(rank, frame);
+                break Ok(());
             }
             if evict {
-                if let Some((_, old)) = s.results.pop_last() {
-                    s.bytes = s.bytes.saturating_sub(old.cost);
-                    s.retry(old.image.request.into());
+                if let Some((_, old)) = queue.results.pop_last() {
+                    queue.bytes = queue.bytes.saturating_sub(old.cost);
+                    queue.retry(old.image.request.into());
                 }
             } else {
                 // Generation invalidation can arrive without a queue event.
-                let pair = self.changed.wait_timeout(s, Duration::from_millis(25)).unwrap_or_else(std::sync::PoisonError::into_inner);
-                s = pair.0;
+                state = self.changed.wait_timeout(state, Duration::from_millis(25)).unwrap_or_else(std::sync::PoisonError::into_inner).0;
             }
-        }
-        s.active.remove(&key);
-        let closed = s.closed;
-        drop(s);
+        };
+        drop(state);
         self.changed.notify_all();
-        if closed { Err(()) } else { Ok(()) }
+        result
     }
 }
 
@@ -221,7 +286,10 @@ impl ResultReceiver {
     pub(super) fn try_recv(&self) -> Result<RenderedPage, std::sync::mpsc::TryRecvError> {
         use std::sync::mpsc::TryRecvError::*;
         let mut state = lock(&self.0.state);
-        let received = state.next().ok_or(if state.closed { Disconnected } else { Empty });
+        let received = match &mut *state {
+            State::Open(queue) => queue.next().ok_or(Empty),
+            State::Closed => Err(Disconnected),
+        };
         drop(state);
         self.0.changed.notify_all();
         received
@@ -232,13 +300,11 @@ impl ResultReceiver {
         let start = std::time::Instant::now();
         let mut s = lock(&self.0.state);
         loop {
-            if let Some(image) = s.next() {
+            let State::Open(queue) = &mut *s else { return Err(Disconnected) };
+            if let Some(image) = queue.next() {
                 drop(s);
                 self.0.changed.notify_all();
                 return Ok(image);
-            }
-            if s.closed {
-                return Err(Disconnected);
             }
             let remaining = timeout.checked_sub(start.elapsed()).ok_or(Timeout)?;
             s = self.0.changed.wait_timeout(s, remaining).unwrap_or_else(std::sync::PoisonError::into_inner).0;
@@ -248,7 +314,7 @@ impl ResultReceiver {
 impl Drop for ResultReceiver {
     fn drop(&mut self) {
         let mut s = lock(&self.0.state);
-        let old = std::mem::replace(&mut *s, State { closed: true, ..Default::default() });
+        let old = std::mem::replace(&mut *s, State::Closed);
         drop(s);
         self.0.changed.notify_all();
         drop(old);
@@ -258,6 +324,13 @@ impl Drop for ResultReceiver {
 mod tests {
     use super::*;
     use crate::Pixels;
+
+    fn buffered(q: &WorkQueue) -> (usize, usize) {
+        match &*lock(&q.state) {
+            State::Open(queue) => (queue.results.len(), queue.bytes),
+            State::Closed => (0, 0),
+        }
+    }
 
     fn req(page: usize) -> RenderRequest {
         RenderRequest { page, scale: 1.0, ..Default::default() }
@@ -373,7 +446,7 @@ mod tests {
         assert_eq!(recv.try_recv().unwrap().request, thumbnail);
         assert_eq!(recv.try_recv().unwrap().request, text);
         assert!(recv.try_recv().is_err());
-        assert_eq!(lock(&q.state).bytes, 0);
+        assert_eq!(buffered(&q).1, 0);
         assert!(q.pop().is_none(), "priority changes must not duplicate completed work");
     }
 
@@ -430,7 +503,7 @@ mod tests {
             tx.send(blocked.send(page(req(1), 700))).unwrap();
         });
         assert!(rx.recv_timeout(Duration::from_millis(30)).is_err());
-        assert!(lock(&q.state).bytes <= 1024);
+        assert!(buffered(&q).1 <= 1024);
         drop(recv);
         assert!(rx.recv_timeout(Duration::from_secs(2)).unwrap().is_err());
         worker.join().unwrap();
@@ -450,12 +523,12 @@ mod tests {
             tx.send(producer.send(page(req(1), 1024))).unwrap();
         });
         assert!(rx.recv_timeout(Duration::from_millis(30)).is_err());
-        assert_eq!(lock(&q.state).results.len(), 1);
+        assert_eq!(buffered(&q).0, 1);
         q.replace(Vec::new());
         assert!(rx.recv_timeout(Duration::from_secs(2)).unwrap().is_ok());
         worker.join().unwrap();
         assert!(recv.try_recv().is_err());
-        assert_eq!(lock(&q.state).bytes, 0);
+        assert_eq!(buffered(&q).1, 0);
     }
 
     #[test]
