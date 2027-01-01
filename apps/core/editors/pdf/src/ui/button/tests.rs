@@ -1,4 +1,5 @@
 use super::{Colors, Command, Editor, Preferences, Root, Tool};
+use crate::{FileFormat, preferences::theme::default_palettes};
 use gpui::{
     AppContext as _, Hsla, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px,
     rgb, size,
@@ -44,14 +45,20 @@ fn view_choices_keep_their_hover_fill_on_mouse_down(cx: &mut TestAppContext) {
     });
     let mut editor = None;
     let window = cx.open_window(size(px(1100.), px(640.)), |w, cx| {
-        let view = cx.new(|cx| Editor::with_test_document(w, cx));
+        let mut prefs = Preferences {
+            follow_system: false,
+            ..Preferences::default()
+        };
+        prefs.reading.show_sidebar = true;
+        prefs.reading.show_tools = true;
+        let view = cx.new(|cx| Editor::with_test_document_and_preferences(prefs, w, cx));
         editor = Some(view.clone());
         Root::new(view, w, cx)
     });
     let editor = editor.unwrap();
     let mut view = VisualTestContext::from_window(window.into(), cx);
     let modifiers = Modifiers::default();
-    let colors = Colors::new(false);
+    let colors = default_palettes(Some(FileFormat::Pdf)).light.colors(false);
     for (id, expected) in [
         ("width", colors.hover),
         ("Bookmarks", colors.fg.alpha(0.05)),
@@ -91,7 +98,7 @@ fn toolbar_tool_fill_stays_continuous_through_click(cx: &mut TestAppContext) {
     let tool = "Draw signature · editable ink  S";
     let modifiers = Modifiers::default();
     let button = MouseButton::Left;
-    let colors = Colors::new(true);
+    let colors = default_palettes(Some(FileFormat::Pdf)).dark.colors(true);
     let hovered = Hsla::from(colors.hover.opacity(0.5));
     let selected = Hsla::from(colors.tint);
 
@@ -230,18 +237,10 @@ fn dialog_buttons_keep_their_variant_on_hover(cx: &mut TestAppContext) {
         assert_eq!(fill(&mut cx, "accept"), primary);
         let cancel_hover = fill(&mut cx, "cancel");
         assert_ne!(cancel_hover, cancel_idle);
-        if dark {
-            assert!((cancel_hover.a - 0.075).abs() < 0.001);
-        } else {
-            assert_eq!(cancel_hover, Hsla::from(c.hover));
-        }
+        assert_eq!(cancel_hover, Hsla::from(c.controls.hover));
         cx.simulate_mouse_down(cancel, MouseButton::Left, Modifiers::default());
         let pressed = fill(&mut cx, "cancel");
-        if dark {
-            assert!((pressed.a - 0.105).abs() < 0.001);
-        } else {
-            assert_eq!(pressed, Hsla::from(c.tint));
-        }
+        assert_eq!(pressed, Hsla::from(c.controls.pressed));
         cx.simulate_mouse_up(
             point(px(1.), px(1.)),
             MouseButton::Left,

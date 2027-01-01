@@ -11,9 +11,15 @@ fn dividers_toggle_and_save_exact_ranges(cx: &mut gpui::TestAppContext) {
         gpui_component::init(cx);
         cx.set_reduce_motion(true);
     });
-    let mut prefs = Preferences::default();
-    prefs.themes.light.accent = 0x7b3bb5;
-    let divider_color = prefs.themes.light.colors(false).primary.into();
+    let mut prefs = Preferences {
+        follow_system: false,
+        ..Preferences::default()
+    };
+    let format = Some(crate::FileFormat::Pdf);
+    let mut palettes = prefs.palettes(format);
+    palettes.light.accent = 0x7b3bb5;
+    prefs.set_palettes(format, palettes);
+    let divider_color = palettes.light.colors(false).primary.into();
     let mut editor = None;
     let window = cx.open_window(size(px(650.), px(600.)), |w, cx| {
         let entity = cx.new(|cx| {

@@ -55,10 +55,13 @@ fn print_page_choices_fade_the_dark_outline_and_fill_together(cx: &mut TestAppCo
         dark: true,
         ..Preferences::default()
     };
-    prefs.themes.dark.accent = 0xcba6f7;
-    prefs.themes.dark.background = 0x1e1e2e;
-    prefs.themes.dark.foreground = 0xcdd6f4;
-    let colors = prefs.themes.dark.colors(true);
+    let format = Some(crate::FileFormat::Pdf);
+    let mut palettes = prefs.palettes(format);
+    palettes.dark.accent = 0xcba6f7;
+    palettes.dark.background = 0x1e1e2e;
+    palettes.dark.foreground = 0xcdd6f4;
+    prefs.set_palettes(format, palettes);
+    let colors = palettes.dark.colors(true);
     let (mut view, editor) = open_with_preferences(cx, prefs);
     view.update(|w, cx| {
         let range = setup(editor.read(cx)).fields.range.clone();
@@ -79,7 +82,10 @@ fn print_page_choices_fade_the_dark_outline_and_fill_together(cx: &mut TestAppCo
         view.executor().advance_clock(Duration::from_millis(60));
         let (mid, mid_outline) = button_paint(&mut view, id);
 
-        let progress = (mid.a - hover.a) / (1. - hover.a);
+        let outline = outline.unwrap();
+        let mid_outline = mid_outline.unwrap();
+        // The framed button fills are opaque. The fading outline gives the transition progress.
+        let progress = 1. - mid_outline.a / outline.a;
         assert!(
             progress > 0. && progress < 1.,
             "{id} has an in-progress fade"
@@ -99,8 +105,8 @@ fn print_page_choices_fade_the_dark_outline_and_fill_together(cx: &mut TestAppCo
                 "{id} changes hue during the fade: {visible:?}"
             );
         }
-        assert_eq!((first_fill, first_outline), (hover, outline));
-        assert!((mid_outline.unwrap().a - outline.unwrap().a * (1. - progress)).abs() < 0.001);
+        assert_eq!((first_fill, first_outline), (hover, Some(outline)));
+        assert!((mid.a - 1.).abs() < 0.001);
 
         settle(&mut view);
         assert_eq!(button_paint(&mut view, id), (colors.tint.into(), None));

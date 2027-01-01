@@ -1,5 +1,6 @@
 //! Check the pixels GPUI will actually paint after applying every ancestor clip.
 use super::{Command, Editor, Form, Preferences, Root};
+use crate::{FileFormat, preferences::theme::default_palettes};
 use gpui::{AppContext as _, Hsla, TestAppContext, VisualTestContext, px, size};
 use std::time::Duration;
 
@@ -57,8 +58,9 @@ fn input_rings_fit_in_both_themes(cx: &mut TestAppContext) {
     });
     let editor = editor.unwrap();
     let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let palettes = default_palettes(Some(FileFormat::Pdf));
     for dark in [false, true] {
-        let colors = ::ui::Colors::new(dark);
+        let colors = if dark { palettes.dark } else { palettes.light }.colors(dark);
         let ring = colors.ring.into();
         for (width, height) in [(780., 530.), (1300., 848.)] {
             cx.simulate_resize(size(px(width), px(height)));

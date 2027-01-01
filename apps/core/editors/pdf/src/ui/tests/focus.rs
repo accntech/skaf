@@ -225,17 +225,26 @@ fn escape_from_focus_mode_returns_to_a_normal_window(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn focus_mode_follows_theme_changes_while_reading(cx: &mut TestAppContext) {
+    use crate::{FileFormat, preferences::theme::default_palettes};
     use gpui_component::ActiveTheme as _;
 
-    let (mut view, _) = focus_motion_view(cx);
-    view.update(|_, cx| cx.set_reduce_motion(true));
+    let (mut view, editor) = focus_motion_view(cx);
+    view.update(|w, cx| {
+        cx.set_reduce_motion(true);
+        editor.update(cx, |e, cx| {
+            e.prefs.follow_system = false;
+            e.prefs.dark = false;
+            e.apply_appearance(w, cx);
+        });
+    });
+    let palettes = default_palettes(Some(FileFormat::Pdf));
     let check_theme = |view: &mut VisualTestContext, dark| {
         view.update(|w, cx| w.draw(cx).clear(cx));
         let toolbar = view.debug_bounds("page-toolbar").unwrap();
         let field = view.debug_bounds("jump").unwrap();
         assert!(view.debug_bounds("exit-focus").is_some());
         view.update(|w, cx| {
-            let colors = super::super::Colors::new(dark);
+            let colors = if dark { palettes.dark } else { palettes.light }.colors(dark);
             let scale = w.scale_factor();
             assert!(
                 w.rendered_scene().quads.iter().any(|q| {

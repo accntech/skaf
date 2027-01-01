@@ -650,6 +650,7 @@ fn thumbnail_hover_and_keyboard_focus_follow_the_paper(cx: &mut TestAppContext) 
             Some((paint.bounds, paint.color.as_solid().unwrap().a))
         })
     };
+    let palettes = crate::preferences::theme::default_palettes(Some(crate::FileFormat::Pdf));
     for (grid, first, second) in [
         (false, "nav-page-0", "nav-page-1"),
         (true, "grid-page-0", "grid-page-1"),
@@ -661,7 +662,7 @@ fn thumbnail_hover_and_keyboard_focus_follow_the_paper(cx: &mut TestAppContext) 
             });
         }
         for dark in [false, true] {
-            let colors = super::super::Colors::new(dark);
+            let colors = if dark { palettes.dark } else { palettes.light }.colors(dark);
             view.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
             view.update(|w, cx| {
                 editor.update(cx, |e, cx| {
