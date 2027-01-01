@@ -204,7 +204,7 @@ pub(in crate::word) trait WordInspectorPageSetupColumnsExt: crate::Host {
         let room = fields.column_room(tab);
         let base = col().px(px(6.)).gap(px(8.));
         let enabled = tab.command_enabled(COMMAND);
-        if let Some(draft) = &tab.fields.page_setup.columns {
+        if let Draft::Editing(draft) = &tab.fields.page_setup.columns {
             return base.child(self.custom_columns(tab, sec, draft, room, unit, c, cx));
         }
         let mixed = sections[fields.sections.clone()].iter().any(|(_, target)| {
@@ -237,7 +237,7 @@ pub(in crate::word) trait WordInspectorPageSetupColumnsExt: crate::Host {
             cx.listener(move |editor, _, w, cx| {
                 if let Some(tab) = editor.word_mut() {
                     tab.fields.page_setup.columns =
-                        Some(ColumnDraft::new(&section, &tab.session, w, cx));
+                        Draft::Editing(ColumnDraft::new(&section, &tab.session, w, cx));
                     cx.notify();
                 }
             }),
@@ -300,7 +300,8 @@ trait WordInspectorPageSetupColumnsLocal: crate::Host {
                             _ = weak.update(cx, |editor, cx| {
                                 if editor.active_word() == tab_id
                                     && let Some(tab) = editor.word_mut()
-                                    && let Some(draft) = &mut tab.fields.page_setup.columns
+                                    && let Draft::Editing(draft) =
+                                        &mut tab.fields.page_setup.columns
                                     && draft.count != count
                                 {
                                     draft.count = count;
@@ -323,7 +324,7 @@ trait WordInspectorPageSetupColumnsLocal: crate::Host {
             current == 1 || draft.equal,
             cx.listener(move |editor, value: &bool, w, cx| {
                 if let Some(tab) = editor.word_mut()
-                    && let Some(draft) = &mut tab.fields.page_setup.columns
+                    && let Draft::Editing(draft) = &mut tab.fields.page_setup.columns
                 {
                     draft.equal = *value;
                     if !*value {
@@ -341,7 +342,7 @@ trait WordInspectorPageSetupColumnsLocal: crate::Host {
             cx.listener(|editor, value: &bool, _, cx| {
                 if let Some(draft) = editor
                     .word_mut()
-                    .and_then(|tab| tab.fields.page_setup.columns.as_mut())
+                    .and_then(|tab| tab.fields.page_setup.columns.current_mut())
                 {
                     draft.separator = *value;
                     cx.notify();
@@ -354,7 +355,7 @@ trait WordInspectorPageSetupColumnsLocal: crate::Host {
             "Cancel",
             cx.listener(|editor, _, _, cx| {
                 if let Some(tab) = editor.word_mut() {
-                    tab.fields.page_setup.columns = None;
+                    tab.fields.page_setup.columns = Draft::Closed;
                 }
                 cx.notify();
             }),
@@ -383,7 +384,7 @@ trait WordInspectorPageSetupColumnsLocal: crate::Host {
                         && let Some(tab) = editor.word_mut()
                         && tab.command_enabled(COMMAND)
                     {
-                        tab.fields.page_setup.columns = None;
+                        tab.fields.page_setup.columns = Draft::Closed;
                         editor.run_word(COMMAND, params.clone(), w, cx);
                     }
                 }

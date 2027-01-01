@@ -2,8 +2,8 @@
 
 use std::ops::Range;
 
-use serde_json::{Value, json};
 use document::{Paragraph, Path, Pos, RevisionKind, StoryRef, para::LINE_BREAK};
+use serde_json::{Value, json};
 
 use crate::{
     CmdError, CmdResult, Session,
@@ -154,11 +154,16 @@ pub(super) fn trim_leading(session: &mut Session, request: &Value) -> CmdResult 
     sel_result(session)
 }
 
+enum SpaceScan {
+    Leading,
+    AfterText,
+    InRun { last: usize },
+}
+
 fn redundant_spaces(para: &Paragraph) -> Vec<Range<usize>> {
     let mut deletion = Vec::new();
     let mut pending_ranges = Vec::<Range<usize>>::new();
-    let mut pending = None;
-    let mut after_text = false;
+    let mut scan = SpaceScan::Leading;
     let add = |queued: &mut Vec<Range<usize>>, offset: usize| {
         if let Some(last) = queued.last_mut().filter(|last| last.end == offset) {
             last.end += 1;
@@ -167,17 +172,22 @@ fn redundant_spaces(para: &Paragraph) -> Vec<Range<usize>> {
         }
     };
     for (byte, character) in live(para) {
-        if character != ' ' {
-            after_text = true;
-            pending = None;
-            deletion.append(&mut pending_ranges);
-        } else if after_text && let Some(prior) = pending.replace(byte) {
-            add(&mut pending_ranges, prior);
-        }
+        scan = match (scan, character) {
+            (SpaceScan::Leading, ' ') => SpaceScan::Leading,
+            (SpaceScan::AfterText, ' ') => SpaceScan::InRun { last: byte },
+            (SpaceScan::InRun { last }, ' ') => {
+                add(&mut pending_ranges, last);
+                SpaceScan::InRun { last: byte }
+            }
+            (_, _) => {
+                deletion.append(&mut pending_ranges);
+                SpaceScan::AfterText
+            }
+        };
     }
     // Inside the text the last space survives. At the paragraph's end
     // the first space of that final run survives instead.
-    if let Some(last) = pending
+    if let SpaceScan::InRun { last } = scan
         && let Some(first) = pending_ranges.first_mut()
     {
         first.start += 1;

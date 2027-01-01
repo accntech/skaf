@@ -109,7 +109,7 @@ fn staging(edit: &mut Session) {
 }
 fn entire_story(edit: &Session) {
     assert_eq!(edit.sel.ordered(), (edit.doc.start_of(StoryRef::Body), edit.doc.end_of(StoryRef::Body)));
-    assert!(edit.column.is_none());
+    assert!(edit.column_selection.block().is_none());
 }
 
 #[test]

@@ -6,7 +6,30 @@ const HANDLE_RADIUS: f32 = 6.;
 pub(super) struct Edit {
     pos: Pos,
     page: usize,
-    drag: Option<PointDrag>,
+    capture: PointCapture,
+}
+
+#[derive(Clone, Copy, Default)]
+enum PointCapture {
+    #[default]
+    Ready,
+    Dragging(PointDrag),
+}
+
+impl PointCapture {
+    fn drag(self) -> Option<PointDrag> {
+        match self {
+            Self::Ready => None,
+            Self::Dragging(drag) => Some(drag),
+        }
+    }
+
+    fn drag_mut(&mut self) -> Option<&mut PointDrag> {
+        match self {
+            Self::Ready => None,
+            Self::Dragging(drag) => Some(drag),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -48,7 +71,7 @@ impl WordTab {
         let scale = self.viewport.stack.scale;
         let mut paths = selected.geometry.placed(0., 0., hit.rect.w, hit.rect.h);
         let sheet = &layout.pages[page];
-        let drag = edit.drag;
+        let drag = edit.capture.drag();
         if let Some(drag) = drag
             && let Some(point) = paths
                 .get_mut(drag.path)
@@ -120,7 +143,7 @@ impl WordTab {
                 cx.listener(move |editor, event: &MouseDownEvent, w, cx| {
                     let Some(tab) = editor.word_mut() else { return };
                     let at = tab.drawing_point(page, event.position);
-                    let Some(edit) = &mut tab.shapes.edit else {
+                    let Some(edit) = tab.shapes.point_edit() else {
                         return;
                     };
                     let Some(&(path, point, vertex)) = handles
@@ -132,7 +155,7 @@ impl WordTab {
                     else {
                         return;
                     };
-                    edit.drag = Some(PointDrag {
+                    edit.capture = PointCapture::Dragging(PointDrag {
                         path,
                         point,
                         offset: [vertex[0] - at[0], vertex[1] - at[1]],
@@ -148,7 +171,7 @@ impl WordTab {
                 let Some(tab) = editor.word_mut() else { return };
                 let at = tab.drawing_point(page, event.position);
                 if event.pressed_button == Some(MouseButton::Left)
-                    && let Some(drag) = tab.shapes.edit.as_mut().and_then(|e| e.drag.as_mut())
+                    && let Some(drag) = tab.shapes.point_edit().and_then(|e| e.capture.drag_mut())
                 {
                     drag.target = drag.destination(at);
                     cx.notify();
@@ -163,8 +186,8 @@ impl WordTab {
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(move |editor, _, _, cx| {
-                    if let Some(edit) = editor.word_mut().and_then(|t| t.shapes.edit.as_mut()) {
-                        edit.drag = None;
+                    if let Some(edit) = editor.word_mut().and_then(|t| t.shapes.point_edit()) {
+                        edit.capture = PointCapture::Ready;
                         cx.notify();
                     }
                 }),
@@ -178,7 +201,10 @@ fn distance(a: [f32; 2], b: [f32; 2]) -> f32 {
 
 pub(in crate::word) trait WordShapesPointsExt: crate::Host {
     fn toggle_shape_points(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.word().is_some_and(|tab| tab.shapes.edit.is_some()) {
+        if self
+            .word()
+            .is_some_and(|tab| matches!(tab.shapes.mode, Mode::Points(_)))
+        {
             self.word_escape(w, cx);
             return;
         }
@@ -195,10 +221,10 @@ pub(in crate::word) trait WordShapesPointsExt: crate::Host {
         let Some(hit) = layout.object(&pos, tab.session.page_hint) else {
             return;
         };
-        tab.shapes.edit = Some(Edit {
+        tab.shapes.mode = Mode::Points(Edit {
             pos,
             page: hit.page,
-            drag: None,
+            capture: PointCapture::Ready,
         });
         if crate::ui::compact_workspace(f32::from(w.viewport_size().width)) {
             tab.inspector = false;
@@ -218,11 +244,11 @@ trait WordShapesPointsLocal: crate::Host {
         cx: &mut Context<Self>,
     ) {
         let Some(tab) = self.word_mut() else { return };
-        let Some(mut edit) = tab.shapes.edit.take() else {
+        let Some(mut edit) = tab.shapes.take_point_edit() else {
             return;
         };
         let at = tab.drawing_point(page, mouse);
-        if let Some(drag) = edit.drag.take()
+        if let PointCapture::Dragging(drag) = std::mem::take(&mut edit.capture)
             && distance(drag.start, at) * tab.viewport.stack.scale >= 1.
         {
             self.run_word(
@@ -235,7 +261,7 @@ trait WordShapesPointsLocal: crate::Host {
         if let Some(tab) = self.word_mut()
             && geometry::selected(&tab.session).is_some_and(|target| target.pos == edit.pos)
         {
-            tab.shapes.edit = Some(edit);
+            tab.shapes.mode = Mode::Points(edit);
         }
         cx.notify();
     }

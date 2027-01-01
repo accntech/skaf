@@ -395,6 +395,11 @@ struct Cut {
     byte: usize,
 }
 
+enum ChainStart {
+    Beginning,
+    Continuation(Cut),
+}
+
 struct ShapeLayout {
     width: i32,
     orientation: TextVert,
@@ -412,12 +417,9 @@ fn distribute(ctx: &mut Ctx, chain: &[u32], depth: usize) -> Vec<Vec<Placed>> {
     let mut counted = None;
     let mut cache: Vec<ShapeLayout> = Vec::new();
     let mut budget = FlowBudget::new(story);
-    let mut pending = None;
+    let mut start = ChainStart::Beginning;
     let mut result = Vec::with_capacity(chain.len());
     for id in chain {
-        if !result.is_empty() && pending.is_none() {
-            break;
-        }
         let body = ctx.doc.parts.get(id).map_or_else(TextBody::default, |part| part.body);
         let (w, h) = ctx.chains.dimensions.as_ref().and_then(|values| values.get(id).copied()).unwrap_or_default();
         let (mut line, depth_available) = inner_size(body, w, h);
@@ -451,16 +453,17 @@ fn distribute(ctx: &mut Ctx, chain: &[u32], depth: usize) -> Vec<Vec<Placed>> {
             cache.push(ShapeLayout { width, orientation: body.vert, items });
             &cache[cache.len() - 1].items
         };
-        let top = match pending.take() {
-            None => None,
-            Some(cut) => {
-                let Some(y) = locate_cut(items, &cut) else { break };
+        let top = match &start {
+            ChainStart::Beginning => None,
+            ChainStart::Continuation(cut) => {
+                let Some(y) = locate_cut(items, cut) else { break };
                 Some(y)
             }
         };
         let (visible, remainder) = slice_flow(items, top, depth_available);
         result.push(visible);
-        pending = remainder;
+        let Some(cut) = remainder else { break };
+        start = ChainStart::Continuation(cut);
     }
     result.resize_with(chain.len(), Vec::new);
     if let Some(numbers) = counted {

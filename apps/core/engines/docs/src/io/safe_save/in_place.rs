@@ -539,7 +539,7 @@ impl Replacement<'_> {
         match self {
             Self::Buffer(bytes) => backup.persist_staged_bytes(bytes),
             Self::Staged(temp) => {
-                temp.committed = true;
+                temp.preserve_for_recovery();
                 Ok(temp.path.clone())
             }
         }

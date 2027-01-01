@@ -134,7 +134,7 @@ fn caret_edits_the_pending_size_and_enlarges_the_entire_current_word() {
     command(&mut session, "format.size", json!({"size": 10}));
     for expected in [11.0, 12.0] {
         key(&mut session, "format.growFont1");
-        assert_eq!(session.pending.as_ref().and_then(|format| format.size), Some(expected));
+        assert_eq!(session.pending_props().and_then(|format| format.size), Some(expected));
         assert_eq!(paragraph(&session.doc, 0).mark.size, Some(expected));
     }
     command(&mut session, "text.insert", json!({"text": "wide gap"}));

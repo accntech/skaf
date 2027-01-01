@@ -107,7 +107,8 @@ fn cut_before(session: &mut Session, at: &Pos) -> Result<usize, CmdError> {
     };
     let remap = |selection: &Selection| Selection::new(remap_pos(&selection.drag.start), remap_pos(&selection.drag.end));
     session.set_selection(remap(&session.sel));
-    session.hf_return = session.hf_return.as_ref().map(remap);
+    let return_to = session.header_footer.position.return_to().map(remap);
+    session.header_footer.position.set_return(return_to);
     Ok(body_index(&next))
 }
 

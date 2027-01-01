@@ -103,7 +103,7 @@ impl WordTab {
         let Some(grip) = geometry.pick(start, p, scale) else {
             return false;
         };
-        self.picture.crop_drag = Some(CropDrag {
+        self.picture.crop.start_drag(CropDrag {
             page: hit.page,
             position: hit.pos(),
             start,
@@ -114,7 +114,7 @@ impl WordTab {
     }
 
     pub(super) fn move_crop_drag(&mut self, at: Point<Pixels>) -> bool {
-        let Some(drag) = self.picture.crop_drag.as_ref() else {
+        let Some(drag) = self.picture.crop.drag() else {
             return false;
         };
         let (start, grip, anchor, page) = (drag.start, drag.grip, drag.anchor, drag.page);
@@ -162,7 +162,7 @@ impl WordTab {
             .map(|length| f64::from(f32::from(length) / scale) / 2.);
         let [w, h] = geometry.source.size;
         let crop = geometry.crop_frame(offsets);
-        let active = self.picture.crop_drag.as_ref().map(|d| d.grip);
+        let active = self.picture.crop.drag().map(|d| d.grip);
         let accent = rgb(0x1564d2);
         let [l, t, r, b] = geometry.kept(offsets);
         let mut result = vec![

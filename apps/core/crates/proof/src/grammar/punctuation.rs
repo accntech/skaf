@@ -37,25 +37,39 @@ fn plain_space(ch: char) -> bool {
     matches!(ch, ' ' | '\u{a0}' | '\u{202f}')
 }
 
+#[derive(Clone, Copy)]
+enum SpaceRun {
+    Outside,
+    From(usize),
+}
+
+impl SpaceRun {
+    fn finish(self, report: &mut Report<'_>, end: usize) {
+        if let Self::From(start) = self
+            && end - start > 1
+        {
+            report.replace(start..end, report.messages.spaces, " ");
+        }
+    }
+}
+
 fn extra_space(report: &mut Report<'_>, start: usize, end: usize) {
     if start == 0 || end <= start + 1 {
         return;
     }
-    let mut open = None;
+    let mut run = SpaceRun::Outside;
     for (offset, byte) in report.text.as_bytes()[start..end].iter().enumerate() {
-        if *byte == b' ' {
-            open.get_or_insert(start + offset);
-        } else if let Some(at) = open.take()
-            && start + offset - at > 1
-        {
-            report.replace(at..start + offset, report.messages.spaces, " ");
-        }
+        let at = start + offset;
+        run = match (run, *byte) {
+            (SpaceRun::Outside, b' ') => SpaceRun::From(at),
+            (SpaceRun::From(_), b' ') => run,
+            (_, _) => {
+                run.finish(report, at);
+                SpaceRun::Outside
+            }
+        };
     }
-    if let Some(at) = open
-        && end - at > 1
-    {
-        report.replace(at..end, report.messages.spaces, " ");
-    }
+    run.finish(report, end);
 }
 
 fn punctuation_in_expression(text: &str, before_gap: usize, at: usize, mark: char, chunk: &str) -> bool {
@@ -77,18 +91,27 @@ pub(super) fn is_face(token: &str) -> bool {
     matches!(rest, ")" | "(" | "D" | "d" | "P" | "p" | "O" | "o" | "/" | "\\" | "|" | "*" | "]" | "[")
 }
 
+#[derive(Clone, Copy)]
+enum MarkRun {
+    Outside,
+    Repeating { start: usize, mark: char, count: usize },
+}
+
 fn doubled_marks(report: &mut Report<'_>, chunk: &str, origin: usize) {
-    let mut run = None::<(usize, char, usize)>;
+    let mut run = MarkRun::Outside;
     for (at, ch) in chunk.char_indices().chain(std::iter::once((chunk.len(), '\0'))) {
-        if let Some((start, mark, count)) = run {
+        if let MarkRun::Repeating { start, mark, count } = run {
             if mark == ch {
-                run = Some((start, mark, count + 1));
+                run = MarkRun::Repeating { start, mark, count: count + 1 };
                 continue;
             }
             if count >= 2 && (mark != '.' || count == 2) {
                 report.replace(origin + start..origin + at, report.messages.doubled, mark.to_string());
             }
         }
-        run = matches!(ch, '.' | ',' | ';' | ':').then_some((at, ch, 1));
+        run = match ch {
+            '.' | ',' | ';' | ':' => MarkRun::Repeating { start: at, mark: ch, count: 1 },
+            _ => MarkRun::Outside,
+        };
     }
 }

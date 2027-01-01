@@ -76,13 +76,13 @@ fn crash_restore_adopts_storage_and_discard_releases_it() {
     let mut app = home.session();
     tabs(&mut app, &["A pending edit"]);
     let image = app.doc.clone();
-    let key = app.recovery_slot.id.clone().unwrap();
+    let key = app.recovery_slot.record_id().unwrap().to_owned();
     drop(app);
     let mut restored = reopen(&home, &key);
     restore(&mut restored, &key);
     drain(&mut restored);
     assert_eq!(restored.doc, image);
-    assert_eq!(restored.recovery_slot.id.as_ref(), Some(&key));
+    assert_eq!(restored.recovery_slot.record_id(), Some(key.as_str()));
     assert!(restored.dirty && restored.path.is_none() && restored.recovery_documents().is_empty());
     drop(restored);
     let mut startup = reopen(&home, &key);
@@ -101,7 +101,7 @@ fn recovering_a_file_never_overwrites_the_input() {
     type_in(&mut app, "unsaved ");
     flush(&mut app);
     let expected = app.doc.clone();
-    let key = app.recovery_slot.id.clone().unwrap();
+    let key = app.recovery_slot.record_id().unwrap().to_owned();
     drop(app);
     let mut next = reopen(&home, &key);
     restore(&mut next, &key);
@@ -248,13 +248,13 @@ fn parked_edits_and_password_changes_are_isolated() {
     let first = app
         .with_document(ids[0], |a| {
             type_in(a, "!");
-            a.recovery_slot.id.clone().unwrap()
+            a.recovery_slot.record_id().unwrap().to_owned()
         })
         .unwrap();
     flush(&mut app);
     assert_eq!(home.keys().len(), 2);
     assert_eq!(app.document_id(), ids[1]);
-    assert_ne!(app.recovery_slot.id.as_ref(), Some(&first));
+    assert_ne!(app.recovery_slot.record_id(), Some(first.as_str()));
     app.run("file.encrypt", &json!({"password":SECRET})).unwrap();
     assert_eq!(home.keys(), std::slice::from_ref(&first));
     drop(app);
@@ -268,7 +268,7 @@ fn save_and_close_prune_only_their_own_slots() {
         let mut app = home.session();
         let ids = tabs(&mut app, &["one", "two", "three"]);
         assert_eq!(home.keys().len(), 3);
-        let retained = app.recovery_slot.id.clone().unwrap();
+        let retained = app.recovery_slot.record_id().unwrap().to_owned();
         app.with_document(ids[0], |tab| tab.run("file.save", &json!({"path":home.0.path().join("copy.json")})).unwrap()).unwrap();
         app.close_document(ids[1]).unwrap();
         if shutdown {

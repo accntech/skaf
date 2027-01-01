@@ -333,8 +333,7 @@ trait WordNotesLocal: crate::Host {
         self.end_word_input();
         let Some(tab) = self.word_mut() else { return };
         tab.session.close_typing();
-        tab.session.column = None;
-        tab.session.column_mode = false;
+        tab.session.clear_rectangular_selection();
         tab.session.also_selected.clear();
         tab.session.set_selection(Selection::caret(pos));
         tab.session.page_hint = caret.page;

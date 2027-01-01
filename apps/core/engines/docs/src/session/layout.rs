@@ -269,8 +269,8 @@ impl Session {
         draft.path.clone_from(&self.path);
         draft.sel.clone_from(&self.sel);
         draft.widened.clone_from(&self.widened);
-        draft.column.clone_from(&self.column);
-        draft.hf_section = self.hf_section;
+        draft.column_selection.replace_block(self.column_selection.block().cloned());
+        draft.header_footer.position.set_section(self.header_footer.position.section());
         draft.last_highlight = self.last_highlight;
         draft.page_hint = self.page_hint;
 

@@ -390,7 +390,7 @@ fn latin_link_runs_preserve_direction_while_the_adjacent_hebrew_caret_keeps_its_
     edit(&mut doc, "insert.link", json!({"url":"https://manual.example.invalid","text":"Studio guide"}));
     assert_latin_run(&saved_run_directions(&doc), "Studio guide");
     move_cursor(&mut doc, "ימ".len());
-    doc.pending = None;
+    doc.clear_pending_formatting();
     assert_eq!(doc.caret_props().rtl, Some(true));
     let typing = doc.typing_props();
     assert_eq!((typing.rtl, typing.lang_bidi.as_deref()), (None, Some("he-IL")));

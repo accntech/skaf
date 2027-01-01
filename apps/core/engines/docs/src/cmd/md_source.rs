@@ -26,6 +26,27 @@ struct Initial {
 }
 
 #[derive(Clone)]
+enum SourceSync {
+    Initial(Version),
+    Applied { version: Version, checkpoint: u64 },
+}
+
+impl SourceSync {
+    fn version(&self) -> &Version {
+        match self {
+            Self::Initial(version) | Self::Applied { version, .. } => version,
+        }
+    }
+
+    fn checkpoint(&self) -> Option<u64> {
+        match self {
+            Self::Initial(_) => None,
+            Self::Applied { checkpoint, .. } => Some(*checkpoint),
+        }
+    }
+}
+
+#[derive(Clone)]
 pub struct MdSource {
     pub text: String,
     pub caret: usize,
@@ -34,8 +55,7 @@ pub struct MdSource {
     pub loses_content: bool,
     pub place_caret: bool,
     original: Arc<Initial>,
-    synchronized: Version,
-    checkpoint: Option<u64>,
+    synchronized: SourceSync,
 }
 
 #[derive(Default, Clone)]
@@ -113,7 +133,7 @@ fn read(current: &Document, raw: &str) -> Result<(Document, Arc<[usize]>), CmdEr
 
 impl MdSource {
     pub fn is_pending(&self) -> bool {
-        self.synchronized.source.as_ref() != self.text
+        self.synchronized.version().source.as_ref() != self.text
     }
 
     fn begin(s: &Session) -> Result<Self, CmdError> {
@@ -139,8 +159,7 @@ impl MdSource {
         let original = Arc::new(Initial { document: s.doc.clone(), version: snapshot.clone() });
         Ok(Self {
             original,
-            synchronized: snapshot,
-            checkpoint: None,
+            synchronized: SourceSync::Initial(snapshot),
             text,
             caret,
             loses_content: loss,
@@ -153,7 +172,7 @@ impl MdSource {
     fn selection(&self, model: &Document) -> Selection {
         let at = self.text.floor_char_boundary(self.caret);
         let line = self.text[..at].matches('\n').count();
-        let index = self.synchronized.lines.partition_point(|&n| n <= line).saturating_sub(1).min(model.body.len().saturating_sub(1));
+        let index = self.synchronized.version().lines.partition_point(|&n| n <= line).saturating_sub(1).min(model.body.len().saturating_sub(1));
         let story = StoryRef::Body;
         let pos = model.first_paragraph_from(story, index as u32).map_or_else(|| model.start_of(story), |p| Pos::new(story, p, 0));
         Selection::caret(pos)
@@ -172,18 +191,24 @@ impl MdSource {
     }
 }
 
+#[derive(PartialEq, Eq)]
+enum SyncIntent {
+    KeepOpen,
+    Close,
+}
+
 // Parse while the view is still live. An unsuccessful parse cannot consume
 // the draft, create an undo step, or authorize saving an older revision.
-fn sync(s: &mut Session, closing: bool) -> Result<(), CmdError> {
+fn sync(s: &mut Session, intent: SyncIntent) -> Result<(), CmdError> {
     let Some(editor) = &s.md_source else { return Ok(()) };
-    let prior = editor.checkpoint;
+    let prior = editor.synchronized.checkpoint();
     let change = editor.is_pending().then(|| editor.stage(&s.doc)).transpose()?;
-    if closing && prior.is_some_and(|mark| mark < s.undo_mark()) {
+    if intent == SyncIntent::Close && prior.is_some_and(|mark| mark < s.undo_mark()) {
         s.drop_last_undo_step();
     }
     if let Some((document, version)) = change {
         let checkpoint = prior.unwrap_or_else(|| {
-            if !closing {
+            if intent == SyncIntent::KeepOpen {
                 s.checkpoint(LABEL);
             }
             s.undo_mark()
@@ -196,13 +221,12 @@ fn sync(s: &mut Session, closing: bool) -> Result<(), CmdError> {
         s.md_file.draft = Some(version.source.clone());
         s.md_file.verified.replace(Some((s.rev(), Some(version.clone()))));
         if let Some(editor) = s.md_source.as_mut() {
-            editor.checkpoint = Some(checkpoint);
-            editor.synchronized = version;
+            editor.synchronized = SourceSync::Applied { version, checkpoint };
         }
     }
-    if closing
+    if intent == SyncIntent::Close
         && let Some(view) = s.md_source.take()
-        && view.checkpoint.is_some()
+        && matches!(view.synchronized, SourceSync::Applied { .. })
     {
         s.sel = view.selection(&s.doc);
     }
@@ -210,7 +234,7 @@ fn sync(s: &mut Session, closing: bool) -> Result<(), CmdError> {
 }
 
 pub fn apply(s: &mut Session) {
-    if let Err(err) = sync(s, false) {
+    if let Err(err) = sync(s, SyncIntent::KeepOpen) {
         s.status = err.to_string();
     }
 }
@@ -231,7 +255,7 @@ fn toggle(s: &mut Session, params: &Value) -> CmdResult {
     let next = p::bool(params, "value").unwrap_or(!active);
     if active != next {
         if active {
-            sync(s, true)?;
+            sync(s, SyncIntent::Close)?;
         } else {
             s.md_source = Some(MdSource::begin(s)?);
         }
@@ -305,7 +329,7 @@ pub(crate) fn before_command(s: &mut Session, id: &str, mutates: bool) -> Result
     match action(s, id, mutates) {
         Action::Allow => Ok(()),
         Action::Disable => Err(CmdError::Disabled(format!("{id}: {BLOCKED}"))),
-        Action::Flush => sync(s, false),
+        Action::Flush => sync(s, SyncIntent::KeepOpen),
         Action::Exit => s.run(TOGGLE, &json!({"value":false})).map(drop),
     }
 }
@@ -384,7 +408,7 @@ mod tests {
                 assert_eq!(book.contents(), draft);
                 assert_eq!(book.editor.undo_depth(), 1);
                 let state = book.editor.md_source.as_ref().unwrap();
-                assert!(Arc::ptr_eq(&state.synchronized.source, book.editor.md_file.disk.as_ref().unwrap()));
+                assert!(Arc::ptr_eq(&state.synchronized.version().source, book.editor.md_file.disk.as_ref().unwrap()));
             }
             book.amend("# Three\n");
             if join {

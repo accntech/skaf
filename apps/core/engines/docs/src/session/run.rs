@@ -18,7 +18,7 @@ type Prepared<'a> = &'a mut dyn FnMut(&mut Session) -> CmdResult;
 
 struct EditBefore {
     state: RunSnapshot,
-    pending: Option<CharProps>,
+    pending_props: Option<CharProps>,
     returns_to: Option<Selection>,
     search_range: Option<(Pos, Pos)>,
     body_epoch: u64,
@@ -29,9 +29,9 @@ struct EditBefore {
 impl EditBefore {
     fn capture(editor: &Session) -> Self {
         Self {
-            state: RunSnapshot { doc: editor.doc.clone(), selection: editor.sel.clone(), edits: editor.edits.clone(), column: editor.column.clone() },
-            pending: editor.pending.clone(),
-            returns_to: editor.hf_return.clone(),
+            state: RunSnapshot { doc: editor.doc.clone(), selection: editor.sel.clone(), edits: editor.edits.clone(), column: editor.column_selection.block().cloned() },
+            pending_props: editor.pending_props().cloned(),
+            returns_to: editor.header_footer.position.return_to().cloned(),
             search_range: editor.find.results_selection.clone(),
             body_epoch: editor.ime_body_epoch,
             dirty: editor.dirty,
@@ -41,15 +41,16 @@ impl EditBefore {
 
     fn restore_state(editor: &mut Session, state: RunSnapshot) {
         let RunSnapshot { doc, selection, edits, column } = state;
-        (editor.doc, editor.sel, editor.edits, editor.column) = (doc, selection, edits, column);
+        (editor.doc, editor.sel, editor.edits) = (doc, selection, edits);
+        editor.column_selection.replace_block(column);
     }
 
     fn no_edit(&self, editor: &Session, math_bold: Option<bool>) -> bool {
         let RunSnapshot { doc, selection, column, .. } = &self.state;
-        self.pending == editor.pending
+        self.pending_props.as_ref() == editor.pending_props()
             && doc.same_content(&editor.doc)
             && selection == &editor.sel
-            && column == &editor.column
+            && column.as_ref() == editor.column_selection.block()
             && editor.math.as_ref().is_none_or(|active| active.bold == math_bold)
             && editor.md_source.as_ref().is_none_or(|source| !source.is_pending())
     }
@@ -119,7 +120,14 @@ struct AppliedCommand {
     before_ime: ImeCaretState,
     revision: u64,
     undo_mark: u64,
-    opened_undo: bool,
+    undo: UndoGroup,
+}
+
+#[derive(PartialEq, Eq)]
+enum UndoGroup {
+    Skipped,
+    Reused,
+    Opened,
 }
 
 impl Session {
@@ -140,7 +148,7 @@ impl Session {
         self.drop_stale_carried();
         self.drop_stale_pronoun();
         let home = self.document_id;
-        let saved_pending = (self.pending.clone(), self.pending_at.clone());
+        let saved_pending = self.pending_formatting();
         let saved_selection = self.sel.clone();
         let outcome = self.transaction(home, id, params, prepared);
 
@@ -148,13 +156,10 @@ impl Session {
             self.review_target = None;
         }
         if outcome.is_ok() {
-            if saved_pending.1.is_some() && self.pending_at == saved_pending.1 && self.pending != saved_pending.0 {
-                self.pending_at = Some(self.sel.drag.end.clone());
-            }
-            self.drop_stale_carried();
+            self.finish_pending_formatting_edit(saved_pending);
             self.drop_stale_pronoun();
         } else if self.document_id == home {
-            (self.pending, self.pending_at) = saved_pending;
+            self.replace_pending_formatting(saved_pending);
         }
         outcome
     }
@@ -186,14 +191,14 @@ impl Session {
         }
         self.record_for_repeat(spec, id, params);
         let equation = self.math.clone();
-        let equation_left = self.math_left;
+        let equation_exit = self.equation_exit;
         let equation_selection = equation.as_ref().map(|_| self.sel.clone());
         self.exit_equation(id);
 
         let mut before = spec.mutates.then(|| EditBefore::capture(self));
         let math_bold = self.math.as_ref().and_then(|active| active.bold);
         let replacement = Replacement::if_applicable(self, id, params);
-        let opened_undo = self.open_undo(spec, join);
+        let undo = self.open_undo(spec, join);
         if (spec.mutates || history_command(id)) && !matches!(id, "edit.cut" | "edit.paste" | "edit.pasteSpecial") {
             self.pending_move = None;
         }
@@ -203,7 +208,7 @@ impl Session {
             before_ime: self.current_ime_caret_state(),
             revision: self.rev,
             undo_mark: self.undo_steps_so_far(),
-            opened_undo,
+            undo,
         };
         let outer_template = mem::take(&mut self.pending_template);
         let _anchor_scope = spec.mutates.then(|| self.suspend_text_box_anchor_reuse_for_command());
@@ -251,17 +256,17 @@ impl Session {
                         saved.state.doc.settings.track_changes = false;
                     }
                     self.ime_body_epoch = saved.body_epoch;
-                    self.hf_return = saved.returns_to;
+                    self.header_footer.position.set_return(saved.returns_to);
                     EditBefore::restore_state(self, saved.state);
                     self.find.results_selection = saved.search_range;
                     self.dirty = saved.dirty;
                     self.restore_rev(saved.revision);
-                    if command.opened_undo {
+                    if command.undo == UndoGroup::Opened {
                         self.join_anchor = false;
                     }
                 }
                 self.math = equation;
-                self.math_left = equation_left;
+                self.equation_exit = equation_exit;
                 if let Some(selection) = equation_selection {
                     self.sel = selection;
                 }
@@ -271,29 +276,34 @@ impl Session {
         outcome
     }
 
-    fn open_undo(&mut self, spec: &CommandSpec, join: bool) -> bool {
+    fn open_undo(&mut self, spec: &CommandSpec, join: bool) -> UndoGroup {
         let typing = matches!(spec.id, "text.insert" | "equation.type");
         if (spec.mutates && !typing) || (!spec.mutates && spec.id.starts_with("caret.")) {
             self.close_typing();
         }
         if !spec.mutates || spec.id == "view.markdownSourceText" {
-            return false;
+            return UndoGroup::Skipped;
         }
         if join && self.join_anchor && self.can_undo() {
-            return false;
+            return UndoGroup::Reused;
         }
-        self.checkpoint(if typing { "Typing" } else { spec.label })
+        if self.checkpoint(if typing { "Typing" } else { spec.label }) { UndoGroup::Opened } else { UndoGroup::Reused }
     }
 
     fn exit_equation(&mut self, id: &str) {
-        self.math_left = false;
+        use super::EquationExit;
         let leaves = id.starts_with("text.") || selection_command(id) || (id.starts_with("edit.paste") && id != "edit.pasteFormat");
-        if leaves && let Some(active) = self.math.take() {
-            let mut position = active.at;
-            position.off = position.off.saturating_add(OBJ.len_utf8());
-            self.sel = Selection::caret(position);
-            self.math_left = true;
-        }
+        self.equation_exit = match self.math.as_ref() {
+            None => EquationExit::Outside,
+            Some(_) if !leaves => EquationExit::Continuing,
+            Some(active) => {
+                let mut position = active.at.clone();
+                position.off = position.off.saturating_add(OBJ.len_utf8());
+                self.math = None;
+                self.sel = Selection::caret(position);
+                EquationExit::AfterObject
+            }
+        };
     }
 
     fn call_handler(&mut self, id: &str, spec: &CommandSpec, params: &Value, mut prepared: Option<Prepared<'_>>) -> CmdResult {
@@ -385,7 +395,7 @@ impl Session {
             let touched = self.rev;
             self.restore_rev(saved.revision);
             crate::cmd::draw::rekey_lasso(self, touched, saved.revision);
-            if command.opened_undo {
+            if command.undo == UndoGroup::Opened {
                 self.join_anchor = false;
             }
         }
@@ -397,7 +407,7 @@ impl Session {
             && !matches!(id, "edit.undo" | "edit.redo" | "view.markdownSourceText")
             && command.undo_mark == self.undo_steps_so_far()
         {
-            self.record_edit_location(command.opened_undo, id == "document.setText", &command.selection, &endpoint);
+            self.record_edit_location(command.undo == UndoGroup::Opened, id == "document.setText", &command.selection, &endpoint);
         }
         if id == "document.setText" {
             if self.find.results_selection.as_ref().is_some_and(|(start, _)| start.story == StoryRef::Body) {
@@ -410,10 +420,10 @@ impl Session {
         self.report_ime(spec.mutates, no_edit, command.before_ime);
         if self.in_header_footer() {
             if command.selection.drag.end.story == StoryRef::Body {
-                self.hf_return = Some(command.selection.clone());
+                self.header_footer.position.set_return(Some(command.selection.clone()));
             }
         } else if command.selection.drag.end.story != StoryRef::Body {
-            self.hf_section = None;
+            self.header_footer.position.set_section(None);
         }
         let new_selection = self.sel != command.selection;
         if !spec.mutates && new_selection {
@@ -446,8 +456,7 @@ impl Session {
         if self.input_report.finish(moved, mutates && !no_edit) {
             self.input_report.changed |= !self.ime_origin && !no_edit;
             // When the caret stays put, the transaction already owns a copy.
-            self.ime_state_seen = Some(if moved { self.current_ime_caret_state() } else { before });
-            self.reset_ime_state_revision();
+            self.refresh_ime_receipt(if moved { self.current_ime_caret_state() } else { before });
         }
     }
 
@@ -471,8 +480,7 @@ impl Session {
         }
         self.put_back_parked(previous.home, before.map(|saved| saved.state));
         self.clamp_selection();
-        self.ime_state_seen = Some(self.current_ime_caret_state());
-        self.reset_ime_state_revision();
+        self.refresh_ime_receipt(self.current_ime_caret_state());
         if !self.ime_origin {
             self.input_report.changed = true;
         }

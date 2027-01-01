@@ -415,29 +415,51 @@ impl<'a> Flow<'a> {
         let normal_split = body && source.is_some_and(|r| can_split(r, original.cant_split));
         let split_oversized = body && original.cant_split && source.is_some_and(|r| !fixed(r));
         let under_first_headers = index == headings.count && top_of_table;
-        let mut tail = None;
-        let mut alignment = None;
-        let mut new_region = false;
+        enum RowFragment {
+            Entire { alignment: Option<RowLayout> },
+            Remainder(RowLayout),
+        }
+
+        impl RowFragment {
+            fn current<'a>(&'a self, original: &'a RowLayout) -> &'a RowLayout {
+                match self {
+                    Self::Entire { alignment } => alignment.as_ref().unwrap_or(original),
+                    Self::Remainder(row) => row,
+                }
+            }
+        }
+
+        enum Region {
+            Existing,
+            Fresh,
+        }
+
+        let mut fragment = RowFragment::Entire { alignment: None };
+        let mut region = Region::Existing;
         for _ in 0..1000 {
             let bottom = page.bottom.min(band.1);
             let obstacle = bottom < page.bottom;
             let room = bottom - page.y;
-            if tail.is_none() && self.layout.has_adjustable_merge(index) {
+            if let RowFragment::Entire { alignment } = &mut fragment
+                && self.layout.has_adjustable_merge(index)
+            {
                 let available = self.merge_space(ctx.doc, page, index, room.max(0.), obstacle);
-                alignment = self.align(ctx, index, available);
+                *alignment = self.align(ctx, index, available);
             }
-            let current = tail.as_ref().or(alignment.as_ref()).unwrap_or(original);
+            let entire = matches!(fragment, RowFragment::Entire { .. });
+            let fresh = matches!(region, Region::Fresh);
+            let current = fragment.current(original);
             let full_height = page.bottom - self.content_top - headings.size;
             let overhang = obstacle && page.y + extent(current, false).1 > bottom + 0.01;
             let keep = !page.web
-                && tail.is_none()
-                && (obstacle || !page.at_top() && !new_region)
+                && entire
+                && (obstacle || !page.at_top() && !fresh)
                 && page.y + current.height <= bottom + 0.01
                 && self.defers_group(ctx.doc, index, room, full_height, obstacle);
             if !keep && !overhang && page.y + current.height + current.edge <= bottom + 0.01 {
                 break;
             }
-            let starts_here = tail.is_none() && (obstacle || !page.at_top() && !new_region && !under_first_headers);
+            let starts_here = entire && (obstacle || !page.at_top() && !fresh && !under_first_headers);
             let blocked = (starts_here && self.short_for_minimum(index, room)) || keep || overhang;
             let oversized = split_oversized && !starts_here && current.height > room + 0.01;
             let pair = (!blocked && (normal_split || oversized))
@@ -453,20 +475,24 @@ impl<'a> Flow<'a> {
             if let Some((front, rest)) = pair {
                 painter.place(page, *band, &front, true);
                 table_notes(ctx, page, &front.items);
-                tail = Some(rest);
-            } else if !obstacle && (page.at_top() || new_region) {
+                fragment = RowFragment::Remainder(rest);
+            } else if !obstacle && (page.at_top() || fresh) {
                 break;
             }
-            let next = tail.as_ref().unwrap_or(original);
+            let next = match &fragment {
+                RowFragment::Entire { .. } => original,
+                RowFragment::Remainder(rest) => rest,
+            };
             let todo = self.height(f64::from(next.height) - f64::from(original.height));
-            let next_band = self
-                .resume(ctx, page, *band, (index, next), todo, 0.)
-                .filter(|found| tail.is_some() || !self.defers_group(ctx.doc, index, page.bottom.min(found.bottom) - found.top, full_height, true));
+            let next_band = self.resume(ctx, page, *band, (index, next), todo, 0.).filter(|found| {
+                matches!(fragment, RowFragment::Remainder(_))
+                    || !self.defers_group(ctx.doc, index, page.bottom.min(found.bottom) - found.top, full_height, true)
+            });
             painter.close(page);
             if let Some(found) = next_band {
                 page.y = found.top;
                 band.1 = found.bottom;
-                new_region = false;
+                region = Region::Existing;
             } else {
                 let repeat = body && ctx.header_repeats.saturating_add(headings.cost) <= headings.budget;
                 *band = self.advance(ctx, page, (index, next), todo, if repeat { headings.size } else { 0. });
@@ -476,10 +502,10 @@ impl<'a> Flow<'a> {
                         painter.place(page, *band, heading, false);
                     }
                 }
-                new_region = true;
+                region = Region::Fresh;
             }
         }
-        let last = tail.as_ref().or(alignment.as_ref()).unwrap_or(original);
+        let last = fragment.current(original);
         painter.place(page, *band, last, true);
         table_notes(ctx, page, &last.items);
     }

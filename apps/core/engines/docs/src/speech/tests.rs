@@ -325,9 +325,9 @@ fn desktop_adapters_bound_rates_and_reject_control_characters() {
     for (tag, primary) in [("ru-RU", "ru"), ("hu-HU", "hu"), ("uk", "uk")] {
         assert_eq!(espeak_args("170", Some(tag)), ["-s", "170", "-v", primary, "--stdin"]);
     }
-    for chosen in [true, false] {
-        for exit in [Some(true), Some(false), None] {
-            assert_eq!(retry_without_voice(chosen, exit), chosen && exit == Some(false));
+    for voice in [VoiceChoice::Requested, VoiceChoice::Default] {
+        for exit in [PlaybackExit::Completed, PlaybackExit::Unsuccessful, PlaybackExit::Interrupted] {
+            assert_eq!(voice.retry(exit), matches!(voice, VoiceChoice::Requested) && exit == PlaybackExit::Unsuccessful);
         }
     }
 }

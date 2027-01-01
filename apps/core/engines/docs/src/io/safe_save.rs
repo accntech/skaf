@@ -92,7 +92,7 @@ pub(super) fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
         }
         return Err(pending.discard_reporting(reason, &RealOps));
     }
-    pending.committed = true;
+    pending.mark_published();
     Ok(())
 }
 /// Application profile files are unconditional replacements. They never

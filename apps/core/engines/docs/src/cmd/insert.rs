@@ -8,7 +8,7 @@ mod qr;
 
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 use document::{
-    Block, Paragraph, PartKind, Path, Pos, StoryRef, Table,
+    Block, Document, Paragraph, PartKind, Path, Pos, StoryRef, Table,
     para::{Float, InlineObject, PAGE_BREAK, ShapeKind, Wrap},
     para_block,
     props::{Align, Border, Borders, CharProps, Rgb, TabAlign, TabStop, TextColor},
@@ -196,19 +196,34 @@ fn ensure_band<const IS_HEADER: bool>(session: &mut Session, args: &Value) -> Cm
     create_hf(session, args, IS_HEADER)
 }
 
+enum BodyReturn {
+    Saved(Selection),
+    Start,
+}
+
+impl BodyReturn {
+    fn take(session: &mut Session) -> Self {
+        session.header_footer.position.take_return().map_or(Self::Start, Self::Saved)
+    }
+
+    fn selection(self, doc: &Document) -> Selection {
+        match self {
+            Self::Saved(selection) => selection,
+            Self::Start => Selection::caret(doc.start_of(StoryRef::Body)),
+        }
+    }
+}
+
 fn close_bands(session: &mut Session, _: &Value) -> CmdResult {
-    let return_point = session.hf_return.take();
-    let restore_body = session.in_header_footer();
-    session.hf_section = None;
+    let saved = BodyReturn::take(session);
+    let target = if session.in_header_footer() { saved } else { BodyReturn::Start };
+    session.header_footer.position.set_section(None);
     if !new_empty_headers(session).is_empty() {
         // Discarding a provisional story has its own undo step. Protected
         // documents still let the user leave the story if removal fails.
         let _ = session.run("insert.removeEmptyHeaders", &json!({}));
     }
-    session.sel = match return_point {
-        Some(selection) if restore_body => selection,
-        _ => Selection::caret(session.doc.start_of(StoryRef::Body)),
-    };
+    session.sel = target.selection(&session.doc);
     sel_result(session)
 }
 

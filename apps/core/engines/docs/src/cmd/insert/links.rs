@@ -122,7 +122,7 @@ pub(super) fn link(s: &mut Session, params: &Value) -> CmdResult {
 
 fn finish_insertion(s: &mut Session, pos: Pos) {
     s.sel = Selection::caret(pos);
-    s.pending = Some(CharProps::default());
+    s.set_pending_props(CharProps::default());
 }
 
 fn single_line_text(s: &Session) -> Option<&str> {

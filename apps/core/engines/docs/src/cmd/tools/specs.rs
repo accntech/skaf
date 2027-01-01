@@ -10,15 +10,31 @@ fn replay(s: &mut Session, _: &Value) -> CmdResult {
     s.run(&command, &args)
 }
 
-fn record(s: &mut Session, v: &Value) -> CmdResult {
-    if let Some((key, actions)) = s.recording.take() {
-        let result = json!({"steps":actions.len(),"saved":key,"recording":false});
-        s.macros.insert(key, actions);
-        return Ok(result);
+enum RecordingChange<'a> {
+    Started(&'a str),
+    Saved { name: String, steps: usize },
+}
+
+fn toggle_recording<'a>(s: &mut Session, name: &'a str) -> RecordingChange<'a> {
+    match s.recording.take() {
+        Some((name, actions)) => {
+            let steps = actions.len();
+            s.macros.insert(name.clone(), actions);
+            RecordingChange::Saved { name, steps }
+        }
+        None => {
+            s.recording = Some((name.to_owned(), vec![]));
+            RecordingChange::Started(name)
+        }
     }
-    let key = p::str(v, "name").unwrap_or("Macro1");
-    s.recording = Some((key.into(), vec![]));
-    Ok(json!({"name":key,"recording":true}))
+}
+
+fn record(s: &mut Session, v: &Value) -> CmdResult {
+    let name = p::str(v, "name").unwrap_or("Macro1");
+    match toggle_recording(s, name) {
+        RecordingChange::Started(name) => Ok(json!({"name":name,"recording":true})),
+        RecordingChange::Saved { name, steps } => Ok(json!({"steps":steps,"saved":name,"recording":false})),
+    }
 }
 
 fn restrict(s: &mut Session, v: &Value) -> CmdResult {

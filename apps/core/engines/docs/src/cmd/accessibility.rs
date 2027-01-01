@@ -161,8 +161,26 @@ fn find_boxes(root: &InlineObject, fills: &mut HashMap<u32, Option<Rgb>>) -> Vec
 
 #[derive(Default)]
 struct BodySequence {
-    heading: Option<u8>,
+    heading: HeadingSequence,
     blanks: Option<(u32, usize)>,
+}
+
+#[derive(Default)]
+enum HeadingSequence {
+    #[default]
+    BeforeFirst,
+    Previous {
+        depth: u8,
+    },
+}
+
+impl HeadingSequence {
+    fn next(&mut self, depth: u8) -> Option<u8> {
+        match std::mem::replace(self, Self::Previous { depth }) {
+            Self::Previous { depth: prior } if u16::from(depth) > u16::from(prior) + 1 => Some(prior),
+            Self::BeforeFirst | Self::Previous { .. } => None,
+        }
+    }
 }
 
 impl BodySequence {
@@ -177,17 +195,16 @@ impl BodySequence {
         if empty {
             self.blanks.get_or_insert((next, 0)).1 += 1;
         }
-        if let Some(depth) = outline.filter(|_| has_text(para)) {
-            if let Some(prior) = self.heading.filter(|prior| u16::from(depth) > u16::from(*prior) + 1) {
-                report.annotation(
-                    Severity::Warning,
-                    "headingOrder",
-                    Location { story: StoryRef::Body, route },
-                    format_args!("Heading {} skips a level after Heading {}.", u16::from(depth) + 1, u16::from(prior) + 1),
-                    "Set this heading one level deeper than the previous heading.",
-                );
-            }
-            self.heading = Some(depth);
+        if let Some(depth) = outline.filter(|_| has_text(para))
+            && let Some(prior) = self.heading.next(depth)
+        {
+            report.annotation(
+                Severity::Warning,
+                "headingOrder",
+                Location { story: StoryRef::Body, route },
+                format_args!("Heading {} skips a level after Heading {}.", u16::from(depth) + 1, u16::from(prior) + 1),
+                "Set this heading one level deeper than the previous heading.",
+            );
         }
     }
 
@@ -582,9 +599,58 @@ fn evidence(doc: &Document, para: &Paragraph) -> Evidence {
     }
 }
 
+struct VisualLabel {
+    index: usize,
+    font: f32,
+}
+
+enum ConfirmedLabel {
+    Unreported(VisualLabel),
+    Reported(VisualLabel),
+}
+
+impl ConfirmedLabel {
+    fn font(&self) -> f32 {
+        match self {
+            Self::Unreported(label) | Self::Reported(label) => label.font,
+        }
+    }
+}
+
+enum VisualSequence {
+    BetweenLabels(Option<ConfirmedLabel>),
+    WaitingForProse { label: VisualLabel, preceding: Option<ConfirmedLabel> },
+}
+
+impl VisualSequence {
+    fn next(self, index: usize, evidence: Evidence, emit: &mut impl FnMut(usize)) -> Self {
+        match (self, evidence) {
+            (Self::BetweenLabels(preceding), Evidence::Label(font)) => Self::WaitingForProse { label: VisualLabel { index, font }, preceding },
+            (Self::WaitingForProse { .. }, Evidence::Label(font)) => Self::WaitingForProse { label: VisualLabel { index, font }, preceding: None },
+            (Self::WaitingForProse { label, preceding }, Evidence::Paragraph(size)) => {
+                if label.font < 1.25 * size {
+                    return Self::BetweenLabels(None);
+                }
+                let label = match preceding.filter(|prior| (prior.font() - label.font).abs() < 0.1) {
+                    Some(prior) => {
+                        if let ConfirmedLabel::Unreported(prior) = prior {
+                            emit(prior.index);
+                        }
+                        emit(label.index);
+                        ConfirmedLabel::Reported(label)
+                    }
+                    None => ConfirmedLabel::Unreported(label),
+                };
+                Self::BetweenLabels(Some(label))
+            }
+            (_, Evidence::Interrupt) => Self::BetweenLabels(None),
+            (state, Evidence::Sentence) | (state @ Self::BetweenLabels(_), Evidence::Paragraph(_)) => state,
+        }
+    }
+}
+
 fn visual_sequence(doc: &Document, report: &mut Report) {
-    let mut waiting: Option<(usize, f32)> = None;
-    let mut preceding: Option<(usize, f32, bool)> = None;
+    let mut state = VisualSequence::BetweenLabels(None);
     let mut emit = |index| {
         report.annotation(
             Severity::Warning,
@@ -595,33 +661,8 @@ fn visual_sequence(doc: &Document, report: &mut Report) {
         );
     };
     for (index, block) in doc.body.iter().enumerate() {
-        match block.as_para().map_or(Evidence::Interrupt, |para| evidence(doc, para)) {
-            Evidence::Label(size) => {
-                if waiting.replace((index, size)).is_some() {
-                    preceding = None;
-                }
-            }
-            Evidence::Sentence => {}
-            Evidence::Paragraph(size) => {
-                let Some((label, font)) = waiting.take() else { continue };
-                if font < 1.25 * size {
-                    preceding = None;
-                    continue;
-                }
-                let match_ = preceding.filter(|&(_, earlier, _)| (earlier - font).abs() < 0.1);
-                if let Some((old, _, entered)) = match_ {
-                    if !entered {
-                        emit(old);
-                    }
-                    emit(label);
-                }
-                preceding = Some((label, font, match_.is_some()));
-            }
-            Evidence::Interrupt => {
-                waiting = None;
-                preceding = None;
-            }
-        }
+        let evidence = block.as_para().map_or(Evidence::Interrupt, |para| evidence(doc, para));
+        state = state.next(index, evidence, &mut emit);
     }
 }
 

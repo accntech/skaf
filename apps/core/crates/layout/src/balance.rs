@@ -88,7 +88,7 @@ pub(super) fn columns<'a>(ctx: &mut Ctx, page: &mut PageBuilder<'a>, blocks: Ran
     if page.column_count() < 2
         || checkpoint.sheets == 0
         || sheets.saturating_sub(checkpoint.sheets) > 16
-        || page.col_break_page == Some(sheets.saturating_sub(1))
+        || page.breaks.column_broke_on(sheets.saturating_sub(1))
     {
         return 0;
     }

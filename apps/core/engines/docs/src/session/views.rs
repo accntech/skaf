@@ -1,29 +1,46 @@
 //! A document has one edit history, but each window owns its own cursor,
 //! selection and input state. Switching windows moves that state without
 //! cloning a document or its undo history.
-use super::{ColumnBlock, MathEdit, Selection, Session, TypedWord, ViewState, Widened, next_math_session};
-use document::{Document, Pos, StoryRef, props::CharProps};
+use super::PendingFormatting;
+use super::{ColumnSelectionState, MathEdit, Selection, Session, TypedWord, ViewState, Widened, next_math_session};
+use document::{Document, Pos, StoryRef};
 use std::mem;
 
 #[derive(Default)]
 struct InputGroup {
     word: Option<TypedWord>,
     join: super::UndoJoin,
-    typing: bool,
+    typing: super::history::TypingGroup,
 }
 
 #[derive(Default, Clone)]
 struct Highlights {
     objects: Vec<Pos>,
-    block: Option<ColumnBlock>,
     expanded: Option<Widened>,
 }
 
 struct ReturnPoint {
     body: Option<Selection>,
-    section: Option<usize>,
+    section: Option<SectionReturn>,
+    story: ReturnStory,
+}
+
+struct SectionReturn {
+    index: usize,
     boundaries: Vec<usize>,
-    was_margin: bool,
+}
+
+#[derive(PartialEq, Eq)]
+enum ReturnStory {
+    Body,
+    Margin,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RestoreScope {
+    Current,
+    Edited,
+    OtherDocument,
 }
 
 // Most views have no section-specific return point. They need no body scan.
@@ -36,30 +53,26 @@ impl ReturnPoint {
     fn capture(session: &Session, body: Option<Selection>, section: Option<usize>) -> Self {
         Self {
             body,
-            section,
-            was_margin: session.in_header_footer(),
-            boundaries: match section {
-                None => Vec::new(),
-                Some(_) => boundaries(&session.doc).collect(),
-            },
+            section: section.map(|index| SectionReturn { index, boundaries: boundaries(&session.doc).collect() }),
+            story: if session.in_header_footer() { ReturnStory::Margin } else { ReturnStory::Body },
         }
     }
 
-    fn reconcile(&mut self, doc: &Document, same_file: bool, active: &mut Selection) {
+    fn reconcile(&mut self, doc: &Document, scope: RestoreScope, active: &mut Selection) {
         if let Some(back) = &mut self.body {
             back.drag.start = doc.clamp(&back.drag.start);
             back.drag.end = doc.clamp(&back.drag.end);
         }
-        if !same_file {
+        if scope == RestoreScope::OtherDocument {
             self.section = None;
             return;
         }
-        if self.was_margin && doc.story(active.drag.end.story).is_none() {
+        if self.story == ReturnStory::Margin && doc.story(active.drag.end.story).is_none() {
             self.section = None;
             if let Some(back) = self.body.take() {
                 *active = back
             }
-        } else if self.section.is_some() && !boundaries(doc).eq(self.boundaries.iter().copied()) {
+        } else if self.section.as_ref().is_some_and(|section| !boundaries(doc).eq(section.boundaries.iter().copied())) {
             self.section = None;
         }
     }
@@ -74,9 +87,8 @@ pub struct WindowView {
     margin: ReturnPoint,
     horizontal: Option<f32>,
     page: usize,
-    rectangular: bool,
-    formatting: Option<CharProps>,
-    origin: Option<Pos>,
+    column_selection: ColumnSelectionState,
+    formatting: PendingFormatting,
     formula: Option<MathEdit>,
     marks: Highlights,
     group: InputGroup,
@@ -92,28 +104,38 @@ impl WindowView {
         &self.display
     }
 
-    fn rebase(&mut self, session: &Session) {
-        self.margin.reconcile(&session.doc, self.file == session.document_id, &mut self.cursor);
+    fn scope_for(&self, session: &Session) -> RestoreScope {
+        if self.file != session.document_id {
+            RestoreScope::OtherDocument
+        } else if self.revision != session.rev {
+            RestoreScope::Edited
+        } else {
+            RestoreScope::Current
+        }
+    }
+
+    fn rebase(&mut self, session: &Session, scope: RestoreScope) {
+        self.margin.reconcile(&session.doc, scope, &mut self.cursor);
         self.marks = Highlights::default();
+        self.column_selection.replace_block(None);
         self.group = InputGroup::default();
         self.horizontal = None;
         // An explicit formatting choice survives. Inherited formatting from
         // a deletion is valid only at that exact revision and cursor.
-        if self.origin.take().is_some() {
-            self.formatting = None
-        }
+        self.formatting.forget_carried();
     }
 }
 
 impl Session {
     /// Park a view, leaving the body caret at the start and no pending input.
     pub fn take_view(&mut self) -> WindowView {
-        let back = self.hf_return.take();
-        let section = self.hf_section.take();
+        let back = self.header_footer.position.take_return();
+        let section = self.header_footer.position.section();
+        self.header_footer.position.set_section(None);
         let margin = ReturnPoint::capture(self, back, section);
         let home = Selection::caret(self.doc.start_of(StoryRef::Body));
         let group = InputGroup { word: self.typing.take(), typing: mem::take(&mut self.edits.typing), join: mem::take(&mut self.undo_join) };
-        let marks = Highlights { objects: mem::take(&mut self.also_selected), block: self.column.take(), expanded: self.widened.take() };
+        let marks = Highlights { objects: mem::take(&mut self.also_selected), expanded: self.widened.take() };
         WindowView {
             file: self.document_id,
             revision: self.rev,
@@ -123,10 +145,9 @@ impl Session {
             display: mem::take(&mut self.view),
             cursor: mem::replace(&mut self.sel, home),
             page: mem::take(&mut self.page_hint),
-            rectangular: mem::take(&mut self.column_mode),
+            column_selection: mem::take(&mut self.column_selection),
             horizontal: self.goal_x.take(),
-            origin: self.pending_at.take(),
-            formatting: self.pending.take(),
+            formatting: self.replace_pending_formatting(PendingFormatting::None),
             formula: self.math.take(),
         }
     }
@@ -143,40 +164,36 @@ impl Session {
             display: self.view.clone(),
             page: self.page_hint,
             horizontal: self.goal_x,
-            rectangular: self.column_mode,
-            margin: ReturnPoint::capture(self, self.hf_return.clone(), self.hf_section),
-            marks: Highlights { objects: self.also_selected.clone(), expanded: self.widened.clone(), block: self.column.clone() },
-            formatting: self.pending.clone(),
-            origin: self.pending_at.clone(),
+            column_selection: self.column_selection.clone(),
+            margin: ReturnPoint::capture(self, self.header_footer.position.return_to().cloned(), self.header_footer.position.section()),
+            marks: Highlights { objects: self.also_selected.clone(), expanded: self.widened.clone() },
+            formatting: self.pending_formatting(),
             formula,
             group: InputGroup::default(),
         }
     }
     /// Install a window, repairing stale text positions after intervening edits.
     pub fn put_view(&mut self, mut saved: WindowView) {
-        let stale = (saved.file, saved.revision) != (self.document_id, self.rev);
-        if stale {
-            saved.rebase(self)
+        let scope = saved.scope_for(self);
+        if scope != RestoreScope::Current {
+            saved.rebase(self, scope)
         }
         saved.display.follow_prefs(&self.prefs);
         self.view = saved.display;
         self.sel = saved.cursor;
         self.math = saved.formula;
         self.page_hint = saved.page;
-        self.column_mode = saved.rectangular;
+        self.column_selection = saved.column_selection;
         self.goal_x = saved.horizontal;
-        self.hf_section = saved.margin.section;
-        self.hf_return = saved.margin.body;
-        self.pending_at = saved.origin;
-        self.pending = saved.formatting;
+        self.header_footer.position = super::BandPosition::from_parts(saved.margin.section.map(|section| section.index), saved.margin.body);
+        self.replace_pending_formatting(saved.formatting);
         self.member = None;
-        self.column = saved.marks.block;
         self.also_selected = saved.marks.objects;
         self.widened = saved.marks.expanded;
         self.undo_join = saved.group.join;
         self.typing = saved.group.word;
         self.edits.typing = saved.group.typing;
-        if stale {
+        if scope != RestoreScope::Current {
             self.clamp_selection()
         }
     }

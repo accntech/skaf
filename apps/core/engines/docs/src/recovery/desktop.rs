@@ -19,7 +19,7 @@ mod worker;
 use backups::*;
 use disk::*;
 use snapshots::*;
-pub(crate) use worker::{Applied, DocRecovery, Event, Recovery, Request, Slot};
+pub(crate) use worker::{Applied, BlankTarget, DocRecovery, Event, Recovery, Request, RestoreDelivery, Slot};
 #[cfg(test)]
 mod tests;
 

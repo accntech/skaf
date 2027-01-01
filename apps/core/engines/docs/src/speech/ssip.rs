@@ -314,9 +314,25 @@ pub(super) fn connect(stop: &dyn Fn() -> bool) -> Connection {
 }
 
 #[derive(Default)]
-struct Progress {
-    started: Option<Instant>,
-    terminal: Option<u16>,
+enum Progress {
+    #[default]
+    AwaitingStart,
+    Speaking(Instant),
+    Finished,
+    Cancelled,
+    Halted,
+}
+
+impl Progress {
+    fn notify(&mut self, code: u16) {
+        *self = match (&*self, code) {
+            (Self::AwaitingStart, 701) => Self::Speaking(Instant::now()),
+            (Self::AwaitingStart | Self::Speaking(_), 702) => Self::Finished,
+            (Self::AwaitingStart | Self::Speaking(_), 703) => Self::Cancelled,
+            (Self::AwaitingStart | Self::Speaking(_), 704) => Self::Halted,
+            _ => return,
+        };
+    }
 }
 
 struct Client<'a, R, W> {
@@ -332,12 +348,7 @@ impl<R: Read, W: Write> Client<'_, R, W> {
             return Err(ErrorKind::Interrupted.into());
         }
         match self.replies.poll()? {
-            Some(701) => {
-                self.progress.started.get_or_insert_with(Instant::now);
-            }
-            Some(code @ 702..=704) => {
-                self.progress.terminal.get_or_insert(code);
-            }
+            Some(code @ 701..=704) => self.progress.notify(code),
             Some(700..=799) | None => {}
             other => return Ok(other),
         }
@@ -378,18 +389,13 @@ impl<R: Read, W: Write> Client<'_, R, W> {
             self.send(&data, false)?;
             let expiry = Instant::now() + QUEUE_WAIT;
             loop {
-                match self.progress.terminal {
-                    Some(702) => return Ok(Outcome::Done),
-                    Some(703) => break,
-                    Some(_) => return Ok(Outcome::Halted),
-                    None => {}
-                }
-                if let Some(start) = self.progress.started {
-                    if start.elapsed() >= duration {
-                        return Err(ErrorKind::TimedOut.into());
-                    }
-                } else if Instant::now() >= expiry {
-                    return Ok(Outcome::NotStarted);
+                match self.progress {
+                    Progress::Finished => return Ok(Outcome::Done),
+                    Progress::Cancelled => break,
+                    Progress::Halted => return Ok(Outcome::Halted),
+                    Progress::Speaking(start) if start.elapsed() >= duration => return Err(ErrorKind::TimedOut.into()),
+                    Progress::AwaitingStart if Instant::now() >= expiry => return Ok(Outcome::NotStarted),
+                    Progress::Speaking(_) | Progress::AwaitingStart => {}
                 }
                 self.poll()?;
             }

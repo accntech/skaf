@@ -38,7 +38,7 @@ fn check(editor: &mut Session, expected: &[Span]) {
     let document = editor.doc.clone();
     let depth = editor.undo_depth();
     let dirty = editor.dirty;
-    let pending = editor.pending.clone();
+    let pending = editor.pending_props().cloned();
     for _ in 0..2 {
         assert_eq!(editor.find_results(), expected);
     }
@@ -47,7 +47,7 @@ fn check(editor: &mut Session, expected: &[Span]) {
     assert_eq!(editor.sel, selection);
     assert_eq!(editor.undo_depth(), depth);
     assert_eq!(editor.dirty, dirty);
-    assert_eq!(editor.pending, pending);
+    assert_eq!(editor.pending_props().cloned(), pending);
 }
 fn cleared(editor: &mut Session) {
     assert_eq!(editor.find.results_selection, None);

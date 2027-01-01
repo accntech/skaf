@@ -1,5 +1,6 @@
 //! Standalone backend for the command previews and offline test clients.
-use super::{AtomicBool, Backend, Cancel, Installed, Mutex, Ordering, Pack, PackCredit, PathBuf, locked};
+use super::{Backend, Cancel, Installed, Mutex, Ordering, Pack, PackCredit, PathBuf, locked};
+use std::sync::atomic::AtomicBool;
 
 #[derive(Default)]
 pub struct FixedBackend<Directory = Vec<Pack>> {

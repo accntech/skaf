@@ -24,23 +24,143 @@ pub(super) enum AlignTarget {
     KeyObject,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum PointerOwner {
+    #[default]
+    Text,
+    Object,
+}
+
 #[derive(Default)]
 pub(super) struct State {
-    pub(super) selected: Option<Pos>,
-    previous: Option<(DocsPanel, bool, ScrollHandle)>,
-    editing_text: bool,
+    pub(super) inspector: PictureInspector,
     pub(super) view: inspector::PictureView,
     pub(super) toggled: BTreeSet<&'static str>,
     pub(super) align_target: AlignTarget,
     pub(super) key_object: Option<(Pos, u64)>,
     pub(super) inputs: Option<inspector::PictureInputs>,
-    pub(super) look: Option<look::Pending>,
-    pub(super) raster_revision: Option<u64>,
-    pub(super) crop: Option<super::crop::CropSession>,
-    pub(super) drag: Option<Drag>,
-    pub(super) crop_drag: Option<canvas::CropDrag>,
-    pub(super) crop_canvas_revealed: bool,
-    pub(super) pointer_on_object: bool,
+    pub(super) look: look::Work,
+    pub(super) crop: super::crop::CropState,
+    pub(super) drag: DragCapture,
+    pub(super) pointer_owner: PointerOwner,
+}
+
+#[derive(Default)]
+pub(super) struct PictureInspector {
+    selection: InspectedObject,
+    panel: PicturePanel,
+}
+#[derive(Default)]
+enum InspectedObject {
+    #[default]
+    None,
+    Frame(Pos),
+    ShapeText(Option<Pos>),
+}
+#[derive(Default)]
+enum PicturePanel {
+    #[default]
+    Unowned,
+    Captured {
+        panel: DocsPanel,
+        open: bool,
+        scroll: ScrollHandle,
+    },
+}
+impl PictureInspector {
+    pub(super) fn selected(&self) -> Option<&Pos> {
+        match &self.selection {
+            InspectedObject::None => None,
+            InspectedObject::Frame(pos) => Some(pos),
+            InspectedObject::ShapeText(pos) => pos.as_ref(),
+        }
+    }
+    pub(super) fn forget_selection(&mut self) {
+        self.selection = match self.selection {
+            InspectedObject::ShapeText(_) => InspectedObject::ShapeText(None),
+            _ => InspectedObject::None,
+        };
+    }
+}
+#[derive(Default)]
+pub(super) enum DragCapture {
+    #[default]
+    Idle,
+    Dragging(Drag),
+}
+
+impl DragCapture {
+    pub(super) fn active(&self) -> bool {
+        matches!(self, Self::Dragging(_))
+    }
+
+    fn drag(&self) -> Option<&Drag> {
+        match self {
+            Self::Idle => None,
+            Self::Dragging(drag) => Some(drag),
+        }
+    }
+
+    fn drag_mut(&mut self) -> Option<&mut Drag> {
+        match self {
+            Self::Idle => None,
+            Self::Dragging(drag) => Some(drag),
+        }
+    }
+
+    pub(super) fn finish(&mut self) -> Option<Drag> {
+        match std::mem::take(self) {
+            Self::Idle => None,
+            Self::Dragging(drag) => Some(drag),
+        }
+    }
+}
+
+#[derive(Default)]
+enum DragPreview {
+    #[default]
+    Unchanged,
+    NeedsLayout(Value),
+    Rendered {
+        params: Value,
+        frame: Rc<WordPreview>,
+    },
+    Settling {
+        params: Value,
+        previous_frame: Option<Rc<WordPreview>>,
+        _task: Task<()>,
+    },
+}
+
+impl DragPreview {
+    fn params(&self) -> Option<&Value> {
+        match self {
+            Self::Unchanged => None,
+            Self::NeedsLayout(params)
+            | Self::Rendered { params, .. }
+            | Self::Settling { params, .. } => Some(params),
+        }
+    }
+
+    fn frame(&self) -> Option<Rc<WordPreview>> {
+        match self {
+            Self::Rendered { frame, .. } => Some(frame.clone()),
+            Self::Settling { previous_frame, .. } => previous_frame.clone(),
+            _ => None,
+        }
+    }
+
+    fn end_settle(&mut self) {
+        if let Self::Settling { params, .. } = self {
+            *self = Self::NeedsLayout(std::mem::take(params));
+        }
+    }
+}
+
+#[derive(PartialEq, Eq)]
+enum DragTravel {
+    WithinClick,
+    PastThreshold,
 }
 
 pub(super) struct Drag {
@@ -56,10 +176,8 @@ pub(super) struct Drag {
     scale: f32,
     revision: u64,
     selection: Selection,
-    params: Option<Value>,
-    preview: Option<Rc<WordPreview>>,
-    settle: Option<Task<()>>,
-    moved: bool,
+    preview: DragPreview,
+    travel: DragTravel,
 }
 
 struct DrawingResize {
@@ -101,7 +219,7 @@ pub(super) fn cursor_layer<Editor: crate::Host>(
                 }
                 let tab = editor.word()?;
                 let local = point - bounds.origin;
-                if tab.picture.drag.is_none() {
+                if !tab.picture.drag.active() {
                     let page_point = local / tab.viewport.stack.scale;
                     if tab
                         .autofill_field_at(
@@ -198,7 +316,12 @@ impl WordTab {
 
     pub(super) fn restore_picture_panel(&mut self) {
         self.cancel_crop();
-        if let Some((panel, open, scroll)) = self.picture.previous.take() {
+        if let PicturePanel::Captured {
+            panel,
+            open,
+            scroll,
+        } = std::mem::take(&mut self.picture.inspector.panel)
+        {
             self.panel = panel;
             self.inspector = open;
             self.inspector_scroll = scroll;
@@ -227,25 +350,34 @@ impl WordTab {
         }
         // Typing can enter a shape without changing the selected frame.
         let editing_text = self.editing_shape_text();
-        if editing_text && !self.picture.editing_text {
+        if editing_text
+            && !matches!(
+                self.picture.inspector.selection,
+                InspectedObject::ShapeText(_)
+            )
+        {
             self.picture.view = inspector::PictureView::Properties;
             self.picture.toggled.remove("word-shape-editing-text");
             if self.panel == DocsPanel::Picture {
                 self.inspector_scroll.set_offset(point(px(0.), px(0.)));
             }
         }
-        self.picture.editing_text = editing_text;
-        if selected != self.picture.selected {
-            self.picture.selected = selected;
-            if self.picture.selected.is_none() {
+        let changed = selected.as_ref() != self.picture.inspector.selected();
+        self.picture.inspector.selection = if editing_text {
+            InspectedObject::ShapeText(selected)
+        } else {
+            selected.map_or(InspectedObject::None, InspectedObject::Frame)
+        };
+        if changed {
+            if self.picture.inspector.selected().is_none() {
                 self.restore_picture_panel();
             } else {
-                if self.picture.previous.is_none() {
-                    self.picture.previous = Some((
-                        self.panel,
-                        self.inspector,
-                        std::mem::take(&mut self.inspector_scroll),
-                    ));
+                if matches!(self.picture.inspector.panel, PicturePanel::Unowned) {
+                    self.picture.inspector.panel = PicturePanel::Captured {
+                        panel: self.panel,
+                        open: self.inspector,
+                        scroll: std::mem::take(&mut self.inspector_scroll),
+                    };
                 }
                 if self.selected_word_chart().is_some() || self.selected_shape().is_some() {
                     self.picture.view = Default::default();
@@ -267,7 +399,7 @@ impl WordTab {
         if let Some(pos) = self.active_shape_anchor() {
             return layout.object(&pos, self.session.page_hint);
         }
-        self.picture.selected.as_ref()?;
+        self.picture.inspector.selected()?;
         layout.object(&sel.ordered().0, self.session.page_hint)
     }
 
@@ -289,7 +421,7 @@ impl WordTab {
         page: usize,
         point: Point<Pixels>,
     ) -> Option<CursorStyle> {
-        if let Some(drag) = &self.picture.drag
+        if let Some(drag) = self.picture.drag.drag()
             && drag.control == Control::Move
             && drag.group.as_ref().is_none_or(|group| !group.is_empty())
         {
@@ -369,7 +501,7 @@ impl WordTab {
         if self.editing_shape_text()
             || (control == Control::Move && self.panel != DocsPanel::Picture)
         {
-            self.picture.selected = None;
+            self.picture.inspector.forget_selection();
         }
         let keep_set = !toggle
             && !self.session.also_selected.is_empty()
@@ -415,7 +547,7 @@ impl WordTab {
                             .selected_shape()
                             .map_or(4., |obj| f64::from(drawing::min_size(obj))),
                     });
-            self.picture.drag = Some(Drag {
+            self.picture.drag = DragCapture::Dragging(Drag {
                 hit,
                 group,
                 extras: self.session.also_selected.clone(),
@@ -426,10 +558,8 @@ impl WordTab {
                 scale,
                 revision: self.session.rev(),
                 selection: self.session.sel.clone(),
-                params: None,
-                preview: None,
-                settle: None,
-                moved: false,
+                preview: DragPreview::Unchanged,
+                travel: DragTravel::WithinClick,
             });
         }
         true
@@ -481,7 +611,7 @@ impl WordTab {
         let page = &layout.pages[hit.page];
         let box_frame = frame(hit);
         let read_only = !self.command_enabled("arrange.bounds");
-        let active = self.picture.drag.as_ref().map(|d| d.control);
+        let active = self.picture.drag.drag().map(|d| d.control);
         let mut result = vec![
             desktop_shell::handles::frame(box_frame.bounds(), self.viewport.stack.scale)
                 .debug_selector(|| "picture-frame".into())
@@ -501,29 +631,32 @@ impl WordTab {
     }
 
     pub(super) fn picture_preview(&mut self) -> Option<Rc<WordPreview>> {
-        if !self.picture.drag.as_ref()?.current(self) {
-            self.picture.drag = None;
+        if !self.picture.drag.drag()?.current(self) {
+            self.picture.drag = DragCapture::Idle;
             return None;
         }
-        let drag = self.picture.drag.as_mut()?;
-        let params = drag.params.as_ref()?;
-        if drag.preview.is_none() && drag.settle.is_none() {
+        let drag = self.picture.drag.drag_mut()?;
+        if let DragPreview::NeedsLayout(params) = &drag.preview {
             let (doc, selection, layout) = self.session.preview_layout(drag.command(), params)?;
-            drag.preview = Some(Rc::new(WordPreview {
-                doc,
-                selection,
-                layout,
-            }));
+            drag.preview = DragPreview::Rendered {
+                params: params.clone(),
+                frame: Rc::new(WordPreview {
+                    doc,
+                    selection,
+                    layout,
+                }),
+            };
         }
-        drag.preview.clone()
+        drag.preview.frame()
     }
 
     // Keep the last exact bitmap while the pointer is moving. Only the handles
     // need to follow each sample. A pause or the drop resolves text wrapping.
     pub(super) fn drag_outline(&self, layout: &DocLayout) -> Option<ObjectHit> {
-        let drag = self.picture.drag.as_ref()?;
-        drag.settle.as_ref()?;
-        let params = drag.params.as_ref()?;
+        let drag = self.picture.drag.drag()?;
+        let DragPreview::Settling { params, .. } = &drag.preview else {
+            return None;
+        };
         let mut hit = drag.hit.clone();
         if let Some(to) = params.get("to") {
             let pos: Pos = serde_json::from_value(to.clone()).ok()?;
@@ -549,9 +682,9 @@ impl WordTab {
     }
 
     pub(super) fn moved_drawing_hits(&self) -> Option<Vec<ObjectHit>> {
-        let drag = self.picture.drag.as_ref()?;
+        let drag = self.picture.drag.drag()?;
         let moves: Vec<MoveDrawing> =
-            serde_json::from_value(drag.params.as_ref()?["moves"].clone()).ok()?;
+            serde_json::from_value(drag.preview.params()?["moves"].clone()).ok()?;
         Some(
             drag.group
                 .as_ref()?
@@ -771,52 +904,61 @@ pub(super) fn track<Editor: crate::Host>(body: Div, cx: &Context<Editor>) -> Div
             let alignment = editor.alignment_settings();
             let Some(tab) = editor.word_mut() else { return };
             if tab.crop_active() {
-                if tab.picture.crop_drag.is_some() {
+                if tab.picture.crop.drag().is_some() {
                     if event.pressed_button == Some(MouseButton::Left) {
                         if tab.move_crop_drag(event.position) {
                             cx.notify();
                         }
                     } else {
-                        tab.picture.crop_drag = None;
+                        tab.picture.crop.end_drag();
                         cx.notify();
                     }
                 }
                 return;
             }
-            let Some(mut drag) = tab.picture.drag.take() else {
+            let Some(mut drag) = tab.picture.drag.finish() else {
                 return;
             };
             if event.pressed_button == Some(MouseButton::Left) {
                 let delta = event.position - drag.grab;
-                drag.moved |= delta.x.abs().max(delta.y.abs()) >= px(2.);
+                if delta.x.abs().max(delta.y.abs()) >= px(2.) {
+                    drag.travel = DragTravel::PastThreshold;
+                }
                 let params = drag.change(tab, event.position, event.modifiers, alignment);
-                if params != drag.params {
-                    drag.params = params;
-                    drag.settle = None;
-                    if drag.params.is_none() {
-                        drag.preview = None;
-                    } else if drag.preview.is_some() || drag.hit.floating() || drag.group.is_some()
-                    {
-                        // The task belongs to the gesture, so a new sample, Escape,
-                        // switching tabs or releasing the mouse cancels it.
-                        drag.settle = Some(cx.spawn(async move |editor, cx| {
-                            cx.background_executor()
-                                .timer(Duration::from_millis(55))
-                                .await;
-                            let _ = editor.update(cx, |editor, cx| {
-                                if let Some(drag) =
-                                    editor.word_mut().and_then(|t| t.picture.drag.as_mut())
-                                {
-                                    drag.settle = None;
-                                    drag.preview = None;
-                                    cx.notify();
-                                }
+                if params.as_ref() != drag.preview.params() {
+                    let previous_frame = drag.preview.frame();
+                    drag.preview = match params {
+                        None => DragPreview::Unchanged,
+                        Some(params)
+                            if previous_frame.is_some()
+                                || drag.hit.floating()
+                                || drag.group.is_some() =>
+                        {
+                            // Holding the task in the gesture cancels it on the next sample or dismissal.
+                            let task = cx.spawn(async move |editor, cx| {
+                                cx.background_executor()
+                                    .timer(Duration::from_millis(55))
+                                    .await;
+                                let _ = editor.update(cx, |editor, cx| {
+                                    if let Some(drag) =
+                                        editor.word_mut().and_then(|t| t.picture.drag.drag_mut())
+                                    {
+                                        drag.preview.end_settle();
+                                        cx.notify();
+                                    }
+                                });
                             });
-                        }));
-                    }
+                            DragPreview::Settling {
+                                params,
+                                previous_frame,
+                                _task: task,
+                            }
+                        }
+                        Some(params) => DragPreview::NeedsLayout(params),
+                    };
                     cx.notify();
                 }
-                tab.picture.drag = Some(drag);
+                tab.picture.drag = DragCapture::Dragging(drag);
             } else {
                 cx.notify();
             }
@@ -830,17 +972,17 @@ trait WordPictureExt: crate::Host {
         }
         let alignment = self.alignment_settings();
         let Some(tab) = self.word_mut() else { return };
-        tab.picture.pointer_on_object = false;
+        tab.picture.pointer_owner = PointerOwner::Text;
         if tab.crop_active() {
-            if tab.picture.crop_drag.is_some() {
+            if tab.picture.crop.drag().is_some() {
                 tab.move_crop_drag(event.position);
-                tab.picture.crop_drag = None;
+                tab.picture.crop.end_drag();
                 cx.notify();
                 cx.stop_propagation();
             }
             return;
         }
-        let Some(drag) = tab.picture.drag.take() else {
+        let Some(drag) = tab.picture.drag.finish() else {
             return;
         };
         cx.notify();
@@ -848,7 +990,7 @@ trait WordPictureExt: crate::Host {
         if let Some(params) = drag.change(tab, event.position, event.modifiers, alignment) {
             self.run_word(drag.command(), params, w, cx);
         } else if drag.group.is_some()
-            && !drag.moved
+            && drag.travel == DragTravel::WithinClick
             && drag.current(tab)
             && (event.position - drag.grab).magnitude() < 2.
         {

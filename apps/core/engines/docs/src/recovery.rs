@@ -26,8 +26,8 @@ impl Session {
     /// Use the same exclusion rule for discovery and for commands sent by id.
     #[cfg(not(target_arch = "wasm32"))]
     fn unavailable_copies<'a>(&'a self, worker: &'a Recovery) -> impl Iterator<Item = &'a str> {
-        let active = self.recovery_slots().filter_map(|entry| entry.2.id.as_deref());
-        let loading = worker.held.as_ref().map(|entry| entry.0.info.id.as_str());
+        let active = self.recovery_slots().filter_map(|entry| entry.2.record_id());
+        let loading = worker.loaded_restore_id();
         active.chain(loading).chain(worker.closing())
     }
 
@@ -51,14 +51,14 @@ impl Session {
 
     pub fn recovery_ready(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
-        return self.recovery.as_ref().is_some_and(|recovery| recovery.ready);
+        return self.recovery.as_ref().is_some_and(Recovery::ready);
         #[cfg(target_arch = "wasm32")]
         false
     }
 
     pub fn recovery_busy(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
-        return self.recovery.as_ref().is_some_and(|recovery| recovery.busy);
+        return self.recovery.as_ref().is_some_and(Recovery::busy);
         #[cfg(target_arch = "wasm32")]
         false
     }
@@ -105,7 +105,8 @@ impl Session {
         self.with_recovery(|session, recovery| {
             session.receive_recovery(recovery, true);
             let closed = recovery.take_closed().into_iter().map(|id| (id, None));
-            let saved = session.recovery_docs().filter(|doc| !doc.wants_copy).filter_map(|doc| Some((doc.slot.id.clone()?, Some(doc.id))));
+            let saved =
+                session.recovery_docs().filter(|doc| !doc.wants_copy).filter_map(|doc| Some((doc.slot.record_id()?.to_owned(), Some(doc.id))));
             let obsolete: Vec<_> = closed.chain(saved).collect();
             for (id, document) in obsolete {
                 match recovery.discard_now(&id, document) {
@@ -136,14 +137,14 @@ impl Session {
         #[cfg(not(target_arch = "wasm32"))]
         self.with_recovery(|session, recovery| {
             session.receive_recovery(recovery, true);
-            if let Some(id) = session.recovery_slot.id.clone() {
+            if let Some(id) = session.recovery_slot.record_id().map(str::to_owned) {
                 let event = recovery.discard_now(&id, Some(session.document_id())).map_err(CmdError::Failed)?;
                 session.apply_recovery_event(recovery, event);
-                if session.recovery_slot.id.is_some() {
+                if session.recovery_slot.record_id().is_some() {
                     let message = recovery.error.clone().unwrap_or_else(|| "Could not delete the recovery copy".into());
                     return Err(CmdError::Failed(message));
                 }
-                session.recovery_slot.revision = None;
+                session.recovery_slot.invalidate_revision();
             }
             Ok(())
         })
@@ -215,7 +216,7 @@ impl Session {
         use desktop::Applied;
         match recovery.apply(event) {
             Applied::Nothing => {}
-            Applied::Loaded(snapshot, request) => recovery.held = Some((snapshot, request)),
+            Applied::RestoreRead(result) => recovery.complete_restore(result),
             outcome @ Applied::Failed { document, .. } => {
                 if let Some(doc) = self.recovery_docs().find(|doc| doc.id == document) {
                     doc.slot.apply(&outcome);
@@ -230,30 +231,35 @@ impl Session {
     }
 
     fn install_recovered_document(&mut self, recovery: &mut Recovery) {
-        let Some((_, request)) = &recovery.held else { return };
-        if let desktop::Request::ReplaceBlank { document, .. } = *request
-            && document != self.document_id()
-            && self.is_open(document)
-        {
-            // A parked blank receives its restored document when the user returns to it.
-            return;
-        }
-        let Some((snapshot, request)) = recovery.held.take() else { return };
-        match request {
-            desktop::Request::ReplaceBlank { document, revision } => {
-                if document != self.document_id() || revision != self.rev() || self.password.is_some() || !self.is_untouched_blank() {
-                    recovery.error = Some("Skaf stopped recovery because the document changed while the backup was loading.".into());
-                    return;
-                }
+        use desktop::{BlankTarget, RestoreDelivery};
+        let delivery = recovery.deliver_restore(|document, revision| {
+            if document != self.document_id() && self.is_open(document) {
+                // A parked blank receives its restored document when the user returns to it.
+                BlankTarget::Parked
+            } else if document == self.document_id() && revision == self.rev() && self.password.is_none() && self.is_untouched_blank() {
+                BlankTarget::Current
+            } else {
+                BlankTarget::Changed
+            }
+        });
+        let info = match delivery {
+            RestoreDelivery::Unavailable | RestoreDelivery::AwaitingTab => return,
+            RestoreDelivery::Rejected => {
+                recovery.error = Some("Skaf stopped recovery because the document changed while the backup was loading.".into());
+                return;
+            }
+            RestoreDelivery::ReplaceBlank(snapshot) => {
                 self.set_document(snapshot.document);
                 self.path = None;
+                snapshot.info
             }
-            desktop::Request::OpenCopy => {
+            RestoreDelivery::OpenCopy(snapshot) => {
                 self.add_document(snapshot.document);
+                snapshot.info
             }
-        }
+        };
         self.dirty = true;
-        self.recovery_slot.adopt(snapshot.info.id, self.rev());
+        self.recovery_slot.adopt(info.id, self.rev());
     }
 
     fn queue_recovery_command(&mut self, action: &str, value: &Value) -> Result<(), CmdError> {

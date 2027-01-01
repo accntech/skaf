@@ -16,7 +16,7 @@ fn backspace_at_the_start_preserves_the_entire_edit_record() {
     let mut editor = Session::new(Document::new());
     type_text(&mut editor, "字");
     command(&mut editor, "caret.docStart");
-    assert!(editor.pending.is_none());
+    assert!(editor.pending_props().is_none());
     editor.take_pending_ime_application_change();
     let snapshot = |s: &mut Session| (s.ime_state_revision().unwrap(), s.dirty, s.rev(), s.undo_depth());
     let before = snapshot(&mut editor);

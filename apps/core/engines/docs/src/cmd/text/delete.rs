@@ -1,5 +1,6 @@
 //! Deletion units share revision, placeholder and paragraph-boundary handling.
 use super::{COLUMN_BREAK, NumRef, OBJ, PAGE_BREAK, Value};
+use crate::session::PendingFormatting;
 use crate::{
     CmdError, CmdResult, ImeEditOutcome, Selection, Session,
     cmd::{self, SelectionDelete, controls, sel_result},
@@ -71,10 +72,14 @@ fn previous_character(s: &mut Session, end: Pos) -> CmdResult {
     });
     let changed = if let Some(begin) = undo_pronoun {
         let original = p.props_of_char(begin.off);
-        s.pending = original.link.is_some().then(|| original.clone());
+        if original.link.is_some() {
+            s.set_pending_props(original.clone());
+        } else {
+            s.clear_pending_formatting();
+        }
         s.sel = Selection::new(begin.clone(), end.clone());
         let inserted = cmd::type_text_effect(s, "i");
-        s.pending = None;
+        s.clear_pending_formatting();
         let effect = inserted?;
         if let Some(history) = &mut s.autocap {
             history.note_backspace(&begin, &end)
@@ -90,8 +95,7 @@ fn previous_character(s: &mut Session, end: Pos) -> CmdResult {
         erase_selected(s, true, None)?
     };
     if changed && s.sel.is_collapsed() && s.sel.drag.end == left {
-        s.pending_at = formatting.as_ref().map(|_| left);
-        s.pending = formatting;
+        s.carry_formatting(formatting, left);
     }
     sel_result(s)
 }
@@ -123,7 +127,7 @@ fn join(s: &mut Session, left: Pos, right: Pos, forward: bool) -> Result<(), Cmd
 
 fn back(s: &mut Session) -> CmdResult {
     s.goal_x = None;
-    let saved = (s.pending.take(), s.pending_at.take());
+    let saved = s.replace_pending_formatting(PendingFormatting::None);
     if !s.sel.is_collapsed() {
         erase_selected(s, true, None)?;
         return sel_result(s);
@@ -185,7 +189,7 @@ fn back(s: &mut Session) -> CmdResult {
             None => {}
         }
     } else {
-        (s.pending, s.pending_at) = saved
+        s.replace_pending_formatting(saved);
     }
     sel_result(s)
 }
@@ -197,8 +201,7 @@ pub(super) fn backspace(s: &mut Session, _: &Value) -> CmdResult {
     if let Some(span) = s.doc.control_at(at)
         && span.control.showing_placeholder
     {
-        s.pending = None;
-        s.pending_at = None;
+        s.replace_pending_formatting(PendingFormatting::None);
     }
     Ok(result)
 }
@@ -206,7 +209,7 @@ pub(super) fn backspace(s: &mut Session, _: &Value) -> CmdResult {
 fn erase_forward(s: &mut Session, word: bool) -> CmdResult {
     if !word {
         s.goal_x = None;
-        s.pending = None;
+        s.clear_pending_formatting();
     }
     let start = s.sel.drag.end.clone();
     if !s.sel.is_collapsed() {
@@ -267,8 +270,9 @@ fn erase_left(s: &mut Session, v: &Value, sentence: bool) -> CmdResult {
         if end.off == 0 {
             return backspace(s, v);
         }
-        (s.pending, s.pending_at) = (None, None);
-        para.word_start(end.off)
+        let off = para.word_start(end.off);
+        s.replace_pending_formatting(PendingFormatting::None);
+        off
     };
     s.sel = Selection::new(Pos { off, ..end.clone() }, end);
     erase_selected(s, false, None)?;

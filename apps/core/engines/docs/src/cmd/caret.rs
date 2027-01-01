@@ -2,14 +2,14 @@
 
 use std::ops::Range;
 
-use serde_json::Value;
-use layout::{DocLayout, HideDeleted, ViewMode, VisualStep};
 use document::{
     InlineObject, Paragraph, Path, Pos, StoryRef,
     math_edit::MathPos,
     para::{NBSP, OBJ},
     props::TextDirection,
 };
+use layout::{DocLayout, HideDeleted, ViewMode, VisualStep};
+use serde_json::Value;
 
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 
@@ -107,7 +107,7 @@ fn land(session: &mut Session, target: Pos, shift: bool) {
         *selection = Selection::caret(target);
     }
     if needs_reset {
-        session.pending = None;
+        session.clear_pending_formatting();
     }
 }
 
@@ -215,7 +215,7 @@ fn across_words(session: &mut Session, layout: &DocLayout, start: &Pos, side: Si
         visual_position(session, layout, start, side, hidden)
     } else {
         let edge = exposed_edge(session, start, side, hidden);
-        if !shift && !session.math_left {
+        if !shift && session.equation_exit != crate::session::EquationExit::AfterObject {
             let object = if side.backwards() { edge.checked_sub(OBJ.len_utf8()) } else { Some(edge) };
             if let Some(offset) = object
                 && let Some(para) = session.doc.para_at(start)
@@ -223,7 +223,7 @@ fn across_words(session: &mut Session, layout: &DocLayout, start: &Pos, side: Si
                 && !hidden.hides(&session.doc, para.props_of_char(offset).del)
             {
                 session.sel = Selection::caret(at_offset(start, offset));
-                session.pending = None;
+                session.clear_pending_formatting();
                 return super::equation::edit_at(session, (!side.backwards()).then(MathPos::default));
             }
         }
@@ -474,10 +474,9 @@ fn whole(session: &mut Session, args: &Value) -> CmdResult {
         }
         let story = session.sel.drag.end.story;
         session.sel = Selection::new(session.doc.start_of(story), session.doc.end_of(story));
-        session.pending = None;
+        session.clear_pending_formatting();
     }
-    session.column = None;
-    session.column_mode = false;
+    session.clear_rectangular_selection();
     super::sel_result(session)
 }
 
@@ -485,7 +484,7 @@ fn set_range(session: &mut Session, args: &Value) -> CmdResult {
     let start = position(args, "anchor")?;
     let finish = position(args, "focus")?;
     session.sel = Selection::new(session.doc.clamp(&start), session.doc.clamp(&finish));
-    session.pending = None;
+    session.clear_pending_formatting();
     super::sel_result(session)
 }
 
@@ -572,7 +571,7 @@ fn update_unit_selection(session: &mut Session, unit: Unit) {
     if session.doc.para_at(&current).is_some() {
         let (anchor, focus) = unit_range(session, &current, unit);
         session.sel = Selection::new(anchor, focus);
-        session.pending = None;
+        session.clear_pending_formatting();
     }
 }
 
@@ -640,7 +639,7 @@ fn drag(session: &mut Session, args: &Value) -> CmdResult {
     };
     session.sel = Selection::new(anchor, focus);
     session.goal_x = None;
-    session.pending = None;
+    session.clear_pending_formatting();
     super::sel_result(session)
 }
 
@@ -658,7 +657,7 @@ fn select_text(session: &mut Session, args: &Value) -> CmdResult {
                 left -= 1;
                 if left == 0 {
                     session.sel = Selection::new(Pos::new(story, path.clone(), start), Pos::new(story, path, start + matched.len()));
-                    session.pending = None;
+                    session.clear_pending_formatting();
                     return super::sel_result(session);
                 }
             }

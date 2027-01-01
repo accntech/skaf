@@ -21,23 +21,56 @@ enum Scope {
 }
 
 #[derive(Default)]
+enum Draft<T> {
+    #[default]
+    Closed,
+    Editing(T),
+}
+
+impl<T> Draft<T> {
+    fn current(&self) -> Option<&T> {
+        match self {
+            Self::Closed => None,
+            Self::Editing(draft) => Some(draft),
+        }
+    }
+
+    fn current_mut(&mut self) -> Option<&mut T> {
+        match self {
+            Self::Closed => None,
+            Self::Editing(draft) => Some(draft),
+        }
+    }
+}
+
+#[derive(Default)]
+enum Discovery {
+    #[default]
+    Idle,
+    Querying {
+        _task: gpui::Task<()>,
+    },
+    Ready,
+}
+
+#[derive(Default)]
 pub(in crate::word) struct PageSetup {
     toggled: std::collections::HashSet<&'static str>,
     fields: Option<MarginFields>,
     scope: Scope,
-    custom: Option<CustomSize>,
-    columns: Option<ColumnDraft>,
+    custom: Draft<CustomSize>,
+    columns: Draft<ColumnDraft>,
     papers: Vec<Paper>,
-    discovery: Option<gpui::Task<()>>,
+    discovery: Discovery,
 }
 
 impl PageSetup {
     pub(in crate::word) fn dismiss(&mut self) {
         self.fields = None;
-        self.custom = None;
-        self.columns = None;
+        self.custom = Draft::Closed;
+        self.columns = Draft::Closed;
         self.scope = Scope::Sections;
-        self.discovery = None;
+        self.discovery = Discovery::Idle;
     }
 
     pub(in crate::word) fn target_section(&mut self) {
@@ -210,8 +243,8 @@ pub(in crate::word) trait WordInspectorPageSetupExt: crate::Host {
             .get_or_insert_with(|| MarginFields::new(w, cx, target.clone(), &sec));
         let changed = fields.target != target;
         if changed {
-            tab.fields.page_setup.custom = None;
-            tab.fields.page_setup.columns = None;
+            tab.fields.page_setup.custom = Draft::Closed;
+            tab.fields.page_setup.columns = Draft::Closed;
         }
         fields.target = target;
         fields.sections = range.clone();
@@ -388,7 +421,7 @@ pub(in crate::word) trait WordInspectorPageSetupExt: crate::Host {
                             ),
                         ),
                 )
-                .when_some(tab.fields.page_setup.custom.as_ref(), |page, draft| {
+                .when_some(tab.fields.page_setup.custom.current(), |page, draft| {
                     page.child(draft.controls(tab, unit, c, cx))
                 })
                 .child(orientation);

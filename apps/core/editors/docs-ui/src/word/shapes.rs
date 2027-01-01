@@ -20,13 +20,25 @@ pub(crate) mod sample;
 
 #[derive(Default)]
 pub(super) struct State {
-    tool: Option<Tool>,
-    drag: Option<Drag>,
-    path: Option<freeform::Draft>,
-    edit: Option<points::Edit>,
+    mode: Mode,
     recent: Vec<Tool>,
-    sample: Option<sample::Sample>,
     recent_colors: Vec<skaf_docs::doc::props::Rgb>,
+}
+
+#[derive(Default)]
+enum Mode {
+    #[default]
+    Idle,
+    Figure {
+        tool: Tool,
+        drag: Option<Drag>,
+    },
+    Freeform {
+        tool: Tool,
+        draft: Option<freeform::Draft>,
+    },
+    Points(points::Edit),
+    Sample(sample::Sample),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -58,14 +70,56 @@ impl Drag {
 
 impl State {
     pub(super) fn armed(&self) -> bool {
-        self.tool.is_some() || self.edit.is_some() || self.sample.is_some()
+        !matches!(self.mode, Mode::Idle)
     }
+
     pub(super) fn cancel(&mut self) -> bool {
-        self.drag = None;
-        self.path = None;
-        let tool = self.tool.take().is_some();
-        let edit = self.edit.take().is_some();
-        self.sample.take().is_some() || tool || edit
+        !matches!(std::mem::take(&mut self.mode), Mode::Idle)
+    }
+
+    fn tool(&self) -> Option<Tool> {
+        match self.mode {
+            Mode::Figure { tool, .. } | Mode::Freeform { tool, .. } => Some(tool),
+            _ => None,
+        }
+    }
+
+    fn drag(&self) -> Option<Drag> {
+        match self.mode {
+            Mode::Figure { drag, .. } => drag,
+            _ => None,
+        }
+    }
+
+    fn drag_slot(&mut self) -> Option<&mut Option<Drag>> {
+        match &mut self.mode {
+            Mode::Figure { drag, .. } => Some(drag),
+            _ => None,
+        }
+    }
+
+    fn point_edit(&mut self) -> Option<&mut points::Edit> {
+        match &mut self.mode {
+            Mode::Points(edit) => Some(edit),
+            _ => None,
+        }
+    }
+
+    fn take_point_edit(&mut self) -> Option<points::Edit> {
+        match std::mem::take(&mut self.mode) {
+            Mode::Points(edit) => Some(edit),
+            other => {
+                self.mode = other;
+                None
+            }
+        }
+    }
+
+    fn path_slot(&mut self) -> Option<&mut Option<freeform::Draft>> {
+        match &mut self.mode {
+            Mode::Freeform { draft, .. } => Some(draft),
+            _ => None,
+        }
     }
 }
 
@@ -86,7 +140,7 @@ impl WordTab {
         if !self.editing_shape_text() {
             return None;
         }
-        if let Some(pos) = &self.picture.selected
+        if let Some(pos) = self.picture.inspector.selected()
             && matches!(self.session.doc.para_at(pos).and_then(|p|p.object_at(pos.off)),Some(InlineObject::Shape{story:Some(s),..}) if *s==id)
         {
             return Some(pos.clone());
@@ -158,16 +212,16 @@ impl WordTab {
         let sheet = &layout.pages[page];
         let preview = self
             .shapes
-            .drag
+            .drag()
             .filter(|d| d.page == page)
-            .zip(self.shapes.tool);
+            .zip(self.shapes.tool());
         let overlay = div()
             .id(("word-draw", page))
             .absolute()
             .inset_0()
             .cursor(CursorStyle::Crosshair)
             .debug_selector(|| "word-draw-overlay".into());
-        if self.shapes.sample.is_some() {
+        if matches!(self.shapes.mode, Mode::Sample(_)) {
             return overlay
                 .debug_selector(|| "word-sample-overlay".into())
                 .on_mouse_down(
@@ -179,14 +233,10 @@ impl WordTab {
                     }),
                 );
         }
-        if let Some(edit) = &self.shapes.edit {
+        if let Mode::Points(edit) = &self.shapes.mode {
             return self.point_overlay(overlay, edit, page, layout, cx);
         }
-        if self
-            .shapes
-            .tool
-            .is_some_and(|tool| tool.kind == ShapeKind::Freeform)
-        {
+        if matches!(self.shapes.mode, Mode::Freeform { .. }) {
             return self.freeform_overlay(overlay, page, cx);
         }
         overlay
@@ -216,7 +266,10 @@ impl WordTab {
                 cx.listener(move |editor, event: &MouseDownEvent, w, cx| {
                     let Some(tab) = editor.word_mut() else { return };
                     let start = tab.drawing_point(page, event.position);
-                    tab.shapes.drag = Some(Drag {
+                    let Some(drag) = tab.shapes.drag_slot() else {
+                        return;
+                    };
+                    *drag = Some(Drag {
                         page,
                         start,
                         end: start,
@@ -229,9 +282,9 @@ impl WordTab {
             )
             .on_mouse_move(cx.listener(move |editor, event: &MouseMoveEvent, _, cx| {
                 let Some(tab) = editor.word_mut() else { return };
-                if tab.shapes.drag.is_some_and(|d| d.page == page) {
+                if tab.shapes.drag().is_some_and(|d| d.page == page) {
                     let end = tab.drawing_point(page, event.position);
-                    if let Some(d) = &mut tab.shapes.drag {
+                    if let Some(d) = tab.shapes.drag_slot().and_then(Option::as_mut) {
                         d.end = end;
                         d.constrain = event.modifiers.shift;
                     }
@@ -242,7 +295,7 @@ impl WordTab {
                 MouseButton::Left,
                 cx.listener(move |editor, event: &MouseUpEvent, w, cx| {
                     let Some(tab) = editor.word_mut() else { return };
-                    if let Some(mut d) = tab.shapes.drag.take()
+                    if let Some(mut d) = tab.shapes.drag_slot().and_then(Option::take)
                         && d.page == page
                     {
                         d.end = tab.drawing_point(page, event.position);
@@ -255,9 +308,10 @@ impl WordTab {
                 MouseButton::Left,
                 cx.listener(move |editor, _, _, cx| {
                     if let Some(tab) = editor.word_mut()
-                        && tab.shapes.drag.is_some_and(|d| d.page == page)
+                        && let Some(drag) = tab.shapes.drag_slot()
+                        && drag.is_some_and(|d| d.page == page)
                     {
-                        tab.shapes.drag = None;
+                        *drag = None;
                         cx.notify();
                     }
                 }),
@@ -270,17 +324,15 @@ impl WordTab {
         c: Colors,
         cx: &Context<Editor>,
     ) -> Div {
-        let instruction = match (self.shapes.tool, &self.shapes.edit) {
-            _ if self.shapes.sample.is_some() => "Click a page color to sample it".into(),
-            (_, Some(_)) => "Drag a point to reshape".into(),
-            (Some(tool), _) if tool.scribble => "Drag to scribble".into(),
-            (Some(tool), _) if tool.kind == ShapeKind::Freeform => {
-                "Return to finish · Click start to close".into()
-            }
-            (Some(tool), _) => format!("Drag to draw · {}", tool.label),
-            _ => String::new(),
+        let instruction = match &self.shapes.mode {
+            Mode::Sample(_) => "Click a page color to sample it".into(),
+            Mode::Points(_) => "Drag a point to reshape".into(),
+            Mode::Freeform { tool, .. } if tool.scribble => "Drag to scribble".into(),
+            Mode::Freeform { .. } => "Return to finish · Click start to close".into(),
+            Mode::Figure { tool, .. } => format!("Drag to draw · {}", tool.label),
+            Mode::Idle => String::new(),
         };
-        let cancel = if self.shapes.sample.is_some() {
+        let cancel = if matches!(self.shapes.mode, Mode::Sample(_)) {
             "Cancel color sampling (Esc)"
         } else {
             "Cancel drawing (Esc)"
@@ -321,7 +373,11 @@ pub(in crate::word) trait WordShapesExt: crate::Host {
         }
         self.end_word_input();
         let Some(tab) = self.word_mut() else { return };
-        tab.shapes.tool = Some(tool);
+        tab.shapes.mode = if tool.kind == ShapeKind::Freeform {
+            Mode::Freeform { tool, draft: None }
+        } else {
+            Mode::Figure { tool, drag: None }
+        };
         if crate::ui::compact_workspace(f32::from(w.viewport_size().width)) {
             tab.inspector = false;
         }
@@ -337,9 +393,10 @@ pub(in crate::word) trait WordShapesExt: crate::Host {
         cx: &mut Context<Self>,
     ) {
         let Some(tab) = self.word_mut() else { return };
-        let Some(tool) = tab.shapes.tool.take() else {
+        let Some(tool) = tab.shapes.tool() else {
             return;
         };
+        tab.shapes.mode = Mode::Idle;
         let revision = tab.session.rev();
         self.run_word("insert.drawingAt", params, w, cx);
         if let Some(tab) = self.word_mut()
@@ -351,22 +408,18 @@ pub(in crate::word) trait WordShapesExt: crate::Host {
             tab.viewport.view.page = page;
             tab.session.page_hint = page;
             tab.viewport.reveal = None;
-            tab.picture.selected = None;
+            tab.picture.inspector.forget_selection();
         }
         cx.notify();
     }
 
     fn finish_shape(&mut self, close: bool, w: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.word_mut() else { return };
-        if tab.shapes.edit.take().is_some() {
+        if tab.shapes.take_point_edit().is_some() {
             cx.notify();
             return;
         }
-        if tab
-            .shapes
-            .tool
-            .is_some_and(|tool| tool.kind == ShapeKind::Freeform)
-        {
+        if matches!(tab.shapes.mode, Mode::Freeform { .. }) {
             self.finish_freeform(close, w, cx);
             return;
         }
@@ -396,14 +449,14 @@ pub(in crate::word) trait WordShapesExt: crate::Host {
         let Some(tab) = self.word_mut() else {
             return false;
         };
-        if tab.ime.composition.is_some() {
+        if tab.ime.composing() {
             return false;
         }
         let Some(pos) = tab.active_shape_anchor() else {
             return false;
         };
         tab.select_drawing(pos, false);
-        tab.picture.selected = None;
+        tab.picture.inspector.forget_selection();
         w.notify_text_selection_changed(self.focus());
         cx.notify();
         true
@@ -415,7 +468,7 @@ trait WordShapesLocal: crate::Host {
     fn place_shape(&mut self, d: Drag, w: &mut Window, cx: &mut Context<Self>) {
         let alignment = self.alignment_settings();
         let Some(tab) = self.word_mut() else { return };
-        let Some(tool) = tab.shapes.tool else {
+        let Some(tool) = tab.shapes.tool() else {
             return;
         };
         let d = if alignment.snap_grid {

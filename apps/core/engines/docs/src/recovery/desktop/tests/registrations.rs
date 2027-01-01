@@ -206,11 +206,11 @@ fn pending_refresh_survives_a_busy_command() {
     consume(&mut worker);
     worker.refresh().unwrap();
     worker.request_refresh();
-    assert!(worker.refresh().is_err() && worker.refresh_pending);
+    assert!(worker.refresh().is_err() && worker.refresh_deferred());
     consume(&mut worker);
     let late = Backup::create(&home, None);
     worker.tick(std::iter::empty(), Instant::now()).unwrap();
-    assert!(!worker.refresh_pending);
+    assert!(!worker.refresh_deferred());
     consume(&mut worker);
     assert_eq!(worker.documents[0].id, late.key());
 }

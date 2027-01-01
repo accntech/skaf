@@ -22,7 +22,7 @@ pub(in crate::word) trait WordShapesSampleExt: crate::Host {
         };
         let reopen = crate::ui::compact_workspace(f32::from(w.viewport_size().width));
         tab.shapes.cancel();
-        tab.shapes.sample = Some(Sample {
+        tab.shapes.mode = Mode::Sample(Sample {
             command,
             pos,
             revision: tab.session.rev(),
@@ -39,8 +39,12 @@ pub(in crate::word) trait WordShapesSampleExt: crate::Host {
         let Some(tab) = self.word_mut() else {
             return false;
         };
-        let Some(sample) = tab.shapes.sample.take() else {
-            return false;
+        let sample = match std::mem::take(&mut tab.shapes.mode) {
+            Mode::Sample(sample) => sample,
+            other => {
+                tab.shapes.mode = other;
+                return false;
+            }
         };
         if sample.reopen && tab.panel == DocsPanel::Picture {
             tab.inspector = true;
@@ -58,7 +62,7 @@ pub(in crate::word) trait WordShapesSampleExt: crate::Host {
         cx: &mut Context<Self>,
     ) {
         let Some(tab) = self.word() else { return };
-        let Some(sample) = &tab.shapes.sample else {
+        let Mode::Sample(sample) = &tab.shapes.mode else {
             return;
         };
         let command = sample.command;

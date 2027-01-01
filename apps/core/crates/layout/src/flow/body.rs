@@ -363,7 +363,7 @@ impl<'a> Flow<'a> {
 
     fn allow_at_floor(&self, page: &PageBuilder, line: &para::Line) -> bool {
         use document::para::{COLUMN_BREAK, PAGE_BREAK};
-        if page.next_starts_page && self.p.section.is_some() && self.p.text.is_empty() {
+        if page.breaks.next_starts_page() && self.p.section.is_some() && self.p.text.is_empty() {
             return true;
         }
         if !explicit_break(line.end) {
@@ -417,7 +417,7 @@ impl<'a> Flow<'a> {
         }
         let Some(height) = item_bottom(0.0, self.layout(), self.l0, self.line_count()) else { return fit.l1 };
         let below = gap_after(ctx, self.block.index, style, self.label.is_some());
-        let next = next_first_line(ctx, self.block.index, self.measured.width, 0, page.next_starts_page, &mut ctx.counters.clone());
+        let next = next_first_line(ctx, self.block.index, self.measured.width, 0, page.breaks.next_starts_page(), &mut ctx.counters.clone());
         let total = height + rooms.bottom + below + next;
         if page.y + total <= page.bottom + TOLERANCE || total > available + TOLERANCE {
             return fit.l1;
@@ -587,7 +587,7 @@ impl<'a> Flow<'a> {
             Some(LineEnd::PageBreak) => {
                 page.new_page(block, top);
                 if final_mark {
-                    page.after_break_mark = true;
+                    page.breaks.mark_page_break();
                 } else if self.l0 == 1 && !page.web {
                     let break_only = self
                         .layout()
@@ -602,7 +602,7 @@ impl<'a> Flow<'a> {
                 }
             }
             Some(LineEnd::ColumnBreak) => {
-                page.col_break_page = Some(page.pages.len().saturating_sub(1));
+                page.breaks.mark_column_break(page.pages.len().saturating_sub(1));
                 page.advance(block, top);
                 self.resize_for_column(ctx, page);
             }
@@ -629,8 +629,8 @@ impl<'a> Flow<'a> {
 
     fn finish(&self, page: &mut PageBuilder, rooms: Rooms) {
         let p = &self.layout().rp;
-        let after = if page.after_break_mark { 0.0 } else { p.space_after };
-        if !page.after_break_mark {
+        let after = if page.breaks.after_break_marker() { 0.0 } else { p.space_after };
+        if !page.breaks.after_break_marker() {
             page.y += rooms.bottom + after;
         }
         page.prev = Some((p.style.clone(), p.contextual_spacing, after, p.after_auto, self.label.is_some()));

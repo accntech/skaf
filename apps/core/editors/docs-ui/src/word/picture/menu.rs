@@ -140,7 +140,7 @@ pub(in crate::word) fn context_menu<Editor: crate::Host>(
                         return None;
                     }
                     let tab = editor.word_mut()?;
-                    if tab.crop_active() || tab.picture.drag.is_some() || tab.transforming_table() {
+                    if tab.crop_active() || tab.picture.drag.active() || tab.transforming_table() {
                         return None;
                     }
                     let layout = tab.session.layout();

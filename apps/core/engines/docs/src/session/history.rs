@@ -40,6 +40,13 @@ enum Direction {
     Redo,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum TypingGroup {
+    #[default]
+    Closed,
+    Open,
+}
+
 /// Snapshots on either side of `cursor` describe the operations immediately
 /// before and after the live state. Crossing an entry updates it in place.
 #[derive(Clone, Default)]
@@ -47,7 +54,7 @@ pub(crate) struct EditHistory {
     entries: Arc<VecDeque<Arc<Undo>>>,
     cursor: usize,
     evicted: u64,
-    pub(super) typing: bool,
+    pub(super) typing: TypingGroup,
 }
 
 impl EditHistory {
@@ -170,15 +177,14 @@ impl Session {
             label: label.into(),
             doc: self.doc.clone(),
             sel: self.sel.clone(),
-            pending: self.pending.clone(),
-            pending_at: self.pending_at.clone(),
-            column: self.column.clone(),
+            formatting: self.pending_formatting(),
+            column: self.column_selection.block().cloned(),
             math_bold: self.waiting_math_bold(),
             edit_before: Some(self.sel.clone()),
             edit_after: None,
             replaces_body: false,
         });
-        self.edits.typing = typing;
+        self.edits.typing = if typing { TypingGroup::Open } else { TypingGroup::Closed };
         true
     }
 
@@ -223,8 +229,7 @@ impl Session {
             edit_after: Some(self.sel.clone()),
             replaces_body: false,
             sel,
-            pending: self.pending.clone(),
-            pending_at: self.pending_at.clone(),
+            formatting: self.pending_formatting(),
             column: None,
             math_bold: self.waiting_math_bold(),
         });
@@ -325,9 +330,8 @@ impl Session {
         // entry when a command checkpoint or preview still has a reference to it.
         mem::swap(&mut self.doc, &mut previous.doc);
         mem::swap(&mut self.sel, &mut previous.sel);
-        mem::swap(&mut self.pending, &mut previous.pending);
-        mem::swap(&mut self.pending_at, &mut previous.pending_at);
-        mem::swap(&mut self.column, &mut previous.column);
+        mem::swap(&mut self.formatting, &mut previous.formatting);
+        previous.column = self.column_selection.replace_block(previous.column.take());
         mem::swap(&mut previous.edit_before, &mut previous.edit_after);
         previous.math_bold = exchange_math_bold(self.math.as_mut(), previous.math_bold.take());
         history.cursor = match direction {
@@ -409,17 +413,17 @@ impl Session {
 
 impl Session {
     pub fn typing_open(&self) -> bool {
-        self.edits.typing
+        self.edits.typing == TypingGroup::Open
     }
 
     pub fn continue_typing(&mut self) {
         if self.edits.label(Direction::Undo) == Some(TYPING) {
-            self.edits.typing = true;
+            self.edits.typing = TypingGroup::Open;
         }
     }
 
     pub fn close_typing(&mut self) {
-        self.edits.typing = false;
+        self.edits.typing = TypingGroup::Closed;
     }
 
     /// Request that the next command use the existing undo entry.

@@ -214,7 +214,7 @@ pub(super) fn build<Editor: crate::Host>(
                 return None;
             }
             let tab = state.word_mut()?;
-            if tab.crop_active() || tab.picture.drag.is_some() || tab.transforming_table() {
+            if tab.crop_active() || tab.picture.drag.active() || tab.transforming_table() {
                 return None;
             }
             let (caret, clicked, in_table) = if let Some(clicked) = clicked {

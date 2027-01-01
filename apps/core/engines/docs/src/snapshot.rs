@@ -1,10 +1,10 @@
 //! Rollback records for editing and the per-document layout cache.
 use crate::doc_state::{ColumnBlock, FindState, Selection};
-use document::{Document, Pos, props::CharProps};
+use document::Document;
 use layout::{DocLayout, HideDeleted, NumeralMode, TypingWord, ViewMode, outline::OutlineView};
 use std::sync::Arc;
 
-use crate::session::EditHistory;
+use crate::session::{EditHistory, PendingFormatting};
 
 /// Preview state. Share the bounded command records so previews can evict
 /// or extend any number of entries without losing the original undo chain.
@@ -13,8 +13,7 @@ pub struct EditSnapshot {
     pub(super) dirty: bool,
     pub(super) find: FindState,
     pub(super) sel: Selection,
-    pub(super) pending_at: Option<Pos>,
-    pub(super) pending: Option<CharProps>,
+    pub(super) formatting: PendingFormatting,
     pub(super) ime_body_epoch: u64,
     pub(super) join_anchor: bool,
     pub(super) undo_join: crate::session::UndoJoin,

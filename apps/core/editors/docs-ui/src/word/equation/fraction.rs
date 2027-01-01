@@ -22,7 +22,7 @@ pub(super) struct FractionDraft {
     pub slot: TextSlot,
     input: OperandInput,
     history: UndoHistory<OperandEdit>,
-    typing: Option<TypingRun>,
+    typing: TypingPhase,
 }
 
 #[derive(Clone)]
@@ -53,6 +53,20 @@ struct OperandState {
 struct OperandEdit {
     before: OperandState,
     after: OperandState,
+}
+
+enum TypingPhase {
+    Idle,
+    Joining(TypingRun),
+}
+
+impl TypingPhase {
+    fn run(&self) -> Option<&TypingRun> {
+        match self {
+            Self::Idle => None,
+            Self::Joining(run) => Some(run),
+        }
+    }
 }
 
 struct TypingRun {
@@ -308,7 +322,7 @@ impl FractionDraft {
             },
             slot,
             history: UndoHistory::new().max_undos(128),
-            typing: None,
+            typing: TypingPhase::Idle,
         })
     }
 
@@ -362,7 +376,7 @@ impl FractionDraft {
             let typing = next.typing_direction(&self.input).map(|direction| {
                 let changes = self
                     .typing
-                    .as_ref()
+                    .run()
                     .filter(|run| {
                         self.input.selection.is_empty()
                             && run.direction == direction
@@ -381,7 +395,7 @@ impl FractionDraft {
             } else {
                 self.history.end_grouping();
             }
-            self.typing = typing;
+            self.typing = typing.map_or(TypingPhase::Idle, TypingPhase::Joining);
             self.input = next;
             self.record(before);
         } else if self.input.selection != selection {
@@ -397,7 +411,7 @@ impl FractionDraft {
     }
 
     fn finish_typing(&mut self) {
-        self.typing = None;
+        self.typing = TypingPhase::Idle;
         self.history.end_grouping();
     }
 
@@ -520,7 +534,7 @@ trait WordEquationFractionLocal: crate::Host {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(draft) = self.word().and_then(|tab| tab.equation.as_ref()) else {
+        let Some(draft) = self.word().and_then(|tab| tab.equation.draft()) else {
             return false;
         };
         let Some(fraction) = &draft.fraction else {
@@ -575,7 +589,7 @@ trait WordEquationFractionLocal: crate::Host {
         cx: &mut Context<Self>,
         update: impl FnOnce(&mut FractionDraft, &InputState) -> bool,
     ) -> bool {
-        let Some(draft) = self.word_mut().and_then(|tab| tab.equation.as_mut()) else {
+        let Some(draft) = self.word_mut().and_then(|tab| tab.equation.draft_mut()) else {
             return false;
         };
         let Some(fraction) = &mut draft.fraction else {
@@ -740,7 +754,7 @@ pub(super) fn field<Editor: crate::Host>(
                             page,
                             event.position,
                             event.modifiers,
-                            event.click_count,
+                            page::PointerSelect::press(event.click_count),
                             w,
                             cx,
                         );

@@ -32,6 +32,58 @@ pub(crate) enum FrameColumn {
     Positioned { origins: [f32; 2], width: Option<f32> },
 }
 
+#[derive(Clone, Copy, Default)]
+enum PageMarker {
+    #[default]
+    Ordinary,
+    AfterBreak,
+}
+
+#[derive(Clone, Copy, Default)]
+enum SectionTransition {
+    #[default]
+    Continue,
+    NewPage,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct FlowBreaks {
+    page_marker: PageMarker,
+    next_section: SectionTransition,
+    column_break_page: Option<usize>,
+}
+
+impl FlowBreaks {
+    pub(crate) fn open_section(&mut self, starts_new_page: bool) {
+        self.column_break_page = None;
+        self.next_section = if starts_new_page { SectionTransition::NewPage } else { SectionTransition::Continue };
+    }
+
+    pub(crate) fn next_starts_page(&self) -> bool {
+        matches!(self.next_section, SectionTransition::NewPage)
+    }
+
+    pub(crate) fn after_break_marker(&self) -> bool {
+        matches!(self.page_marker, PageMarker::AfterBreak)
+    }
+
+    pub(crate) fn mark_page_break(&mut self) {
+        self.page_marker = PageMarker::AfterBreak;
+    }
+
+    pub(crate) fn take_page_marker(&mut self) -> bool {
+        matches!(std::mem::take(&mut self.page_marker), PageMarker::AfterBreak)
+    }
+
+    pub(crate) fn mark_column_break(&mut self, page: usize) {
+        self.column_break_page = Some(page);
+    }
+
+    pub(crate) fn column_broke_on(&self, page: usize) -> bool {
+        self.column_break_page == Some(page)
+    }
+}
+
 // Flow cursors and deferred drawing state for the current column and page.
 #[derive(Clone)]
 pub(crate) struct PageBuilder<'a> {
@@ -62,13 +114,11 @@ pub(crate) struct PageBuilder<'a> {
     pub(crate) mark_floor: Option<f32>,
     /// Previous style, contextual spacing, after-spacing and list flags.
     pub(crate) prev: Option<(String, bool, f32, bool, bool)>,
-    pub(crate) after_break_mark: bool,
+    pub(crate) breaks: FlowBreaks,
     pub(crate) prev_at_top: bool,
     pub(crate) joint: Option<((usize, usize), Joint)>,
-    pub(crate) next_starts_page: bool,
     pub(crate) line_no: u32,
     pub(crate) para_end: Option<(usize, usize, f32)>,
-    pub(crate) col_break_page: Option<usize>,
     pub(crate) page_items_start: usize,
     pub(crate) block_marks: Vec<usize>,
     pub(crate) page_valign: PageVAlign,
@@ -361,7 +411,7 @@ impl PageBuilder<'_> {
     }
 
     pub(crate) fn take_back_break_page(&mut self) -> bool {
-        if !self.after_break_mark || self.pages.len() <= 1 || !self.notes.is_empty() || !self.at_top() {
+        if !self.breaks.after_break_marker() || self.pages.len() <= 1 || !self.notes.is_empty() || !self.at_top() {
             return false;
         }
         if self.pages.last().is_none_or(|page| page.items.len() != self.page_items_start) {
@@ -369,7 +419,7 @@ impl PageBuilder<'_> {
         }
         self.pages.pop();
         self.layers.pop();
-        self.after_break_mark = false;
+        self.breaks.take_page_marker();
         self.number = self.number.saturating_sub(1);
         self.page_items_start = self.pages.last().map_or(0, |page| page.items.len());
         true

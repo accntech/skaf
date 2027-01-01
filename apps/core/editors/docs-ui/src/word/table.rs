@@ -36,8 +36,22 @@ impl Dimensions {
 enum Mode {
     Grid,
     Custom([Entity<InputState>; 2]),
-    Draw(Option<Drag>),
+    Draw(DrawCapture),
     Pen(controls::Pen, controls::PenState),
+}
+
+enum DrawCapture {
+    Ready,
+    Dragging(Drag),
+}
+
+impl DrawCapture {
+    fn finish(&mut self) -> Option<Drag> {
+        match std::mem::replace(self, Self::Ready) {
+            Self::Ready => None,
+            Self::Dragging(drag) => Some(drag),
+        }
+    }
 }
 
 pub(super) struct Picker {
@@ -46,7 +60,7 @@ pub(super) struct Picker {
     mode: Mode,
     pub(super) layout: bool,
     pub(super) collapsed: std::collections::HashSet<inspector::TableSection>,
-    transform: Option<movement::Transform>,
+    transform: movement::Capture,
 }
 
 impl Picker {
@@ -57,18 +71,18 @@ impl Picker {
             mode: Mode::Grid,
             layout: false,
             collapsed: inspector::TableSection::initially_collapsed(),
-            transform: None,
+            transform: movement::Capture::Idle,
         }
     }
 
     pub(super) fn reset(&mut self) {
-        self.transform = None;
+        self.transform = movement::Capture::Idle;
         self.mode = Mode::Grid;
         self.size = FIRST;
     }
 
     pub(super) fn cancel(&mut self) -> bool {
-        if self.transform.take().is_some() {
+        if self.transform.finish().is_some() {
             return true;
         }
         if matches!(self.mode, Mode::Grid) {
@@ -530,7 +544,7 @@ trait WordTableLocal: crate::Host {
             tab.table.mode = if tab.table.drawing() {
                 Mode::Grid
             } else {
-                Mode::Draw(None)
+                Mode::Draw(DrawCapture::Ready)
             };
             if crate::ui::compact_workspace(f32::from(w.viewport_size().width)) {
                 tab.inspector = false;
@@ -652,7 +666,7 @@ impl WordTab {
         cx: &Context<Editor>,
     ) -> Stateful<Div> {
         let stroke = match &self.table.mode {
-            Mode::Draw(Some(drag)) if drag.page == page => drag.stroke(layout),
+            Mode::Draw(DrawCapture::Dragging(drag)) if drag.page == page => drag.stroke(layout),
             _ => None,
         };
         div()
@@ -672,7 +686,7 @@ impl WordTab {
                 cx.listener(move |editor, event: &MouseDownEvent, w, cx| {
                     let Some(tab) = editor.word_mut() else { return };
                     let start = tab.table_point(page, event.position);
-                    tab.table.mode = Mode::Draw(Some(Drag {
+                    tab.table.mode = Mode::Draw(DrawCapture::Dragging(Drag {
                         page,
                         start,
                         end: start,
@@ -685,7 +699,7 @@ impl WordTab {
             .on_mouse_move(cx.listener(move |editor, event: &MouseMoveEvent, _, cx| {
                 let Some(tab) = editor.word_mut() else { return };
                 let end = tab.table_point(page, event.position);
-                if let Mode::Draw(Some(drag)) = &mut tab.table.mode
+                if let Mode::Draw(DrawCapture::Dragging(drag)) = &mut tab.table.mode
                     && drag.page == page
                 {
                     drag.end = end;
@@ -697,7 +711,7 @@ impl WordTab {
                 cx.listener(move |editor, event: &MouseUpEvent, w, cx| {
                     let Some(tab) = editor.word_mut() else { return };
                     if let Mode::Draw(active) = &mut tab.table.mode
-                        && let Some(mut drag) = active.take()
+                        && let Some(mut drag) = active.finish()
                         && drag.page == page
                     {
                         cx.notify();
@@ -718,10 +732,10 @@ impl WordTab {
                 MouseButton::Left,
                 cx.listener(move |editor, _, _, cx| {
                     if let Some(tab) = editor.word_mut()
-                        && let Mode::Draw(Some(drag)) = &tab.table.mode
+                        && let Mode::Draw(DrawCapture::Dragging(drag)) = &tab.table.mode
                         && drag.page == page
                     {
-                        tab.table.mode = Mode::Draw(None);
+                        tab.table.mode = Mode::Draw(DrawCapture::Ready);
                         cx.notify();
                     }
                 }),

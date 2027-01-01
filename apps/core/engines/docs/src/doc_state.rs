@@ -4,8 +4,8 @@ use std::mem;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::session::PendingFormatting;
 use document::math_edit::MathPos;
-use document::props::CharProps;
 use document::{Document, Path, Pos, StoryRef, Table};
 use serde::{Deserialize, Serialize};
 
@@ -363,8 +363,7 @@ pub(super) struct Undo {
     pub(super) doc: Document,
     pub(super) sel: Selection,
     pub(super) label: String,
-    pub(super) pending: Option<CharProps>,
-    pub(super) pending_at: Option<Pos>,
+    pub(super) formatting: PendingFormatting,
     pub(super) column: Option<ColumnBlock>,
     pub(super) math_bold: Option<(Pos, bool)>,
     pub(super) edit_before: Option<Selection>,

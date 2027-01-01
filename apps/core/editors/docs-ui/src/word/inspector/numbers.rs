@@ -65,13 +65,18 @@ fn line_setting(line: LineSpacing) -> (Setting, f32) {
     )
 }
 
+enum EditMode {
+    Typing,
+    Scrubbing { last_x: Pixels },
+}
+
 struct Edit {
     field: Entity<InputState>,
     original: SharedString,
     selection: skaf_docs::Selection,
     revision: u64,
     setting: Setting,
-    scrub_x: Option<Pixels>,
+    mode: EditMode,
     preview: Option<Rc<WordPreview>>,
 }
 
@@ -83,7 +88,7 @@ impl Edit {
             selection: session.sel.clone(),
             revision: session.rev(),
             setting,
-            scrub_x: None,
+            mode: EditMode::Typing,
             preview: None,
         }
     }
@@ -285,7 +290,9 @@ impl ParagraphInputs {
     }
 
     pub(in crate::word) fn cancel_scrub(&mut self) -> bool {
-        self.edit.take_if(|edit| edit.scrub_x.is_some()).is_some()
+        self.edit
+            .take_if(|edit| matches!(edit.mode, EditMode::Scrubbing { .. }))
+            .is_some()
     }
 }
 
@@ -294,7 +301,9 @@ impl WordTab {
     pub(in crate::word) fn paragraph_preview(&mut self, cx: &App) -> Option<Rc<WordPreview>> {
         let inputs = self.fields.paragraph_inputs.as_mut()?;
         let edit = inputs.edit.as_mut()?;
-        edit.scrub_x?;
+        if !matches!(edit.mode, EditMode::Scrubbing { .. }) {
+            return None;
+        }
         if !self.inspector
             || self.panel != DocsPanel::Format
             || !edit.matches(&self.session)
@@ -336,7 +345,7 @@ trait WordInspectorNumbersExt: crate::Host {
         else {
             return;
         };
-        let Some(last_x) = &mut edit.scrub_x else {
+        let EditMode::Scrubbing { last_x } = &mut edit.mode else {
             return;
         };
         let field = edit.field.clone();
@@ -495,7 +504,9 @@ impl Setting {
                                 return;
                             };
                             inputs.edit = Some(Edit {
-                                scrub_x: Some(event.position.x),
+                                mode: EditMode::Scrubbing {
+                                    last_x: event.position.x,
+                                },
                                 ..Edit::new(&scrub, self, &tab.session, cx)
                             });
                             w.focus(editor.focus(), cx);

@@ -100,6 +100,21 @@ struct ScanScratch {
     aligned_tabs: Vec<usize>,
 }
 
+#[derive(Clone, Copy)]
+enum ScanCompletion {
+    Place(LineEnd),
+    RetrySpan,
+}
+
+#[derive(Clone, Copy)]
+struct ActiveTab {
+    index: usize,
+    stop: TabStop,
+    origin: f32,
+    shift: f32,
+    decimal: Option<DecimalRead>,
+}
+
 struct Scan {
     span: Span,
     first: usize,
@@ -108,8 +123,7 @@ struct Scan {
     origin: f32,
     xs: Vec<f32>,
     leaders: Vec<(usize, TabLeader)>,
-    end: LineEnd,
-    retry: bool,
+    completion: ScanCompletion,
     last_break: Option<usize>,
     last_plain: Option<(usize, f32)>,
     word_x: f32,
@@ -117,9 +131,7 @@ struct Scan {
     space_width: f32,
     spaces: u32,
     can_hyphenate: bool,
-    pending: Option<(usize, TabStop, f32)>,
-    tab_shift: f32,
-    decimal: Option<DecimalRead>,
+    pending: Option<ActiveTab>,
     shrink_after_tab: bool,
     hanging_tab: Option<usize>,
     non_left_tabs: Vec<usize>,
@@ -129,8 +141,8 @@ struct Scan {
     takes_room: bool,
 }
 
+#[derive(Clone, Copy)]
 struct DecimalRead {
-    tab: usize,
     next: usize,
     // The decimal marker does not contribute to its own alignment width.
     progress: DecimalProgress,
@@ -156,8 +168,8 @@ impl<'a> Breaker<'a> {
             let span = self.span(layout);
             let mut line = Scan::open(self, layout, span);
             line.read(self, layout);
-            if !line.retry {
-                let committed = self.record(layout, line);
+            if let ScanCompletion::Place(end) = line.completion {
+                let committed = self.record(layout, line, end);
                 return !self.advance(layout, committed);
             }
 
@@ -398,8 +410,7 @@ impl<'a> Breaker<'a> {
         }
     }
 
-    fn record(&mut self, layout: &mut ParaLayout, mut scan: Scan) -> LineEnd {
-        let end = scan.end;
+    fn record(&mut self, layout: &mut ParaLayout, mut scan: Scan, end: LineEnd) -> LineEnd {
         if end == LineEnd::Wrap
             && let Some(behind) = scan.behind_float
         {
@@ -422,7 +433,7 @@ impl<'a> Breaker<'a> {
         };
         scan.finish_positions(layout, c1, hyphen.map_or(0.0, |glyph| glyph.2));
         let metrics = self.measure(layout, (c0, c1));
-        self.align(layout, &mut scan, c1);
+        self.align(layout, &mut scan, c1, end);
         self.scratch.aligned_tabs = std::mem::take(&mut scan.non_left_tabs);
         self.scratch.aligned_tabs.clear();
         if self.first_x.is_none() {
@@ -520,7 +531,7 @@ impl<'a> Breaker<'a> {
         self.top += h;
     }
 
-    fn align(&mut self, layout: &ParaLayout, line: &mut Scan, end: usize) {
+    fn align(&mut self, layout: &ParaLayout, line: &mut Scan, end: usize, reason: LineEnd) {
         let from = line.first;
         let content_end = line.ink_edge(layout, end);
         let slack = line.span.right - content_end;
@@ -556,7 +567,7 @@ impl<'a> Breaker<'a> {
             shrink_line_spaces(layout, &mut line.xs, (from, after), end, content_end, slack);
         } else {
             let should_stretch = alignment == Align::Distribute
-                || alignment == Align::Justify && (line.end == LineEnd::Wrap || line.end == LineEnd::LineBreak && self.expand_manual_break);
+                || alignment == Align::Justify && (reason == LineEnd::Wrap || reason == LineEnd::LineBreak && self.expand_manual_break);
             if should_stretch && slack > 0.0 {
                 stretch(layout, &mut line.xs, (from, after, end), (content_end, slack), alignment == Align::Distribute, &self.justified_gaps);
             }
@@ -746,8 +757,7 @@ impl Scan {
             origin,
             xs: scratch.positions,
             leaders: scratch.leaders,
-            end: LineEnd::Para,
-            retry: false,
+            completion: ScanCompletion::Place(LineEnd::Para),
             last_break: None,
             last_plain: None,
             word_x: span.left,
@@ -756,8 +766,6 @@ impl Scan {
             spaces: 0,
             can_hyphenate: flow.hyphen_limit == 0 || flow.hyphen_streak < flow.hyphen_limit,
             pending: None,
-            tab_shift: 0.0,
-            decimal: None,
             shrink_after_tab: true,
             hanging_tab: None,
             non_left_tabs: scratch.aligned_tabs,
@@ -781,7 +789,7 @@ impl Scan {
                 _ if let Some(end) = kind.explicit_end() => {
                     self.resolve(layout, 0.0);
                     self.xs.push(self.x);
-                    self.end = end;
+                    self.completion = ScanCompletion::Place(end);
                     self.index += 1;
                     break;
                 }
@@ -789,7 +797,7 @@ impl Scan {
                     let j = self.index;
                     let display = layout.displays.binary_search_by_key(&j, |(index, _)| *index).is_ok();
                     if display && self.has_content {
-                        self.end = LineEnd::Wrap;
+                        self.completion = ScanCompletion::Place(LineEnd::Wrap);
                         break;
                     }
                     let group = layout.atomic_advance(j);
@@ -825,7 +833,7 @@ impl Scan {
                             self.push_position();
                             self.index += 1;
                         }
-                        self.end = if self.index == layout.clusters.len() { LineEnd::Para } else { LineEnd::Wrap };
+                        self.completion = ScanCompletion::Place(if self.index == layout.clusters.len() { LineEnd::Para } else { LineEnd::Wrap });
                         break;
                     }
                     if can_split {
@@ -846,7 +854,7 @@ impl Scan {
         let positional = flow.tab_at(layout, index);
         let mut stop = positional.unwrap_or_else(|| flow.ordinary_tab(self.x));
         if positional.is_some() && stop.pos < self.x - EDGE_TOLERANCE && self.has_content {
-            self.end = LineEnd::Wrap;
+            self.completion = ScanCompletion::Place(LineEnd::Wrap);
             return true;
         }
         if positional.is_none()
@@ -869,13 +877,13 @@ impl Scan {
             }
             if self.has_content {
                 self.xs.pop();
-                self.end = LineEnd::Wrap;
+                self.completion = ScanCompletion::Place(LineEnd::Wrap);
                 flow.tab_overflow = Some(index);
                 return true;
             }
             if flow.tab_overflow == Some(index) {
                 if self.span.narrowed && stop.pos > flow.right + EDGE_TOLERANCE && flow.skipped < SEARCH_LIMIT {
-                    self.retry = true;
+                    self.completion = ScanCompletion::RetrySpan;
                     return true;
                 }
                 self.set_tab_width(layout, 0.0);
@@ -893,7 +901,7 @@ impl Scan {
             self.x += width;
         } else {
             self.set_tab_width(layout, 0.0);
-            self.pending = Some((index, stop, self.x));
+            self.pending = Some(ActiveTab { index, stop, origin: self.x, shift: 0.0, decimal: None });
         }
         if stop.appearance.leader != TabLeader::None {
             self.leaders.push((index, stop.appearance.leader));
@@ -919,11 +927,11 @@ impl Scan {
     }
 
     fn push_position(&mut self) {
-        self.xs.push(self.x - self.tab_shift);
+        self.xs.push(self.x - self.pending.map_or(0.0, |tab| tab.shift));
     }
 
     fn absorbs(&self, layout: &ParaLayout, width: f32) -> bool {
-        let Some((index, tab, _)) = self.pending else { return false };
+        let Some(ActiveTab { index, stop: tab, .. }) = self.pending else { return false };
         let room = layout.clusters.get(index).map_or(0.0, |cluster| cluster.adv);
         match tab.appearance.align {
             TabAlign::Right => room >= width || !self.span.narrowed && self.x - room + width <= tab.pos + EDGE_TOLERANCE,
@@ -934,13 +942,14 @@ impl Scan {
     }
 
     fn update_tab(&mut self, layout: &mut ParaLayout) {
-        let Some((index, tab, x)) = self.pending else { return };
+        let Some(mut pending) = self.pending else { return };
+        let ActiveTab { index, stop: tab, origin: x, .. } = pending;
         let current = layout.clusters.get(index).map_or(0.0, |cluster| cluster.adv);
         let width = self.x - x - if tab.appearance.align == TabAlign::Right { current } else { 0.0 };
         let anchor = match tab.appearance.align {
             TabAlign::Right => width,
             TabAlign::Center => width / 2.0,
-            TabAlign::Decimal => self.decimal_width(layout, index).unwrap_or(width),
+            TabAlign::Decimal => Self::decimal_width(&mut pending.decimal, layout, index, self.index).unwrap_or(width),
             _ => tab.pos - x,
         };
         let room = (tab.pos - x - anchor).max(0.0);
@@ -949,22 +958,23 @@ impl Scan {
             if let Some(cluster) = layout.clusters.get_mut(index) {
                 cluster.adv = room;
             }
-            self.tab_shift += delta;
+            pending.shift += delta;
             self.x += delta;
         }
+        self.pending = Some(pending);
     }
 
-    fn decimal_width(&mut self, layout: &ParaLayout, index: usize) -> Option<f32> {
-        let fresh = || DecimalRead { tab: index, next: index + 1, progress: DecimalProgress::Scanning(0.0) };
-        let scan = self.decimal.get_or_insert_with(fresh);
-        if scan.tab != index || scan.next > self.index.saturating_add(1) {
+    fn decimal_width(decimal: &mut Option<DecimalRead>, layout: &ParaLayout, index: usize, at: usize) -> Option<f32> {
+        let fresh = || DecimalRead { next: index + 1, progress: DecimalProgress::Scanning(0.0) };
+        let scan = decimal.get_or_insert_with(fresh);
+        if scan.next > at.saturating_add(1) {
             *scan = fresh();
         }
         let mut width = match scan.progress {
             DecimalProgress::Aligned(total) => return Some(total),
             DecimalProgress::Scanning(total) => total,
         };
-        while scan.next <= self.index {
+        while scan.next <= at {
             crate::work::steps(1);
             let cluster = layout.clusters.get(scan.next)?;
             if tabs::pl_text_at(cluster) {
@@ -979,13 +989,12 @@ impl Scan {
     }
 
     fn resolve(&mut self, layout: &mut ParaLayout, remove_kern: f32) {
-        if let Some((tab, _, _)) = self.pending {
-            for x in self.xs.iter_mut().skip(tab + 1 - self.first) {
-                *x += self.tab_shift;
+        if let Some(ActiveTab { index, stop, origin, shift, .. }) = self.pending.take() {
+            for x in self.xs.iter_mut().skip(index + 1 - self.first) {
+                *x += shift;
             }
-            self.tab_shift = 0.0;
             let end = self.x - remove_kern;
-            tabs::resolve_tab(layout, &mut self.pending, &mut self.xs, self.first, end, &mut self.x);
+            tabs::resolve_tab(layout, (index, stop, origin), &mut self.xs, self.first, end, &mut self.x);
         }
     }
 
@@ -1006,7 +1015,7 @@ impl Scan {
     }
 
     fn wrap(&mut self, flow: &Breaker, layout: &ParaLayout) {
-        self.end = LineEnd::Wrap;
+        self.completion = ScanCompletion::Place(LineEnd::Wrap);
         if let Some((index, x)) = self.last_plain
             && let Some(hyphen) = self.last_break
             && (self.first..hyphen).contains(&index)
@@ -1022,10 +1031,11 @@ impl Scan {
             self.x = self.position(index).unwrap_or(self.origin) + layout.clusters.get(index).map_or(0.0, |cluster| cluster.adv);
             return;
         }
-        self.retry = self.span.narrowed
+        if self.span.narrowed
             && flow.skipped < SEARCH_LIMIT
-            && flow.word_width.get(self.first).is_some_and(|&word| word <= flow.right - self.span.indent + EDGE_TOLERANCE);
-        if self.retry {
+            && flow.word_width.get(self.first).is_some_and(|&word| word <= flow.right - self.span.indent + EDGE_TOLERANCE)
+        {
+            self.completion = ScanCompletion::RetrySpan;
             return;
         }
         let safe = |index: usize| layout.clusters.get(index).is_none_or(|cluster| layout.is_edit_boundary(cluster.start));
@@ -1063,7 +1073,6 @@ impl Scan {
         if flow.word_width.get(index + 1).is_some_and(|&word| word <= flow.right - edge + EDGE_TOLERANCE) {
             self.last_break = Some(index - 1);
             self.pending = None;
-            self.tab_shift = 0.0;
             self.leaders.retain(|(at, _)| *at < index);
             self.non_left_tabs.retain(|&at| at < index);
         }
@@ -1071,7 +1080,7 @@ impl Scan {
 
     fn position(&self, index: usize) -> Option<f32> {
         let x = self.xs.get(index.saturating_sub(self.first)).copied()?;
-        let offset = if self.pending.is_some_and(|(at, _, _)| index > at) { self.tab_shift } else { 0.0 };
+        let offset = self.pending.filter(|tab| index > tab.index).map_or(0.0, |tab| tab.shift);
         Some(x + offset)
     }
 

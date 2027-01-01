@@ -164,7 +164,7 @@ struct InspectorFields {
 }
 
 struct DragState {
-    ruler_drag: Option<rulers::RulerDrag>,
+    ruler_drag: rulers::Capture,
     equation_drag: Option<equation::EquationDrag>,
     drop_cap_drag: Option<drop_cap::DropCapDrag>,
 }
@@ -175,7 +175,7 @@ pub struct WordTab {
     session: WordSession,
     storage: Storage,
     save_notice_dismissed: bool,
-    live: Option<live::Live>,
+    live: live::Connection,
     name: String,
     print_range: Option<String>,
     viewport: stack::Viewport,
@@ -193,8 +193,7 @@ pub struct WordTab {
     tab_kind: skaf_docs::doc::props::TabAlign,
     outline: bool,
     headings: crate::outline::Outline,
-    suggested_headings: Option<(u64, Vec<(skaf_docs::outline::SuggestedHeading, bool)>)>,
-    suggested_none_rev: Option<u64>,
+    heading_detection: navigation::HeadingDetection,
     font_picker: Option<fonts::Picker>,
     font_size: font_size::State,
     font_color: font_color::State,
@@ -205,13 +204,11 @@ pub struct WordTab {
     pages: bool,
     table: table::Picker,
     comment_preview: comments::State,
-    equation: Option<equation::EquationEditor>,
+    equation: equation::DraftState,
     note_origin: Option<notes::Origin>,
     inspector_scroll: ScrollHandle,
     collapsed_groups: std::collections::HashSet<&'static str>,
     autofill: inspector::Autofill,
-    autofill_preview: Option<(u64, Rc<WordPreview>)>,
-    autofill_pages: Option<bool>,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     rasters: raster::Rasters,
     nav_scroll: ScrollHandle,
@@ -262,15 +259,12 @@ impl WordTab {
     }
 
     pub fn has_pending_input(&self) -> bool {
-        self.ime.composition.is_some()
-            || self.equation.is_some()
-            || !self.ime.preedit.is_empty()
-            || self.showing_autofill_preview()
+        self.ime.composing() || self.equation.active() || self.showing_autofill_preview()
     }
 
     pub fn check_can_manage_password(&self) -> Result<()> {
         ensure!(
-            self.live.is_none(),
+            self.live.current().is_none(),
             "Leave live editing before changing the opening password."
         );
         ensure!(!self.storage.read_only(), "This document is read-only.");
@@ -445,7 +439,7 @@ pub trait WordEditorExt: crate::Host {
             if !matches!(event, InputEvent::Change | InputEvent::PressEnter { .. }) {
                 return;
             }
-            tab.find_ui.pending_inspector_find = None;
+            tab.find_ui.cancel_search();
             let text = field.read(cx).value();
             let params = serde_json::json!({"text":text.as_str(),"special":false});
             if text.is_empty() || matches!(event, InputEvent::PressEnter { .. }) {
@@ -456,22 +450,23 @@ pub trait WordEditorExt: crate::Host {
             let delay = cx
                 .background_executor()
                 .timer(std::time::Duration::from_millis(130));
-            tab.find_ui.pending_inspector_find = Some(cx.spawn_in(w, async move |editor, cx| {
-                delay.await;
-                let _ = cx.update(|w, cx| {
-                    let _ = editor.update(cx, |editor, cx| {
-                        let active = editor.active_word() == Some(id);
-                        let Some(tab) = editor.words_mut().tabs.get_mut(&id) else {
-                            return;
-                        };
-                        tab.find_ui.pending_inspector_find = None;
-                        if active && tab.inspector && tab.panel == DocsPanel::Find {
-                            editor.apply_word("edit.find", params, false, w, cx);
-                        }
-                        cx.notify();
+            tab.find_ui
+                .debounce_search(cx.spawn_in(w, async move |editor, cx| {
+                    delay.await;
+                    let _ = cx.update(|w, cx| {
+                        let _ = editor.update(cx, |editor, cx| {
+                            let active = editor.active_word() == Some(id);
+                            let Some(tab) = editor.words_mut().tabs.get_mut(&id) else {
+                                return;
+                            };
+                            tab.find_ui.cancel_search();
+                            if active && tab.inspector && tab.panel == DocsPanel::Find {
+                                editor.apply_word("edit.find", params, false, w, cx);
+                            }
+                            cx.notify();
+                        });
                     });
-                });
-            }));
+                }));
             cx.notify();
         })
         .detach();
@@ -530,16 +525,11 @@ pub trait WordEditorExt: crate::Host {
             WordTab {
                 name,
                 print_range: None,
-                live: None,
+                live: live::Connection::Detached,
                 session,
                 storage,
                 save_notice_dismissed: false,
-                viewport: stack::Viewport {
-                    view,
-                    rulers: true,
-                    reveal,
-                    ..Default::default()
-                },
+                viewport: stack::Viewport::new(view, reveal),
                 word_count: None,
                 panel,
                 picture: Default::default(),
@@ -554,8 +544,7 @@ pub trait WordEditorExt: crate::Host {
                 tab_kind: Default::default(),
                 outline: false,
                 headings: Default::default(),
-                suggested_headings: None,
-                suggested_none_rev: None,
+                heading_detection: navigation::HeadingDetection::Undetected,
                 font_picker: None,
                 font_size,
                 font_color: Default::default(),
@@ -566,13 +555,11 @@ pub trait WordEditorExt: crate::Host {
                 pages,
                 table: table::Picker::new(cx),
                 comment_preview: Default::default(),
-                equation: None,
+                equation: equation::DraftState::Closed,
                 note_origin: None,
                 inspector_scroll: Default::default(),
                 collapsed_groups: Default::default(),
                 autofill,
-                autofill_preview: None,
-                autofill_pages: None,
                 bounds: Default::default(),
                 rasters: Default::default(),
                 nav_scroll: Default::default(),
@@ -582,23 +569,15 @@ pub trait WordEditorExt: crate::Host {
                     visible_comments: 30,
                     requested_comment: None,
                     review_filter: inspector::CommentFilter::Open,
-                    reply_drafts: BTreeMap::new(),
-                    edit_drafts: BTreeMap::new(),
+                    composer: Default::default(),
                     expanded_comments: std::collections::HashSet::new(),
                     confirm_bulk_changes: None,
                 },
-                find_ui: FindState {
+                find_ui: FindState::new(
                     inspector_find,
-                    replacement: cx.new(|cx| InputState::new(w, cx).placeholder("Replace with")),
-                    fuzzy_before_replace: None,
-                    pending_inspector_find: None,
-                    find_results_scroll: gpui::UniformListScrollHandle::new(),
-                },
-                ime: ImeState {
-                    input_epoch: 0,
-                    preedit: String::new(),
-                    composition: None,
-                },
+                    cx.new(|cx| InputState::new(w, cx).placeholder("Replace with")),
+                ),
+                ime: ImeState::default(),
                 fields: InspectorFields {
                     page_setup: Default::default(),
                     paragraph_inputs,
@@ -612,7 +591,7 @@ pub trait WordEditorExt: crate::Host {
                     page_numbers: Default::default(),
                 },
                 drags: DragState {
-                    ruler_drag: None,
+                    ruler_drag: rulers::Capture::Idle,
                     equation_drag: None,
                     drop_cap_drag: None,
                 },
@@ -708,11 +687,12 @@ pub trait WordEditorExt: crate::Host {
             && tab.inspector
             && tab.panel == DocsPanel::Review
             && (tab.review_ui.confirm_bulk_changes.take().is_some()
-                || !tab.review_ui.reply_drafts.is_empty()
-                || !tab.review_ui.edit_drafts.is_empty())
+                || !matches!(
+                    tab.review_ui.composer,
+                    crate::state::CommentComposer::Closed
+                ))
         {
-            tab.review_ui.reply_drafts.clear();
-            tab.review_ui.edit_drafts.clear();
+            tab.review_ui.composer = crate::state::CommentComposer::Closed;
             w.focus(self.focus(), cx);
             cx.notify();
             return true;
@@ -720,7 +700,7 @@ pub trait WordEditorExt: crate::Host {
         if let Some(tab) = self.word_mut()
             && (tab.shapes.cancel()
                 || tab.cancel_crop()
-                || tab.picture.drag.take().is_some()
+                || tab.picture.drag.finish().is_some()
                 || tab.drags.equation_drag.take().is_some()
                 || tab.table.cancel())
         {
@@ -745,7 +725,7 @@ pub trait WordEditorExt: crate::Host {
         let Some(t) = self.word() else {
             return false;
         };
-        if t.ime.composition.is_some() {
+        if t.ime.composing() {
             return false;
         }
         let narrow = crate::ui::compact_workspace(f32::from(w.viewport_size().width));
@@ -939,7 +919,6 @@ pub trait WordEditorExt: crate::Host {
                         let restore_autofill = t.inspector && panel == DocsPanel::Mail;
                         if !restore_autofill {
                             t.autofill.leave_preview();
-                            t.autofill_preview = None;
                         }
                         t.session.view.styles_pane = t.inspector && panel == DocsPanel::Styles;
                         if !t.inspector || panel != DocsPanel::Layout {
@@ -970,12 +949,9 @@ pub trait WordEditorExt: crate::Host {
                         let was_fuzzy = t.session.find.fuzzy;
                         if t.inspector && panel == DocsPanel::Find {
                             if matches!(cmd, Word(Action::FindReplace)) {
-                                t.find_ui
-                                    .fuzzy_before_replace
-                                    .get_or_insert(t.session.find.fuzzy);
-                                t.session.find.fuzzy = false;
-                            } else if let Some(fuzzy) = t.find_ui.fuzzy_before_replace.take() {
-                                t.session.find.fuzzy = fuzzy;
+                                t.find_ui.enter_replace(&mut t.session.find.fuzzy);
+                            } else {
+                                t.find_ui.enter_find(&mut t.session.find.fuzzy);
                             }
                         }
                         if narrow && t.inspector && !t.inspector_below_page(w) {
@@ -988,7 +964,7 @@ pub trait WordEditorExt: crate::Host {
                                     || t.session.find.fuzzy != was_fuzzy);
                             w.focus(&t.find_ui.inspector_find.focus_handle(cx), cx);
                             if refresh {
-                                t.find_ui.pending_inspector_find = None;
+                                t.find_ui.cancel_search();
                                 self.apply_word(
                                     "edit.find",
                                     serde_json::json!({"text":query.as_str(),"special":false}),
@@ -1014,7 +990,7 @@ pub trait WordEditorExt: crate::Host {
                         }
                     }
                     Word(Action::Rulers) => {
-                        t.drags.ruler_drag = None;
+                        t.drags.ruler_drag = rulers::Capture::Idle;
                         t.viewport.rulers = !t.viewport.rulers;
                     }
                     Word(Action::Outline(outline)) => {
@@ -1022,7 +998,7 @@ pub trait WordEditorExt: crate::Host {
                             t.outline = *outline;
                             t.nav_scroll = Default::default();
                             t.viewport.stack.thumbnail = None;
-                            t.viewport.stack.thumbnail_scroll = None;
+                            t.viewport.stack.thumbnail_motion = stack::ThumbnailMotion::Settled;
                         }
                     }
                     Word(Action::Heading(pos)) => {
@@ -1041,7 +1017,7 @@ pub trait WordEditorExt: crate::Host {
                     }
                     Word(Action::Pages) => {
                         if let Some(visible) = t.autofill_page_rail(narrow) {
-                            t.autofill_pages = Some(!visible);
+                            t.autofill.preview.set_rail_visible(!visible);
                         } else {
                             t.pages = !t.pages;
                             if narrow && !t.inspector_below_page(w) {
@@ -1056,14 +1032,12 @@ pub trait WordEditorExt: crate::Host {
                             Next(d) => t.viewport.view.page.saturating_add_signed(*d as isize),
                             _ => t.viewport.view.page,
                         };
-                        t.ime.input_epoch = t.ime.input_epoch.wrapping_add(1);
-                        t.ime.composition = None;
-                        t.ime.preedit.clear();
+                        t.ime.reset();
                         if let Some(frame) = t.autofill_frame() {
                             t.viewport.view.page =
                                 page.min(frame.layout.pages.len().saturating_sub(1));
                             if narrow && !focused {
-                                t.autofill_pages = Some(false);
+                                t.autofill.preview.set_rail_visible(false);
                             }
                         } else {
                             t.viewport.view.page =
@@ -1111,8 +1085,8 @@ trait WordEditorOps: crate::Host {
             t.font_color.dismiss();
             t.lists.dismiss();
             t.selected_list_marker = None;
-            t.drags.ruler_drag = None;
-            t.picture.drag = None;
+            t.drags.ruler_drag = rulers::Capture::Idle;
+            t.picture.drag = picture::DragCapture::Idle;
             t.drags.equation_drag = None;
             t.cancel_crop();
             t.table.reset();
@@ -1122,9 +1096,7 @@ trait WordEditorOps: crate::Host {
             if let Some(inputs) = &mut t.fields.paragraph_inputs {
                 inputs.cancel_edit();
             }
-            t.ime.input_epoch = t.ime.input_epoch.wrapping_add(1);
-            t.ime.composition = None;
-            t.ime.preedit.clear();
+            t.ime.reset();
         }
     }
 
@@ -1168,7 +1140,7 @@ trait WordEditorOps: crate::Host {
             return;
         }
         let sidebar_action = proof_action.is_some();
-        let original = self.words_mut().proof.detail.as_ref().and_then(|detail| {
+        let original = self.words_mut().proof.detail().and_then(|detail| {
             proof_action.as_ref()?;
             detail["text"].as_str().map(str::to_owned)
         });
@@ -1180,7 +1152,7 @@ trait WordEditorOps: crate::Host {
         let insert_note = notes::is_insert(id);
         let compact_note =
             insert_note && crate::ui::compact_workspace(f32::from(w.viewport_size().width));
-        if self.word().is_some_and(|t| t.ime.composition.is_some()) {
+        if self.word().is_some_and(|t| t.ime.composing()) {
             self.end_word_input();
         }
         let Some(t) = self.word_mut() else { return };
@@ -1214,9 +1186,13 @@ trait WordEditorOps: crate::Host {
             t.selected_list_marker = None;
         }
         let cancelled_only = id == "edit.undo" && pending.as_ref().is_some_and(|p| p.current(t));
-        let save_after = pending.and_then(|p| p.save);
+        let save_after = pending.and_then(look::Pending::into_save);
         if cancelled_only {
-            if let Some((as_new, export, close)) = save_after
+            if let Some(look::DeferredSave {
+                as_new,
+                export,
+                close,
+            }) = save_after
                 && let Err(error) = self.save_word(as_new, export, close, w, cx)
             {
                 self.error(error, w, cx);
@@ -1333,14 +1309,14 @@ trait WordEditorOps: crate::Host {
         if t.session.rev() != rev {
             t.review_ui.confirm_bulk_changes = None;
             let comments = &t.session.doc.comments;
-            t.review_ui.reply_drafts.retain(|(id, part), _| {
-                comments
-                    .get(id)
-                    .is_some_and(|c| c.part == *part && !c.resolved)
+            t.review_ui.composer.retain(|draft| match draft {
+                crate::state::CommentDraft::Reply((id, part)) => comments
+                    .get(&id)
+                    .is_some_and(|c| c.part == part && !c.resolved),
+                crate::state::CommentDraft::Edit((id, part)) => {
+                    comments.get(&id).is_some_and(|c| c.part == part)
+                }
             });
-            t.review_ui
-                .edit_drafts
-                .retain(|(id, part), _| comments.get(id).is_some_and(|c| c.part == *part));
             t.review_ui
                 .expanded_comments
                 .retain(|id| comments.contains_key(id));
@@ -1365,7 +1341,7 @@ trait WordEditorOps: crate::Host {
             // object's offset. Keep its aspect setting through this geometry edit.
             if let Some((pos, _)) = skaf_docs::object_selection(&t.session)
                 && let Some(inputs) = &mut t.picture.inputs
-                && t.picture.selected.as_ref() == Some(&inputs.pos)
+                && t.picture.inspector.selected() == Some(&inputs.pos)
             {
                 inputs.pos = pos;
             }
@@ -1430,7 +1406,10 @@ trait WordEditorOps: crate::Host {
                 && params["apply"] == "page";
         let layout = t.session.layout();
         let inline_comment = !focus_document
-            && matches!(id, "review.reply" | "review.editComment" | "review.resolveComment");
+            && matches!(
+                id,
+                "review.reply" | "review.editComment" | "review.resolveComment"
+            );
         if !matches!(id, "insert.drawingAt" | "file.properties")
             && !inline_comment
             && !(sidebar_action && matches!(id, "review.ignoreAll" | "review.addToDictionary"))
@@ -1505,7 +1484,11 @@ trait WordEditorOps: crate::Host {
         if let Some(command) = open_find {
             self.dispatch(command, w, cx);
         }
-        if let Some((as_new, export, close)) = save_after
+        if let Some(look::DeferredSave {
+            as_new,
+            export,
+            close,
+        }) = save_after
             && let Err(error) = self.save_word(as_new, export, close, w, cx)
         {
             self.error(error, w, cx);
@@ -1526,9 +1509,9 @@ trait WordEditorOps: crate::Host {
             .words_mut()
             .tabs
             .get_mut(&id)
-            .and_then(|t| t.picture.look.as_mut())
+            .and_then(|t| t.picture.look.pending_mut())
         {
-            pending.save = Some((as_new, export, close));
+            pending.defer_save(as_new, export, close);
             return Ok(());
         }
         let tab = &self.words().tabs[&id];
@@ -1693,7 +1676,7 @@ trait WordEditorLocal: crate::Host {
             let previous = tab.storage.path().map(PathBuf::from);
             tab.storage
                 .save_selected(&path, &tab.session.doc, tab.session.dirty, replacement)?;
-            tab.live = None;
+            tab.live = live::Connection::Detached;
             tab.name = Self::name(&path);
             tab.session.dirty = false;
             tab.session.close_typing();

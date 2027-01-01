@@ -31,13 +31,144 @@ pub use views::WindowView;
 use doc_state::{TypedWord, doc_bib_style};
 use documents::{DOCUMENT_IDS, untitled_name};
 pub(crate) use history::{EditHistory, UndoJoin};
-use ime::InputReport;
-use ime_state::ImeCaretState;
+use ime::{ImeReceipt, InputReport};
+pub(crate) use query::PendingFormatting;
 use snapshot_types::{LayoutSlots, RunSnapshot};
 
 struct AccessibilityResults {
     stamp: (u64, u64),
     values: Vec<Value>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) enum ColumnSelectionState {
+    #[default]
+    Stream,
+    Selected(ColumnBlock),
+    Extending {
+        block: Option<ColumnBlock>,
+    },
+}
+
+impl ColumnSelectionState {
+    pub(crate) fn block(&self) -> Option<&ColumnBlock> {
+        match self {
+            Self::Stream => None,
+            Self::Selected(block) => Some(block),
+            Self::Extending { block } => block.as_ref(),
+        }
+    }
+
+    pub(crate) fn extending(&self) -> bool {
+        matches!(self, Self::Extending { .. })
+    }
+
+    pub(crate) fn replace_block(&mut self, next: Option<ColumnBlock>) -> Option<ColumnBlock> {
+        match self {
+            Self::Extending { block } => std::mem::replace(block, next),
+            _ => match std::mem::replace(self, next.map_or(Self::Stream, Self::Selected)) {
+                Self::Selected(previous) => Some(previous),
+                _ => None,
+            },
+        }
+    }
+
+    pub(crate) fn set_extending(&mut self, extending: bool) {
+        match (extending, self.extending()) {
+            (true, false) => {
+                let block = self.replace_block(None);
+                *self = Self::Extending { block };
+            }
+            (false, true) => {
+                let block = self.replace_block(None);
+                *self = block.map_or(Self::Stream, Self::Selected);
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Session {
+    pub fn column_mode(&self) -> bool {
+        self.column_selection.extending()
+    }
+
+    pub fn clear_rectangular_selection(&mut self) {
+        self.column_selection = ColumnSelectionState::Stream;
+    }
+
+    pub fn clear_column_block(&mut self) {
+        self.column_selection.replace_block(None);
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum EquationExit {
+    #[default]
+    Outside,
+    Continuing,
+    AfterObject,
+}
+
+#[derive(Clone, Default)]
+pub(crate) enum BandPosition {
+    #[default]
+    Body,
+    ReturnToBody(Selection),
+    InSection {
+        index: usize,
+        return_to: Option<Selection>,
+    },
+}
+
+impl BandPosition {
+    pub(crate) fn from_parts(index: Option<usize>, return_to: Option<Selection>) -> Self {
+        match index {
+            Some(index) => Self::InSection { index, return_to },
+            None => return_to.map_or(Self::Body, Self::ReturnToBody),
+        }
+    }
+
+    pub(crate) fn section(&self) -> Option<usize> {
+        match self {
+            Self::InSection { index, .. } => Some(*index),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn return_to(&self) -> Option<&Selection> {
+        match self {
+            Self::Body => None,
+            Self::ReturnToBody(selection) => Some(selection),
+            Self::InSection { return_to, .. } => return_to.as_ref(),
+        }
+    }
+
+    pub(crate) fn take_return(&mut self) -> Option<Selection> {
+        match self {
+            Self::Body => None,
+            Self::InSection { return_to, .. } => return_to.take(),
+            Self::ReturnToBody(_) => match std::mem::take(self) {
+                Self::ReturnToBody(selection) => Some(selection),
+                _ => None,
+            },
+        }
+    }
+
+    pub(crate) fn set_section(&mut self, index: Option<usize>) {
+        *self = Self::from_parts(index, self.take_return());
+    }
+
+    pub(crate) fn set_return(&mut self, selection: Option<Selection>) {
+        *self = Self::from_parts(self.section(), selection);
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct HeaderFooterEditing {
+    pub(crate) position: BandPosition,
+    // An empty provisional part is removed on leaving; filled parts are retained.
+    pub(crate) provisional_parts: Vec<u32>,
 }
 
 /// The session owns one editable document at a time and the shared host state.
@@ -65,22 +196,14 @@ pub struct Session {
     document_id: u64,
     pub(crate) proof_review: crate::cmd::review::proofing::ReviewExceptions,
     /// Formatting to apply when the user next types.
-    pub pending: Option<CharProps>,
-    /// Only use Backspace-carried formatting at this exact caret.
-    pub(crate) pending_at: Option<Pos>,
-    pub column: Option<ColumnBlock>,
-    pub column_mode: bool,
+    formatting: PendingFormatting,
+    pub(crate) column_selection: ColumnSelectionState,
     pub(crate) widened: Option<Widened>,
     pub also_selected: Vec<Pos>,
     pub member: Option<crate::cmd::canvas::CanvasMember>,
     pub goal_x: Option<f32>,
     pub page_hint: usize,
-    /// Provisional header and footer stories until they gain content.
-    pub new_header_parts: Vec<u32>,
-    /// Body selection to recover after leaving a header or footer.
-    pub hf_return: Option<Selection>,
-    /// Section context when the same header or footer is shown on several pages.
-    pub(crate) hf_section: Option<usize>,
+    pub(crate) header_footer: HeaderFooterEditing,
     pub(crate) review_target: Option<crate::cmd::review::ReviewTarget>,
     pub(crate) edit_after: Option<Selection>,
     recent_places: query::RecentPlaces,
@@ -92,7 +215,7 @@ pub struct Session {
     typing: Option<TypedWord>,
     pub(crate) autocap: Option<crate::cmd::tools::AutoCap>,
     pub math: Option<MathEdit>,
-    pub(crate) math_left: bool,
+    pub(crate) equation_exit: EquationExit,
     pub math_latex: bool,
     pub math_normal_text: bool,
     /// Changes when the IME must detach from the former body.
@@ -126,10 +249,7 @@ pub struct Session {
     pub(crate) recovery: Option<crate::recovery::Recovery>,
     pub windows: crate::cmd::view::Windows,
     /// Process-unique revision for equation and opaque caret receipts.
-    ime_state_revision: Option<u64>,
-    ime_state_seen: Option<ImeCaretState>,
-    #[cfg(any(test, feature = "test-support"))]
-    ime_state_exhausted: bool,
+    ime_receipt: ImeReceipt,
     input_report: InputReport,
     ime_origin: bool,
     /// A non-IME edit remains visible until the host acknowledges it.
@@ -207,7 +327,7 @@ impl Session {
         let sections = self.doc.sections();
         let section = page.section.min(sections.len().saturating_sub(1));
         if crate::cmd::page::section_uses_hf_part(&sections, section, part) {
-            self.hf_section = Some(section);
+            self.header_footer.position.set_section(Some(section));
         }
     }
 }

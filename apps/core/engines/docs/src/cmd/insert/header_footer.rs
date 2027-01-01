@@ -99,7 +99,7 @@ impl PageTarget {
 
     fn remember(self, s: &mut Session) {
         s.page_hint = self.index;
-        s.hf_section = Some(self.section.min(s.doc.sections().len().saturating_sub(1)));
+        s.header_footer.position.set_section(Some(self.section.min(s.doc.sections().len().saturating_sub(1))));
     }
 }
 
@@ -295,7 +295,7 @@ pub(super) fn create_hf(s: &mut Session, params: &Value, header: bool) -> CmdRes
         own_story(&mut s.doc, section, side, slot)?
     };
     if added {
-        s.new_header_parts.push(id);
+        s.header_footer.provisional_parts.push(id);
     }
     editing_reply(s, id, true)
 }
@@ -336,7 +336,7 @@ pub(super) fn remove_slot_hf(s: &mut Session, section: usize, header: bool, slot
     }
     assign(&mut s.doc, section, side, slot, replacement);
     if s.story() == StoryRef::part(id) {
-        s.sel = s.hf_return.take().unwrap_or_else(|| Selection::caret(s.doc.start_of(StoryRef::Body)));
+        s.sel = super::BodyReturn::take(s).selection(&s.doc);
     }
     Ok(())
 }
@@ -366,7 +366,7 @@ pub(super) fn new_empty_headers(s: &Session) -> Vec<u32> {
 }
 
 fn new_empty_header_ids(s: &Session) -> impl Iterator<Item = u32> + '_ {
-    s.new_header_parts.iter().copied().filter(|id| {
+    s.header_footer.provisional_parts.iter().copied().filter(|id| {
         let Some(part) = s.doc.parts.get(id) else { return false };
         matches!(part.kind, PartKind::Header | PartKind::Footer)
             && matches!(part.blocks.as_slice(), [block] if block.as_para().is_some_and(|p| p.is_empty() && p.objects.is_empty()))

@@ -1,7 +1,7 @@
 //! Word's font, highlight and paragraph colors share a toolbar gesture and one active palette.
 use super::*;
-use desktop_shell::controls::custom_color::{self, CustomColor};
 use ::ui::{surface::SurfaceExt as _, theme::contrast_ratio};
+use desktop_shell::controls::custom_color::{self, CustomColor};
 use gpui_component::popover::Popover;
 use serde_json::json;
 use skaf_docs::doc::{
@@ -98,9 +98,19 @@ pub(super) enum ColorTool {
 
 struct Picker {
     tool: ColorTool,
-    dragging: bool,
+    gesture: PickerGesture,
     focus: FocusHandle,
     page: Page,
+}
+
+enum PickerGesture {
+    Click,
+    Drag,
+}
+
+enum Hold {
+    Idle,
+    Waiting { _timer: Task<()> },
 }
 
 enum Page {
@@ -116,7 +126,7 @@ pub(super) struct State {
     highlight: Highlight,
     highlight_contrast: bool,
     contrast: bool,
-    hold: Option<Task<()>>,
+    hold: Hold,
     picker: Option<Picker>,
 }
 
@@ -130,8 +140,15 @@ impl State {
     }
 
     pub(super) fn dismiss(&mut self) {
-        self.hold = None;
+        self.cancel_hold();
         self.picker = None;
+    }
+
+    fn cancel_hold(&mut self) -> bool {
+        matches!(
+            std::mem::replace(&mut self.hold, Hold::Idle),
+            Hold::Waiting { .. }
+        )
     }
 
     fn allows(&self, color: Rgb, background: Rgb) -> bool {
@@ -155,7 +172,7 @@ impl Default for State {
             highlight: Highlight::Yellow,
             highlight_contrast: false,
             contrast: false,
-            hold: None,
+            hold: Hold::Idle,
             picker: None,
         }
     }
@@ -187,10 +204,10 @@ trait WordFontColorLocal: crate::Host {
             && !tab.storage.read_only()
             && tab.font_color.open_tool() != Some(tool)
         {
-            tab.font_color.hold = None;
+            tab.font_color.cancel_hold();
             tab.font_color.picker = Some(Picker {
                 tool,
-                dragging: false,
+                gesture: PickerGesture::Click,
                 focus: cx.focus_handle(),
                 page: match tool {
                     ColorTool::Font { .. } | ColorTool::Shading { .. } => Page::Palette,
@@ -411,7 +428,7 @@ impl<Editor: crate::Host> Palette<'_, '_, Editor> {
                 if event.button == MouseButton::Left
                     && let Some(tab) = editor.words_mut().tabs.get_mut(&id)
                 {
-                    tab.font_color.hold = Some(crate::ui::flyout::after_hold(cx, move |e, cx| {
+                    let timer = crate::ui::flyout::after_hold(cx, move |e, cx| {
                         e.show_color_picker(id, kind, cx);
                         if matches!(kind, ColorTool::Shading { .. })
                             && let Some(picker) = e
@@ -421,9 +438,10 @@ impl<Editor: crate::Host> Palette<'_, '_, Editor> {
                                 .and_then(|t| t.font_color.picker.as_mut())
                             && picker.tool == kind
                         {
-                            picker.dragging = true;
+                            picker.gesture = PickerGesture::Drag;
                         }
-                    }));
+                    });
+                    tab.font_color.hold = Hold::Waiting { _timer: timer };
                 }
             }))
             .on_mouse_down(MouseButton::Right, cx.listener(right_click))
@@ -431,9 +449,9 @@ impl<Editor: crate::Host> Palette<'_, '_, Editor> {
                 MouseButton::Left,
                 cx.listener(move |editor, _, _, _| {
                     if let Some(tab) = editor.words_mut().tabs.get_mut(&id) {
-                        tab.font_color.hold = None;
+                        tab.font_color.cancel_hold();
                         if let Some(picker) = &mut tab.font_color.picker {
-                            picker.dragging = false;
+                            picker.gesture = PickerGesture::Click;
                         }
                     }
                 }),
@@ -444,7 +462,7 @@ impl<Editor: crate::Host> Palette<'_, '_, Editor> {
                     // A canceled press has no click to return focus to the document.
                     if editor.active_word() == Some(id)
                         && let Some(tab) = editor.word_mut()
-                        && tab.font_color.hold.take().is_some()
+                        && tab.font_color.cancel_hold()
                     {
                         w.focus(editor.focus(), cx);
                     }
@@ -827,7 +845,7 @@ impl<'a, 'b, Editor: crate::Host> Palette<'a, 'b, Editor> {
                         && editor
                             .word()
                             .and_then(|tab| tab.font_color.picker.as_ref())
-                            .is_some_and(|picker| picker.dragging)
+                            .is_some_and(|picker| matches!(picker.gesture, PickerGesture::Drag))
                     {
                         cx.stop_propagation();
                         editor.choose_color(id, choice, w, cx);
@@ -1162,7 +1180,12 @@ impl<'a, 'b, Editor: crate::Host> Palette<'a, 'b, Editor> {
             body,
             |color| shading || self.tab.font_color.allows(unpack(color), self.background),
             |index, color| {
-                self.swatch(70 + index, "Custom color".into(), unpack(color), &mut selected)
+                self.swatch(
+                    70 + index,
+                    "Custom color".into(),
+                    unpack(color),
+                    &mut selected,
+                )
             },
             self.cx,
         )

@@ -1,6 +1,7 @@
 //! Tracked changes and local threaded comments in the Docs inspector.
 use super::formatting::word_choice_button;
 use super::*;
+use crate::state::CommentDraft;
 use ::ui::surface::{self, SurfaceExt as _};
 use gpui_component::input::Textarea;
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -228,11 +229,7 @@ pub(in crate::word) trait WordInspectorReviewExt: crate::Host {
             return;
         };
         let key = (id, comment.part);
-        tab.review_ui.reply_drafts.clear();
-        tab.review_ui
-            .edit_drafts
-            .retain(|existing, _| existing == &key);
-        let input = tab.review_ui.edit_drafts.entry(key).or_insert_with(|| {
+        let input = tab.review_ui.composer.open(CommentDraft::Edit(key), || {
             let existing = tab.session.doc.plain_text(StoryRef::part(key.1));
             let state = cx.new(|cx| {
                 let mut state = InputState::new(w, cx).placeholder("Edit comment…");
@@ -313,7 +310,7 @@ trait WordInspectorReviewLocal: crate::Host {
             return;
         }
         let Some(tab) = self.word() else { return };
-        let Some(input) = tab.review_ui.reply_drafts.get(&key) else {
+        let Some(input) = tab.review_ui.composer.input(CommentDraft::Reply(key)) else {
             return;
         };
         let text = input.read(cx).value().to_string();
@@ -326,7 +323,7 @@ trait WordInspectorReviewLocal: crate::Host {
         if let Some(tab) = self.word_mut()
             && tab.session.doc.comments.len() > count
         {
-            tab.review_ui.reply_drafts.remove(&key);
+            tab.review_ui.composer.close(CommentDraft::Reply(key));
         }
     }
 
@@ -342,7 +339,7 @@ trait WordInspectorReviewLocal: crate::Host {
             return;
         }
         let Some(tab) = self.word() else { return };
-        let Some(input) = tab.review_ui.edit_drafts.get(&key) else {
+        let Some(input) = tab.review_ui.composer.input(CommentDraft::Edit(key)) else {
             return;
         };
         let text = input.read(cx).value().to_string();
@@ -354,21 +351,19 @@ trait WordInspectorReviewLocal: crate::Host {
         if let Some(tab) = self.word_mut()
             && tab.session.doc.plain_text(StoryRef::part(key.1)) == text
         {
-            tab.review_ui.edit_drafts.remove(&key);
+            tab.review_ui.composer.close(CommentDraft::Edit(key));
         }
     }
 
     fn prune_word_review_drafts(&mut self) {
         let Some(tab) = self.word_mut() else { return };
         let comments = &tab.session.doc.comments;
-        tab.review_ui.reply_drafts.retain(|(id, part), _| {
-            comments
-                .get(id)
-                .is_some_and(|c| c.part == *part && !c.resolved)
+        tab.review_ui.composer.retain(|draft| match draft {
+            CommentDraft::Reply((id, part)) => comments
+                .get(&id)
+                .is_some_and(|c| c.part == part && !c.resolved),
+            CommentDraft::Edit((id, part)) => comments.get(&id).is_some_and(|c| c.part == part),
         });
-        tab.review_ui
-            .edit_drafts
-            .retain(|(id, part), _| comments.get(id).is_some_and(|c| c.part == *part));
         tab.review_ui
             .expanded_comments
             .retain(|id| comments.contains_key(id));
@@ -1409,7 +1404,7 @@ trait WordInspectorReviewLocal: crate::Host {
             return Some(card);
         }
 
-        let draft = tab.review_ui.reply_drafts.get(&key);
+        let draft = tab.review_ui.composer.input(CommentDraft::Reply(key));
         let reply_box = draft.filter(|_| !resolved).map(|input| {
             let focus = input.read(cx).focus_handle(cx);
             ::ui::reveal_focused(
@@ -1452,7 +1447,7 @@ trait WordInspectorReviewLocal: crate::Host {
                                         if this.active_word() == active_doc
                                             && let Some(tab) = this.word_mut()
                                         {
-                                            tab.review_ui.reply_drafts.remove(&key);
+                                            tab.review_ui.composer.close(CommentDraft::Reply(key));
                                             w.focus(this.focus(), cx);
                                             cx.notify();
                                         }
@@ -1491,14 +1486,9 @@ trait WordInspectorReviewLocal: crate::Host {
                                         }
                                         let input = {
                                             let Some(tab) = this.word_mut() else { return };
-                                            tab.review_ui.edit_drafts.clear();
-                                            tab.review_ui
-                                                .reply_drafts
-                                                .retain(|existing, _| existing == &key);
-                                            tab.review_ui
-                                                .reply_drafts
-                                                .entry(key)
-                                                .or_insert_with(|| {
+                                            tab.review_ui.composer.open(
+                                                CommentDraft::Reply(key),
+                                                || {
                                                     let state = cx.new(|cx| {
                                                         InputState::new(w, cx)
                                                             .placeholder("Write a reply…")
@@ -1519,8 +1509,8 @@ trait WordInspectorReviewLocal: crate::Host {
                                                     )
                                                     .detach();
                                                     state
-                                                })
-                                                .clone()
+                                                },
+                                            )
                                         };
                                         w.focus(&input.focus_handle(cx), cx);
                                         cx.notify();
@@ -1640,7 +1630,7 @@ trait WordInspectorReviewLocal: crate::Host {
         let full_body = session.doc.plain_text(StoryRef::part(comment.part));
         let date = format_date(&comment.date);
         let edit_draft = (!read_only)
-            .then(|| tab.review_ui.edit_drafts.get(&key))
+            .then(|| tab.review_ui.composer.input(CommentDraft::Edit(key)))
             .flatten();
 
         let header = row()
@@ -1776,7 +1766,7 @@ trait WordInspectorReviewLocal: crate::Host {
                                         if this.active_word() == active_doc
                                             && let Some(tab) = this.word_mut()
                                         {
-                                            tab.review_ui.edit_drafts.remove(&key);
+                                            tab.review_ui.composer.close(CommentDraft::Edit(key));
                                             w.focus(this.focus(), cx);
                                             cx.notify();
                                         }

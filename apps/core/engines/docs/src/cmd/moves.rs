@@ -75,27 +75,45 @@ fn fresh_name(entries: &[Revision]) -> String {
     format!("move{}", index + 1)
 }
 
+struct MovePair {
+    cut: u32,
+    paste: u32,
+    link: String,
+    destination: Revision,
+}
+
+impl PendingMove {
+    fn match_paste(self, editor: &Session, content: &Fragment) -> Option<MovePair> {
+        if !editor.doc.settings.track_moves || editor.author != self.author || content.is_foreign_radio_copy(editor.document_id()) {
+            return None;
+        }
+        let book = &editor.doc;
+        let paste = u32::try_from(book.revisions.len()).ok()?;
+        let record = book.revisions.get(self.rev as usize)?;
+        if record.kind != RevisionKind::Delete || record.move_name.is_some() || self.text != content.plain_text() || !referenced(book, self.rev) {
+            return None;
+        }
+        let link = fresh_name(&book.revisions);
+        let destination = Revision {
+            kind: RevisionKind::Insert,
+            author: self.author,
+            move_name: Some(link.clone()),
+            timing: From::from((record.timing.local.clone(), record.timing.utc.clone())),
+        };
+        Some(MovePair { cut: self.rev, paste, link, destination })
+    }
+}
+
+impl MovePair {
+    fn publish(self, doc: &mut Document) -> Option<u32> {
+        doc.revisions.get_mut(self.cut as usize)?.move_name = Some(self.link);
+        doc.revisions.push(self.destination);
+        Some(self.paste)
+    }
+}
+
 pub fn take_paste(editor: &mut Session, content: &Fragment) -> Option<u32> {
-    let cut = editor.pending_move.take()?;
-    if !editor.doc.settings.track_moves || editor.author != cut.author || content.is_foreign_radio_copy(editor.document_id()) {
-        return None;
-    }
-    let book = &mut editor.doc;
-    let insert_id = u32::try_from(book.revisions.len()).ok()?;
-    let record = book.revisions.get(cut.rev as usize)?;
-    if record.kind != RevisionKind::Delete || record.move_name.is_some() || cut.text != content.plain_text() || !referenced(book, cut.rev) {
-        return None;
-    }
-    let link = fresh_name(&book.revisions);
-    let destination = Revision {
-        kind: RevisionKind::Insert,
-        author: cut.author,
-        move_name: Some(link.clone()),
-        timing: From::from((record.timing.local.clone(), record.timing.utc.clone())),
-    };
-    book.revisions.get_mut(cut.rev as usize)?.move_name = Some(link);
-    book.revisions.push(destination);
-    Some(insert_id)
+    editor.pending_move.take()?.match_paste(editor, content)?.publish(&mut editor.doc)
 }
 
 pub fn selected_moves(editor: &Session, start: &Pos, stop: &Pos, mark: Option<&Path>) -> (BTreeSet<String>, BTreeSet<u32>) {

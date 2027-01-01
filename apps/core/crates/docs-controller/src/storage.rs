@@ -52,18 +52,85 @@ impl std::error::Error for InvalidSaveExtension {}
 
 #[derive(Default)]
 pub struct Storage {
-    path: Option<PathBuf>,
-    repair_source: Option<PathBuf>,
-    password: Option<io::Password>,
-    password_update: PasswordUpdate,
+    origin: DocumentOrigin,
+    opening_password: OpeningPassword,
     original: Vec<u8>,
-    stamp: Option<io::FileStamp>,
-    overwrite: bool,
-    copy_only: bool,
-    preview_original: Option<Box<Document>>,
-    allow_detached_copy: bool,
+    access: SaveAccess,
     protected: bool,
     needs_word_connection: bool,
+}
+
+#[derive(Default)]
+enum DocumentOrigin {
+    #[default]
+    Untitled,
+    File(SavedFile),
+    Repaired {
+        source: PathBuf,
+        copy: Option<SavedFile>,
+    },
+}
+
+struct SavedFile {
+    path: PathBuf,
+    stamp: Option<io::FileStamp>,
+}
+
+impl DocumentOrigin {
+    fn saved_file(&self) -> Option<&SavedFile> {
+        match self {
+            Self::Untitled => None,
+            Self::File(file) => Some(file),
+            Self::Repaired { copy, .. } => copy.as_ref(),
+        }
+    }
+
+    fn repair_source(&self) -> Option<&Path> {
+        match self {
+            Self::Repaired { source, .. } => Some(source),
+            Self::Untitled | Self::File(_) => None,
+        }
+    }
+
+    fn bind(&mut self, path: &Path) {
+        let file = SavedFile {
+            path: path.to_owned(),
+            stamp: io::file_stamp(path),
+        };
+        match self {
+            Self::Repaired { copy, .. } => *copy = Some(file),
+            Self::Untitled | Self::File(_) => *self = Self::File(file),
+        }
+    }
+}
+
+#[derive(Default)]
+enum SaveAccess {
+    #[default]
+    SaveAs,
+    Overwrite,
+    CopyOnly(PreviewSource),
+}
+
+enum PreviewSource {
+    Unavailable,
+    ReadOnly(Box<Document>),
+    Detachable(Box<Document>),
+}
+
+impl PreviewSource {
+    fn original(&self) -> Option<&Document> {
+        match self {
+            Self::Unavailable => None,
+            Self::ReadOnly(original) | Self::Detachable(original) => Some(original),
+        }
+    }
+}
+
+#[derive(Default)]
+struct OpeningPassword {
+    saved: Option<io::Password>,
+    update: PasswordUpdate,
 }
 
 #[derive(Default)]
@@ -72,6 +139,24 @@ enum PasswordUpdate {
     Keep,
     Set(io::Password),
     Remove,
+}
+
+impl OpeningPassword {
+    fn effective(&self) -> Option<&io::Password> {
+        match &self.update {
+            PasswordUpdate::Keep => self.saved.as_ref(),
+            PasswordUpdate::Set(password) => Some(password),
+            PasswordUpdate::Remove => None,
+        }
+    }
+
+    fn published(&mut self) {
+        match std::mem::take(&mut self.update) {
+            PasswordUpdate::Keep => {}
+            PasswordUpdate::Set(password) => self.saved = Some(password),
+            PasswordUpdate::Remove => self.saved = None,
+        }
+    }
 }
 
 pub enum WordOpen {
@@ -118,7 +203,10 @@ impl WordRepair {
     pub fn into_copy(self) -> (Storage, Document) {
         let doc = Arc::unwrap_or_clone(self.document);
         let storage = Storage {
-            repair_source: Some(self.source),
+            origin: DocumentOrigin::Repaired {
+                source: self.source,
+                copy: None,
+            },
             needs_word_connection: crate::mail::needs_word_connection(&doc),
             ..Storage::default()
         };
@@ -337,7 +425,7 @@ impl SaveReplacement {
         let can_replace = match ext.as_str() {
             "docx" | "dotx" => {
                 Storage::import(path, &ext, &replacement.bytes, ImportMode::Open, None)
-                    .is_ok_and(|(storage, _)| !storage.copy_only)
+                    .is_ok_and(|(storage, _)| !storage.read_only())
             }
             "pdf" => replacement.bytes.starts_with(b"%PDF-"),
             _ => false,
@@ -403,10 +491,23 @@ fn replace_file(path: &Path, bytes: &[u8], check: impl FnOnce() -> Result<()>) -
     Ok(())
 }
 
-fn publish_selected(path: &Path, bytes: &[u8], expected: Option<SaveReplacement>) -> Result<()> {
-    match expected {
-        Some(expected) => expected.publish(path, bytes),
-        None => new_file(path, bytes),
+enum SaveDestination<'a> {
+    New,
+    Source(&'a Storage),
+    ConfirmedReplacement(SaveReplacement),
+}
+
+impl SaveDestination<'_> {
+    fn selected(expected: Option<SaveReplacement>) -> Self {
+        expected.map_or(Self::New, Self::ConfirmedReplacement)
+    }
+
+    fn publish(self, path: &Path, bytes: &[u8]) -> Result<()> {
+        match self {
+            Self::New => new_file(path, bytes),
+            Self::Source(storage) => replace_file(path, bytes, || storage.check_source(path)),
+            Self::ConfirmedReplacement(expected) => expected.publish(path, bytes),
+        }
     }
 }
 
@@ -446,8 +547,13 @@ impl Storage {
             Self::open_source(path, &bytes, Some(&password))?
         };
         storage.original = bytes;
-        storage.password = Some(password);
-        storage.allow_detached_copy = false;
+        storage.opening_password.saved = Some(password);
+        if let SaveAccess::CopyOnly(source) = &mut storage.access {
+            *source = match std::mem::replace(source, PreviewSource::Unavailable) {
+                PreviewSource::Detachable(original) => PreviewSource::ReadOnly(original),
+                original => original,
+            };
+        }
         Ok((storage, doc))
     }
 
@@ -478,8 +584,8 @@ impl Storage {
     ) -> Result<(Self, Document)> {
         let ext = extension(path);
         let (mut storage, doc) = Self::import(path, &ext, bytes, ImportMode::Open, password)?;
-        storage.overwrite = ext == "docx"
-            && !storage.copy_only
+        let can_overwrite = ext == "docx"
+            && !storage.read_only()
             && crate::charts::for_write(std::borrow::Cow::Borrowed(&doc))
                 .and_then(|d| {
                     let raw = io::save_bytes(name(path)?, &d).map_err(anyhow::Error::msg)?;
@@ -500,8 +606,10 @@ impl Storage {
                     same_parts(bytes, &crate::watermark::for_word(&prepared, raw)?)
                 })
                 .unwrap_or(false);
-        storage.path = Some(path.into());
-        storage.stamp = io::file_stamp(path);
+        if can_overwrite {
+            storage.access = SaveAccess::Overwrite;
+        }
+        storage.origin.bind(path);
         Ok((storage, doc))
     }
 
@@ -578,19 +686,23 @@ impl Storage {
             return Ok((Self::default(), doc));
         }
         let copy_only = copy_preview || protected || sensitive || matches!(ext, "docm" | "dotm");
+        let access = if !copy_only {
+            SaveAccess::SaveAs
+        } else if !matches!(mode, ImportMode::Open) {
+            SaveAccess::CopyOnly(PreviewSource::Unavailable)
+        } else {
+            let original = Box::new(doc.clone());
+            if package(ext) && !protected && !copy_preview && bytes.starts_with(b"PK\x03\x04") {
+                SaveAccess::CopyOnly(PreviewSource::Detachable(original))
+            } else {
+                SaveAccess::CopyOnly(PreviewSource::ReadOnly(original))
+            }
+        };
         Ok((
             Self {
-                copy_only,
+                access,
                 protected,
                 needs_word_connection: !copy_only && crate::mail::needs_word_connection(&doc),
-                allow_detached_copy: copy_only
-                    && package(ext)
-                    && !protected
-                    && !copy_preview
-                    && matches!(mode, ImportMode::Open)
-                    && bytes.starts_with(b"PK\x03\x04"),
-                preview_original: (copy_only && matches!(mode, ImportMode::Open))
-                    .then(|| Box::new(doc.clone())),
                 ..Self::default()
             },
             doc,
@@ -598,7 +710,7 @@ impl Storage {
     }
 
     pub fn path(&self) -> Option<&Path> {
-        self.path.as_deref()
+        self.origin.saved_file().map(|file| file.path.as_path())
     }
 
     pub fn is_source(&self, path: &Path) -> bool {
@@ -606,7 +718,7 @@ impl Storage {
     }
 
     pub fn read_only(&self) -> bool {
-        self.copy_only
+        matches!(self.access, SaveAccess::CopyOnly(_))
     }
 
     pub fn is_encrypted(&self) -> bool {
@@ -614,33 +726,32 @@ impl Storage {
     }
 
     fn open_password(&self) -> Option<&io::Password> {
-        match &self.password_update {
-            PasswordUpdate::Keep => self.password.as_ref(),
-            PasswordUpdate::Set(password) => Some(password),
-            PasswordUpdate::Remove => None,
-        }
+        self.opening_password.effective()
     }
 
     pub fn password_pending(&self) -> bool {
-        !matches!(self.password_update, PasswordUpdate::Keep)
+        !matches!(self.opening_password.update, PasswordUpdate::Keep)
     }
 
     pub fn can_start_live_editing(&self) -> bool {
-        !self.read_only() && self.password.is_none() && !self.is_encrypted()
+        !self.read_only() && self.opening_password.saved.is_none() && !self.is_encrypted()
     }
 
     pub fn recovery_snapshot(&self, doc: &Document) -> Option<WordRecovery> {
         (!self.read_only()).then(|| WordRecovery {
             document: doc.clone(),
             // A pending removal must not publish plaintext before an explicit save.
-            password: self.open_password().or(self.password.as_ref()).cloned(),
+            password: self
+                .open_password()
+                .or(self.opening_password.saved.as_ref())
+                .cloned(),
         })
     }
 
     pub fn set_open_password(&mut self, password: io::Password) -> Result<()> {
         ensure!(!self.read_only(), "This document is read-only.");
         docx::check_password(password.as_str())?;
-        self.password_update = PasswordUpdate::Set(password);
+        self.opening_password.update = PasswordUpdate::Set(password);
         Ok(())
     }
 
@@ -650,22 +761,25 @@ impl Storage {
             self.is_encrypted(),
             "This document has no opening password."
         );
-        self.password_update = PasswordUpdate::Remove;
+        self.opening_password.update = PasswordUpdate::Remove;
         Ok(())
     }
 
     /// A fully imported, unrestricted Office package may seed a separate tab.
     /// The saved snapshot has no edits or transient selection from the viewer.
     pub fn editable_source(&self) -> Option<&Document> {
-        if self.allow_detached_copy {
-            self.preview_original.as_deref()
-        } else {
-            None
+        match &self.access {
+            SaveAccess::CopyOnly(PreviewSource::Detachable(original)) => Some(original),
+            _ => None,
         }
     }
 
     pub fn can_overwrite(&self) -> bool {
-        self.overwrite && self.stamp.is_some()
+        matches!(self.access, SaveAccess::Overwrite)
+            && self
+                .origin
+                .saved_file()
+                .is_some_and(|file| file.stamp.is_some())
     }
 
     pub fn suggested_name(&self) -> String {
@@ -676,7 +790,7 @@ impl Storage {
         };
         let ext = extension(path);
         let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-        let target = if self.copy_only || (!self.is_encrypted() && package(&ext)) {
+        let target = if self.read_only() || (!self.is_encrypted() && package(&ext)) {
             ext.as_str()
         } else {
             "docx"
@@ -685,15 +799,16 @@ impl Storage {
     }
 
     pub fn repaired_copy_name(&self) -> Option<String> {
-        let source = self.repair_source.as_deref()?;
+        let source = self.origin.repair_source()?;
         let stem = source.file_stem().unwrap_or_default().to_string_lossy();
         Some(format!("{stem} (repaired).docx"))
     }
 
     fn check_source(&self, path: &Path) -> Result<()> {
+        let stamp = self.origin.saved_file().and_then(|file| file.stamp);
         ensure!(
-            self.stamp.is_some()
-                && self.stamp == io::file_stamp(path)
+            stamp.is_some()
+                && stamp == io::file_stamp(path)
                 && io::read_regular_file_within(path, self.original.len() as u64).as_deref()
                     == Some(self.original.as_slice()),
             "The source changed on disk. Choose Save As."
@@ -741,8 +856,8 @@ impl Storage {
     ) -> Result<()> {
         ensure!(
             !self
-                .repair_source
-                .as_deref()
+                .origin
+                .repair_source()
                 .is_some_and(|source| same_path(source, path)),
             "Choose a separate file for the repaired copy."
         );
@@ -754,13 +869,11 @@ impl Storage {
         let raw_copy = !dirty
             && !self.password_pending()
             && !upgrade_connection
-            && self.path.is_some()
+            && self.path().is_some()
             && source_ext == ext;
-        if raw_copy {
+        if raw_copy && let SaveAccess::CopyOnly(source) = &self.access {
             ensure!(
-                self.preview_original
-                    .as_deref()
-                    .is_none_or(|original| original == doc),
+                source.original().is_none_or(|original| original == doc),
                 "The document has changed. Only an unchanged copy of this Word package can be saved."
             );
         }
@@ -773,7 +886,7 @@ impl Storage {
             InvalidSaveExtension("Choose .docx to keep the opening password.")
         );
         ensure!(
-            raw_copy || !self.copy_only,
+            raw_copy || !self.read_only(),
             "Only an unchanged copy of this Word package can be saved."
         );
         ensure!(
@@ -825,27 +938,25 @@ impl Storage {
         };
         // Commit the exact validated bytes. Re-serializing here could change
         // timestamps or generated part IDs after we checked the package.
-        if same {
-            replace_file(path, &candidate, || self.check_source(path))?;
+        let destination = if same {
+            SaveDestination::Source(self)
         } else {
-            publish_selected(path, &candidate, replacement)?;
-        }
-        self.overwrite = if raw_copy {
-            self.overwrite
-        } else {
-            ext == "docx"
+            SaveDestination::selected(replacement)
         };
-        self.path = Some(path.into());
+        destination.publish(path, &candidate)?;
+        if !raw_copy {
+            self.access = if ext == "docx" {
+                SaveAccess::Overwrite
+            } else {
+                SaveAccess::SaveAs
+            };
+        }
         if let std::borrow::Cow::Owned(bytes) = candidate {
             self.original = bytes;
         }
-        match std::mem::take(&mut self.password_update) {
-            PasswordUpdate::Keep => {}
-            PasswordUpdate::Set(password) => self.password = Some(password),
-            PasswordUpdate::Remove => self.password = None,
-        }
+        self.opening_password.published();
         self.needs_word_connection = false;
-        self.stamp = io::file_stamp(path);
+        self.origin.bind(path);
         Ok(())
     }
 
@@ -887,7 +998,7 @@ impl Storage {
             InvalidSaveExtension("Choose a PDF filename.")
         );
         ensure!(!self.is_source(path), "Choose a separate PDF destination.");
-        publish_selected(path, &self.pdf_bytes(doc)?, replacement)
+        SaveDestination::selected(replacement).publish(path, &self.pdf_bytes(doc)?)
     }
 
     /// Render for both standalone export and the desktop Combine workspace.

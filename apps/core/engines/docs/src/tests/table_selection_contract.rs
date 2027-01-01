@@ -177,7 +177,7 @@ fn a_linear_range_cuts_the_exact_fragments_from_different_cells() {
         let anchor = cell_pos(&[0], 0, 1, 1);
         let focus = cell_pos(&[0], 1, 1, 3);
         edit.sel = crate::Selection::new(anchor, focus);
-        edit.column = None;
+        edit.clear_column_block();
         act(&mut edit, cut);
         assert_eq!(contents(tables(&edit).next().unwrap(), false), ["Ash", "E", "", "", "k", "Birch", "Palm", "Cedar", "Yew"]);
         act(&mut edit, "caret.docEnd");

@@ -9,13 +9,69 @@ pub(super) struct Live {
     _worker: Task<()>,
 }
 
+#[derive(Default)]
+pub(super) enum Connection {
+    #[default]
+    Detached,
+    Choosing(LiveFolderRequest),
+    Syncing(Live),
+}
+
+impl Connection {
+    pub(super) fn current(&self) -> Option<&Live> {
+        match self {
+            Self::Detached | Self::Choosing(_) => None,
+            Self::Syncing(live) => Some(live),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum LiveFolderMode {
+    Create,
+    Join,
+}
+
+pub(super) struct LiveFolderRequest {
+    identity: Rc<()>,
+    revision: (u64, u64),
+    mode: LiveFolderMode,
+}
+
+impl Connection {
+    fn take_folder_request(&mut self, identity: &Rc<()>) -> Option<LiveFolderRequest> {
+        if !matches!(self, Self::Choosing(request) if Rc::ptr_eq(&request.identity, identity)) {
+            return None;
+        }
+        match std::mem::take(self) {
+            Self::Choosing(request) => Some(request),
+            _ => None,
+        }
+    }
+}
+
+enum SyncCycle {
+    Paused,
+    Ready { revision: u64, request: SyncRequest },
+}
+
+enum SyncRequest {
+    Poll,
+    Publish(WordDocument),
+}
+
+enum SyncProgress {
+    Acknowledged(u64),
+    Stopped,
+}
+
 pub(in crate::word) trait WordLiveExt: crate::Host {
     fn choose_live(&mut self, create: bool, w: &mut Window, cx: &mut Context<Self>) {
         let Some(source) = self.active_word() else {
             return;
         };
         let Some(tab) = self.word() else { return };
-        if tab.live.is_some() || (create && !tab.storage.can_start_live_editing()) {
+        if !matches!(tab.live, Connection::Detached) || (create && !tab.storage.can_start_live_editing()) {
             return;
         }
         let revision = (tab.session.rev(), tab.session.password_rev());
@@ -43,17 +99,35 @@ pub(in crate::word) trait WordLiveExt: crate::Host {
                     .map(|v| v.and_then(|paths| paths.into_iter().next()))
             })
         };
+        let Some(tab) = self.word_mut() else { return };
+        let identity = Rc::new(());
+        let mode = if create {
+            LiveFolderMode::Create
+        } else {
+            LiveFolderMode::Join
+        };
+        tab.live = Connection::Choosing(LiveFolderRequest {
+            identity: identity.clone(),
+            revision,
+            mode,
+        });
         cx.spawn_in(w, async move |this, cx| {
             let answer = answer.await;
             let _ = cx.update(|w, cx| {
                 this.update(cx, |this, cx| {
+                    let Some(request) = this
+                        .words_mut()
+                        .tabs
+                        .get_mut(&source)
+                        .and_then(|tab| tab.live.take_folder_request(&identity))
+                    else {
+                        return;
+                    };
                     if this.active_word() != Some(source) {
                         return;
                     }
                     let Some(tab) = this.word() else { return };
-                    if (tab.session.rev(), tab.session.password_rev()) != revision
-                        || tab.live.is_some()
-                    {
+                    if (tab.session.rev(), tab.session.password_rev()) != request.revision {
                         this.message("The document changed. Choose the live folder again.", cx);
                         return;
                     }
@@ -61,13 +135,14 @@ pub(in crate::word) trait WordLiveExt: crate::Host {
                         let Some(mut path) = path else {
                             return Ok(None);
                         };
-                        if create && path.extension().is_none() {
-                            path.set_extension("skaflive");
-                        }
-                        if create {
-                            Peer::create(&path, &tab.session.doc).map(Some)
-                        } else {
-                            Peer::join(&path).map(Some)
+                        match request.mode {
+                            LiveFolderMode::Create => {
+                                if path.extension().is_none() {
+                                    path.set_extension("skaflive");
+                                }
+                                Peer::create(&path, &tab.session.doc).map(Some)
+                            }
+                            LiveFolderMode::Join => Peer::join(&path).map(Some),
                         }
                     });
                     match result {
@@ -94,7 +169,7 @@ trait WordLiveLocal: crate::Host {
         let folder = peer.folder().to_owned();
         if let Some(id) = self.words().tabs.iter().find_map(|(id, tab)| {
             tab.live
-                .as_ref()
+                .current()
                 .filter(|l| l.folder == folder)
                 .map(|_| *id)
         }) {
@@ -115,26 +190,34 @@ trait WordLiveLocal: crate::Host {
                     .await;
                 let Ok(Ok(snapshot)) = cx.update(|_, cx| {
                     this.update(cx, |editor, _| {
-                        let tab = editor.words().tabs.get(&id)?;
-                        if tab.live.is_none()
-                            || tab.ime.composition.is_some()
+                        let Some(tab) = editor.words().tabs.get(&id) else {
+                            return SyncCycle::Paused;
+                        };
+                        if tab.live.current().is_none()
+                            || tab.ime.composing()
                             || editor.has_dialog()
                         {
-                            return None;
+                            return SyncCycle::Paused;
                         }
-                        let rev = tab.session.rev();
-                        let doc = (rev != synced_rev).then(|| tab.session.doc.clone());
-                        Some((rev, doc))
+                        let revision = tab.session.rev();
+                        let request = if revision == synced_rev {
+                            SyncRequest::Poll
+                        } else {
+                            SyncRequest::Publish(tab.session.doc.clone())
+                        };
+                        SyncCycle::Ready { revision, request }
                     })
                 }) else {
                     break;
                 };
-                let Some((rev, doc)) = snapshot else { continue };
+                let SyncCycle::Ready { revision, request } = snapshot else {
+                    continue;
+                };
                 let (next, result) = cx
                     .background_spawn(async move {
-                        let result = match doc {
-                            Some(doc) => peer.sync(&doc),
-                            None => peer.poll(),
+                        let result = match request {
+                            SyncRequest::Publish(doc) => peer.sync(&doc),
+                            SyncRequest::Poll => peer.poll(),
                         };
                         (peer, result)
                     })
@@ -146,19 +229,9 @@ trait WordLiveLocal: crate::Host {
                 }) {
                     continue;
                 }
-                let Ok(Ok(Some(next_rev))) = cx.update(|w, cx| {
+                let Ok(Ok(SyncProgress::Acknowledged(next_rev))) = cx.update(|w, cx| {
                     this.update(cx, |editor, cx| {
-                        let remote = matches!(result, Ok(Some(_)));
-                        if !editor.apply_live_result(id, rev, result, w, cx) {
-                            return None;
-                        }
-                        // A read-only poll or a local save acknowledges the
-                        // captured revision. Installing a remote copy creates a new one.
-                        if remote {
-                            editor.words().tabs.get(&id).map(|tab| tab.session.rev())
-                        } else {
-                            Some(rev)
-                        }
+                        editor.apply_live_result(id, revision, result, w, cx)
                     })
                 }) else {
                     break;
@@ -169,7 +242,7 @@ trait WordLiveLocal: crate::Host {
         if let Some(tab) = self.word_mut() {
             tab.name = Self::name(&folder.with_extension("docx"));
             tab.panel = DocsPanel::Live;
-            tab.live = Some(Live {
+            tab.live = Connection::Syncing(Live {
                 folder,
                 _worker: worker,
             });
@@ -189,20 +262,21 @@ trait WordLiveLocal: crate::Host {
         result: Result<Option<WordDocument>>,
         w: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) -> SyncProgress {
         let Some(tab) = self.words_mut().tabs.get_mut(&id) else {
-            return false;
+            return SyncProgress::Stopped;
         };
-        if tab.live.is_none() {
-            return false;
+        if tab.live.current().is_none() {
+            return SyncProgress::Stopped;
         }
-        let current = tab.session.rev() == rev && tab.ime.composition.is_none();
+        let current = tab.session.rev() == rev && !tab.ime.composing();
         match result {
             Ok(None) => {
                 if current && tab.session.dirty {
                     tab.session.dirty = false;
                     cx.notify();
                 }
+                SyncProgress::Acknowledged(rev)
             }
             Ok(Some(remote)) if current => {
                 let sel = tab.session.sel.clone();
@@ -223,27 +297,51 @@ trait WordLiveLocal: crate::Host {
                 tab.word_count = None;
                 tab.rasters.retain(0..0, cx);
                 tab.clear_thumbnails(cx);
+                let revision = tab.session.rev();
                 if self.active_word() == Some(id) {
                     w.notify_text_input_changed(self.focus());
                 }
                 self.sync_word_proof(cx);
                 cx.notify();
+                SyncProgress::Acknowledged(revision)
             }
             other => {
                 let reason = other
                     .err()
                     .unwrap_or_else(|| anyhow!("An edit arrived while you were typing."));
-                tab.live = None;
+                tab.live = Connection::Detached;
                 tab.session.dirty = true;
                 let warning = format!(
                     "Live editing stopped for {}. {reason} Save a copy before rejoining.",
                     tab.name
                 );
                 self.message(warning, cx);
-                return false;
+                SyncProgress::Stopped
             }
         }
-        true
     }
 }
 impl<T: crate::Host> WordLiveLocal for T {}
+
+#[cfg(test)]
+mod folder_request_tests {
+    use super::{Connection, LiveFolderMode, LiveFolderRequest};
+    use std::rc::Rc;
+
+    #[test]
+    fn only_the_owned_live_folder_request_completes() {
+        let old = Rc::new(());
+        let current = Rc::new(());
+        let mut connection = Connection::Choosing(LiveFolderRequest {
+            identity: current.clone(),
+            revision: (3, 2),
+            mode: LiveFolderMode::Join,
+        });
+        assert!(connection.take_folder_request(&old).is_none());
+        let request = connection.take_folder_request(&current).unwrap();
+        assert!(matches!(request.mode, LiveFolderMode::Join));
+        assert_eq!(request.revision, (3, 2));
+        assert!(matches!(connection, Connection::Detached));
+        assert!(connection.take_folder_request(&current).is_none());
+    }
+}

@@ -180,13 +180,11 @@ fn builder<'a>(geometry: &'a SectionProps, format: NumFormat, wrap: &'a EarlyFlo
         seps: NoteSeps::default(),
         mark_floor: None,
         prev: None,
-        after_break_mark: false,
+        breaks: Default::default(),
         prev_at_top: false,
         joint: None,
-        next_starts_page: false,
         line_no: 0,
         para_end: None,
-        col_break_page: None,
         page_items_start: 0,
         block_marks: Vec::new(),
         page_valign: PageVAlign::Top,
@@ -389,8 +387,7 @@ impl Traversal {
         }
         self.prev_rotation = section.rotation;
         page.foot_top = ordinary.foot;
-        page.col_break_page = None;
-        page.next_starts_page = !mode.continuous() && section.following.is_some_and(|kind| kind != SectionStart::Continuous);
+        page.breaks.open_section(!mode.continuous() && section.following.is_some_and(|kind| kind != SectionStart::Continuous));
         ordinary
     }
 

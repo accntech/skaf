@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -380,13 +381,40 @@ pub fn refresh(editor: &mut Session) {
     update_merge_fields(editor, true);
 }
 
+enum MergeProjection<'a> {
+    Template,
+    Preview { merge: &'a MergeState, recipients: OnceCell<Recipients<'a>> },
+}
+
+impl<'a> MergeProjection<'a> {
+    fn for_state(merge: &'a MergeState) -> Self {
+        if merge.preview && !merge.rows.is_empty() { Self::Preview { merge, recipients: OnceCell::new() } } else { Self::Template }
+    }
+
+    fn show(&self, field: MergeField<'_>, row: &mut usize) -> String {
+        match self {
+            Self::Template => field.placeholder(),
+            Self::Preview { merge, recipients } => {
+                let data = recipients.get_or_init(|| Recipients::new(merge));
+                match field.for_record(data, *row) {
+                    Action::Text(text) => text,
+                    Action::Advance => {
+                        *row = row.saturating_add(1).min(data.rows.len());
+                        String::new()
+                    }
+                    Action::Omit => String::new(),
+                }
+            }
+        }
+    }
+}
+
 fn update_merge_fields(s: &mut Session, may_write: bool) {
     if !may_write {
         return;
     }
     let stories: Vec<_> = merge_stories(&s.doc).collect();
-    let preview = s.merge.preview && !s.merge.rows.is_empty();
-    let mut recipients = None;
+    let projection = MergeProjection::for_state(&s.merge);
     let mut paths = Vec::new();
     let mut changes = Vec::new();
     for story in stories {
@@ -400,19 +428,7 @@ fn update_merge_fields(s: &mut Session, may_write: bool) {
             let Some(paragraph) = s.doc.para(story, &path) else { continue };
             changes.extend(paragraph.objects.iter().enumerate().filter_map(|(index, object)| {
                 let field = object_field(object)?;
-                let value = if preview {
-                    let data = recipients.get_or_insert_with(|| Recipients::new(&s.merge));
-                    match field.for_record(data, row) {
-                        Action::Text(text) => text,
-                        Action::Advance => {
-                            row = row.saturating_add(1).min(data.rows.len());
-                            String::new()
-                        }
-                        Action::Omit => String::new(),
-                    }
-                } else {
-                    field.placeholder()
-                };
+                let value = projection.show(field, &mut row);
                 matches!(object, InlineObject::Field { result, .. } if *result != value).then_some((index, value))
             }));
             if !changes.is_empty()

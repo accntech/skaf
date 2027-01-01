@@ -30,6 +30,22 @@ struct Context<'a> {
     para: Option<Arc<ParaProps>>,
 }
 
+struct BlockCursor<'a> {
+    context: Context<'a>,
+    next: usize,
+}
+
+impl<'a> BlockCursor<'a> {
+    fn start(context: Context<'a>) -> Self {
+        Self { context, next: 0 }
+    }
+}
+
+enum TraversalFrame<'a> {
+    Blocks(BlockCursor<'a>),
+    Table { cells: Box<dyn Iterator<Item = Context<'a>> + 'a>, resume: BlockCursor<'a> },
+}
+
 impl Profile {
     pub fn read(doc: &Document, opts: &LayoutOptions, mode: Mode) -> Self {
         let forced_break = mode == Mode::Baseline
@@ -64,22 +80,21 @@ impl Profile {
     // Keep only the parent iterator at each nesting level, even for very wide tables.
     fn story<'a>(&mut self, doc: &Document, opts: &LayoutOptions, mode: Mode, story: StoryRef, root: Context<'a>) {
         let keyed = mode == Mode::Baseline;
-        let mut cells: Vec<Box<dyn Iterator<Item = Context<'a>> + 'a>> = vec![Box::new(std::iter::once(root))];
-        let mut parents = Vec::new();
-        let mut pending = None;
-        while let Some(source) = cells.last_mut() {
-            let (mut ctx, from) = if let Some(next) = pending.take() {
-                next
-            } else if let Some(next) = source.next() {
-                (next, 0)
-            } else {
-                cells.pop();
-                pending = parents.pop();
-                continue;
+        let mut stack = vec![TraversalFrame::Blocks(BlockCursor::start(root))];
+        while let Some(frame) = stack.pop() {
+            let BlockCursor { context: mut ctx, next } = match frame {
+                TraversalFrame::Blocks(cursor) => cursor,
+                TraversalFrame::Table { mut cells, resume } => match cells.next() {
+                    Some(cell) => {
+                        stack.push(TraversalFrame::Table { cells, resume });
+                        BlockCursor::start(cell)
+                    }
+                    None => resume,
+                },
             };
             let length = ctx.prefix.len();
             let blocks = ctx.blocks;
-            for (index, item) in blocks.iter().enumerate().skip(from) {
+            for (index, item) in blocks.iter().enumerate().skip(next) {
                 if keyed {
                     ctx.prefix.truncate(length);
                     let _ = write!(ctx.prefix, "/{index}");
@@ -94,7 +109,7 @@ impl Profile {
                 let width = grid.cols();
                 let path = ctx.prefix.clone();
                 ctx.prefix.truncate(length);
-                parents.push((ctx, index + 1));
+                let resume = BlockCursor { context: ctx, next: index + 1 };
                 let positions = grid.rows.iter().enumerate().flat_map(|(row, line)| {
                     line.cells.iter().enumerate().scan(line.first_grid(), move |column, (c, cell)| {
                         let left = *column;
@@ -102,7 +117,7 @@ impl Profile {
                         Some((row, c, left, cell))
                     })
                 });
-                cells.push(Box::new(positions.map(move |(row, c, left, cell)| {
+                let cells = Box::new(positions.map(move |(row, c, left, cell)| {
                     let mut text = CharProps::default();
                     if let Some(theme) = &style {
                         let band = (theme.parts.band_size.unwrap_or_default(), theme.parts.col_band_size.unwrap_or_default());
@@ -114,7 +129,8 @@ impl Profile {
                     }
                     let prefix = if keyed { format!("{path}/tbl/r{row}/c{c}") } else { String::new() };
                     Context { blocks: &cell.blocks, prefix, text: Some(text), para: paragraph.clone() }
-                })));
+                }));
+                stack.push(TraversalFrame::Table { cells, resume });
                 break;
             }
         }

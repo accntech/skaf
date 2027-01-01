@@ -293,7 +293,7 @@ fn insert(s: &mut Session, params: &Value) -> CmdResult {
     s.page_hint = p.page;
     s.sel = match text_story {
         Some(id) => {
-            s.pending = None;
+            s.clear_pending_formatting();
             Selection::caret(s.doc.start_of(StoryRef::part(id)))
         }
         None => Selection::new(at.clone(), end),
@@ -453,7 +453,7 @@ fn enter_text(s: &mut Session, _: &Value) -> CmdResult {
     };
     let story = text_story(s, id);
     s.math = None;
-    s.pending = None;
+    s.clear_pending_formatting();
     s.sel = Selection::caret(s.doc.end_of(story));
     Ok(json!({"pos": pos_json(&at), "story": id}))
 }
@@ -489,7 +489,7 @@ fn edit_text(s: &mut Session, params: &Value) -> CmdResult {
     };
     let story = text_story(s, id);
     s.math = None;
-    s.pending = None;
+    s.clear_pending_formatting();
     s.sel = Selection::caret(s.doc.end_of(story));
     if !text.is_empty() {
         type_text(s, text)?;

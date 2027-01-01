@@ -29,7 +29,7 @@ pub(crate) fn backspace_cells(s: &mut Session) -> Option<CmdResult> {
     {
         repair_deleted_text_boxes(s, &anchors);
     }
-    s.column = None;
+    s.clear_column_block();
     Some(result)
 }
 
@@ -48,7 +48,7 @@ pub(in crate::cmd) fn clear_range_cells(s: &mut Session, range: &CellRange) -> R
             s.doc.delete_range(start, end)?;
         }
     }
-    s.column = None;
+    s.clear_column_block();
     if let Some((first, _)) = spans.first() {
         s.sel = Selection::caret(s.doc.clamp(first));
     }
@@ -99,10 +99,9 @@ fn clear_selected(s: &mut Session, depth: usize, spans: &[(Pos, Pos)]) -> CmdRes
     }
     let caret = spans.first().map_or_else(|| s.sel.drag.end.clone(), |(first, _)| s.doc.clamp(&first_block(first)));
     s.sel = Selection::caret(caret);
-    s.column = None;
-    s.column_mode = false;
+    s.clear_rectangular_selection();
     s.goal_x = None;
-    s.pending = None;
+    s.clear_pending_formatting();
     controls::restore_placeholder(s)?;
     sel_result(s)
 }

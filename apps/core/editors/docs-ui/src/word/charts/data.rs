@@ -134,6 +134,15 @@ enum EditGrid {
     UseRowNumbers,
 }
 
+enum PreviewState {
+    Clean,
+    NeedsRender,
+    Ready {
+        base: std::sync::Weak<skaf_docs::layout::DocLayout>,
+        frame: Rc<WordPreview>,
+    },
+}
+
 pub struct DataEditor {
     pub(super) target: ChartTarget,
     linked: bool,
@@ -144,11 +153,7 @@ pub struct DataEditor {
     inputs: Vec<(Cell, Entity<InputState>)>,
     error: Option<Cell>,
     pub dialog: ::ui::dialog::Draggable,
-    preview: Option<(
-        std::sync::Weak<skaf_docs::layout::DocLayout>,
-        Rc<WordPreview>,
-    )>,
-    dirty: bool,
+    preview: PreviewState,
 }
 
 impl DataEditor {
@@ -183,8 +188,7 @@ impl DataEditor {
             inputs: Vec::new(),
             error: None,
             dialog: Default::default(),
-            preview: None,
-            dirty: false,
+            preview: PreviewState::Clean,
         };
         data.show_page(w, cx);
         if let Some((_, input)) = data
@@ -210,14 +214,17 @@ impl DataEditor {
     }
 
     pub(super) fn preview(&mut self, session: &mut WordSession) -> Option<Rc<WordPreview>> {
-        if !self.dirty {
+        if matches!(self.preview, PreviewState::Clean) {
             return None;
         }
         let base = Arc::downgrade(&session.layout());
-        if let Some((cached, preview)) = &self.preview
+        if let PreviewState::Ready {
+            base: cached,
+            frame,
+        } = &self.preview
             && cached.ptr_eq(&base)
         {
-            return Some(preview.clone());
+            return Some(frame.clone());
         }
         let params = self.grid.params().ok()?;
         let (doc, selection, layout) = skaf_docs::preview_chart_data(session, &params)?;
@@ -226,7 +233,10 @@ impl DataEditor {
             selection,
             layout,
         });
-        self.preview = Some((base, preview.clone()));
+        self.preview = PreviewState::Ready {
+            base,
+            frame: preview.clone(),
+        };
         Some(preview)
     }
 
@@ -269,8 +279,7 @@ impl DataEditor {
                     }
                     *dialog.error = None;
                     *data.grid.cell(cell) = input.read(cx).value().to_string();
-                    data.dirty = true;
-                    data.preview = None;
+                    data.preview = PreviewState::NeedsRender;
                     if data.error == Some(cell) {
                         data.error = None;
                     }
@@ -300,8 +309,7 @@ impl DataEditor {
     ) {
         self.collect_inputs(cx);
         if !matches!(action, EditGrid::RowPage(_) | EditGrid::SeriesPage(_)) {
-            self.preview = None;
-            self.dirty = true;
+            self.preview = PreviewState::NeedsRender;
         }
         let mut focus = None;
         match action {

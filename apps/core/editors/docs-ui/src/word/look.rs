@@ -9,22 +9,116 @@ struct Request {
     look: Look,
 }
 
+#[derive(Default)]
+pub(super) enum Work {
+    #[default]
+    Idle,
+    Rendering(Pending),
+}
+
+impl Work {
+    pub(super) fn pending(&self) -> Option<&Pending> {
+        match self {
+            Self::Idle => None,
+            Self::Rendering(pending) => Some(pending),
+        }
+    }
+
+    pub(super) fn pending_mut(&mut self) -> Option<&mut Pending> {
+        match self {
+            Self::Idle => None,
+            Self::Rendering(pending) => Some(pending),
+        }
+    }
+
+    pub(super) fn take(&mut self) -> Option<Pending> {
+        match std::mem::take(self) {
+            Self::Idle => None,
+            Self::Rendering(pending) => Some(pending),
+        }
+    }
+}
+
+pub(super) struct DeferredSave {
+    pub(super) as_new: bool,
+    pub(super) export: bool,
+    pub(super) close: Option<ClosePlan>,
+}
+
+#[derive(Default)]
+enum AfterRender {
+    #[default]
+    None,
+    Crop,
+    Save(DeferredSave),
+    CropThenSave(DeferredSave),
+}
+
+impl AfterRender {
+    fn with_save(self, save: DeferredSave) -> Self {
+        if self.opens_crop() {
+            Self::CropThenSave(save)
+        } else {
+            Self::Save(save)
+        }
+    }
+
+    fn with_crop(self) -> Self {
+        match self.into_save() {
+            Some(save) => Self::CropThenSave(save),
+            None => Self::Crop,
+        }
+    }
+
+    fn opens_crop(&self) -> bool {
+        matches!(self, Self::Crop | Self::CropThenSave(_))
+    }
+
+    fn into_save(self) -> Option<DeferredSave> {
+        match self {
+            Self::Save(save) | Self::CropThenSave(save) => Some(save),
+            Self::None | Self::Crop => None,
+        }
+    }
+}
+
+enum RenderStep {
+    Stop,
+    RenderLatest,
+}
+
 pub(super) struct Pending {
     revision: u64,
     selection: skaf_docs::Selection,
     request: Arc<Request>,
-    pub(super) save: Option<(bool, bool, Option<ClosePlan>)>,
-    pub(super) crop: bool,
+    after: AfterRender,
     _task: Task<()>,
 }
 
 impl Pending {
+    pub(super) fn into_save(self) -> Option<DeferredSave> {
+        self.after.into_save()
+    }
+
+    pub(super) fn defer_save(&mut self, as_new: bool, export: bool, close: Option<ClosePlan>) {
+        let save = DeferredSave {
+            as_new,
+            export,
+            close,
+        };
+        self.after = std::mem::take(&mut self.after).with_save(save);
+    }
+
+    pub(super) fn defer_crop(&mut self) {
+        self.after = std::mem::take(&mut self.after).with_crop();
+    }
+
     pub(super) fn current(&self, tab: &WordTab) -> bool {
         tab.session.rev() == self.revision
             && tab.session.sel == self.selection
             && tab.session.also_selected.is_empty()
             && tab.session.member.is_none()
-            && tab.ime.composition.is_none()
+            && !tab.ime.composing()
     }
 }
 
@@ -32,7 +126,7 @@ impl WordTab {
     pub(super) fn picture_look(&self) -> Option<Look> {
         self.picture
             .look
-            .as_ref()
+            .pending()
             .filter(|pending| pending.current(self))
             .map(|pending| pending.request.look.clone())
             .or_else(|| skaf_docs::picture_appearance::look(&self.session))
@@ -43,12 +137,12 @@ impl WordTab {
             || self.storage.password_pending()
             || self
                 .equation
-                .as_ref()
+                .draft()
                 .is_some_and(equation::EquationEditor::needs_save)
             || self
                 .picture
                 .look
-                .as_ref()
+                .pending()
                 .is_some_and(|pending| pending.current(self))
     }
 }
@@ -107,7 +201,7 @@ pub(in crate::word) trait WordLookExt: crate::Host {
             params: params.clone(),
             look,
         });
-        if let Some(pending) = &mut tab.picture.look {
+        if let Some(pending) = tab.picture.look.pending_mut() {
             pending.revision = revision;
             pending.selection = selection;
             pending.request = request;
@@ -116,7 +210,7 @@ pub(in crate::word) trait WordLookExt: crate::Host {
                 loop {
                     let Ok(Some((request, job))) = editor.read_with(cx, |editor, _| {
                         let tab = editor.words().tabs.get(&id)?;
-                        let pending = tab.picture.look.as_ref()?;
+                        let pending = tab.picture.look.pending()?;
                         let request = pending.request.clone();
                         let job = LookJob::new(&tab.session, request.look.clone());
                         Some((request, job))
@@ -124,24 +218,20 @@ pub(in crate::word) trait WordLookExt: crate::Host {
                         break;
                     };
                     let result = cx.background_spawn(async move { job.render() }).await;
-                    let Ok(Ok(again)) = cx.update(|w, cx| {
+                    let Ok(Ok(RenderStep::RenderLatest)) = cx.update(|w, cx| {
                         editor.update(cx, |editor, cx| {
                             editor.finish_picture_look(id, &request, result, w, cx)
                         })
                     }) else {
                         break;
                     };
-                    if !again {
-                        break;
-                    }
                 }
             });
-            tab.picture.look = Some(Pending {
+            tab.picture.look = Work::Rendering(Pending {
                 revision,
                 selection,
                 request,
-                save: None,
-                crop: false,
+                after: AfterRender::None,
                 _task: task,
             });
         }
@@ -162,43 +252,41 @@ trait WordLookLocal: crate::Host {
         result: Result<(WordDocument, Value), skaf_docs::CmdError>,
         w: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) -> RenderStep {
         let Some(tab) = self.words_mut().tabs.get_mut(&id) else {
-            return false;
+            return RenderStep::Stop;
         };
-        let Some(pending) = tab.picture.look.as_ref() else {
-            return false;
+        let Some(pending) = tab.picture.look.pending() else {
+            return RenderStep::Stop;
         };
         if !pending.current(tab) {
-            let save = tab.picture.look.take().and_then(|job| job.save);
+            let save = tab.picture.look.take().and_then(Pending::into_save);
             self.message(
                 "The picture edit was cancelled because the document or selection changed.",
                 cx,
             );
-            if let Some((as_new, export, None)) = save
+            if let Some(DeferredSave {
+                as_new,
+                export,
+                close: None,
+            }) = save
                 && let Err(error) = self.save_word_tab(id, as_new, export, None, w, cx)
             {
                 self.error(error, w, cx);
             }
-            return false;
+            return RenderStep::Stop;
         }
         // A newer control value arrived while the image was rendering. Only the
         // current settings belong in the document and in undo history.
         if !Arc::ptr_eq(&pending.request, rendered) {
-            return true;
+            return RenderStep::RenderLatest;
         }
-        let Some(Pending {
-            request,
-            save,
-            crop,
-            ..
-        }) = tab.picture.look.take()
-        else {
-            return false;
+        let Some(Pending { request, after, .. }) = tab.picture.look.take() else {
+            return RenderStep::Stop;
         };
         if !tab.command_enabled(&request.id) {
             self.message("The picture can no longer be edited.", cx);
-            return false;
+            return RenderStep::Stop;
         }
         let result = result.and_then(|(doc, value)| {
             let mut edit = Some((doc, value));
@@ -214,15 +302,19 @@ trait WordLookLocal: crate::Host {
         });
         match result {
             Ok(_) => {
-                tab.picture.raster_revision = Some(tab.session.rev());
+                tab.rasters.refresh_appearance(tab.session.rev());
                 if self.active_word() == Some(id) {
                     w.notify_text_input_changed(self.focus());
-                    if crop {
+                    if after.opens_crop() {
                         self.begin_crop(w, cx);
                     }
                 }
                 cx.notify();
-                if let Some((as_new, export, close)) = save
+                if let Some(DeferredSave {
+                    as_new,
+                    export,
+                    close,
+                }) = after.into_save()
                     && let Err(error) = self.save_word_tab(id, as_new, export, close, w, cx)
                 {
                     self.error(error, w, cx);
@@ -230,7 +322,28 @@ trait WordLookLocal: crate::Host {
             }
             Err(error) => self.word_error(error, cx),
         }
-        false
+        RenderStep::Stop
     }
 }
 impl<T: crate::Host> WordLookLocal for T {}
+
+#[cfg(test)]
+mod tests {
+    use super::{AfterRender, DeferredSave};
+
+    #[test]
+    fn picture_render_preserves_crop_and_uses_the_latest_save() {
+        let save = |as_new| DeferredSave {
+            as_new,
+            export: false,
+            close: None,
+        };
+        let crop_first = AfterRender::None.with_crop().with_save(save(false));
+        let save_first = AfterRender::None.with_save(save(false)).with_crop();
+        for after in [crop_first, save_first] {
+            let updated = after.with_save(save(true));
+            assert!(updated.opens_crop());
+            assert!(updated.into_save().is_some_and(|save| save.as_new));
+        }
+    }
+}

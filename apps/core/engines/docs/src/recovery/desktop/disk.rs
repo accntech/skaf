@@ -162,26 +162,35 @@ pub(super) fn temporary(label: &str, name: &std::ffi::OsStr) -> bool {
 
 /// Remove only a temporary file this process actually created. In particular,
 /// a failed exclusive create must never unlink somebody else's file.
-pub(super) struct Pending(Option<PathBuf>);
+pub(super) struct Pending(Publication);
+
+enum Publication {
+    Staged(PathBuf),
+    Published,
+}
+
 impl Pending {
     pub(super) fn start(dir: &Path, prefix: &str) -> io::Result<(Self, File)> {
         let key = new_id().map_err(io::Error::other)?;
         let path = dir.join(format!("{prefix}-{key}.tmp"));
         let file = private_file(&path, true)?;
-        Ok((Self(Some(path)), file))
+        Ok((Self(Publication::Staged(path)), file))
     }
     pub(super) fn path(&self) -> io::Result<&Path> {
-        self.0.as_deref().ok_or_else(|| io::Error::other("recovery record already committed"))
+        match &self.0 {
+            Publication::Staged(path) => Ok(path.as_path()),
+            Publication::Published => Err(io::Error::other("recovery record already committed")),
+        }
     }
     pub(super) fn commit(mut self, dir: &Path, destination: &Path) -> io::Result<()> {
         fs::rename(self.path()?, destination)?;
-        self.0 = None;
+        self.0 = Publication::Published;
         sync_dir(dir)
     }
 }
 impl Drop for Pending {
     fn drop(&mut self) {
-        if let Some(path) = &self.0
+        if let Publication::Staged(path) = &self.0
             && let Err(error) = unlink(path)
         {
             log::warn!("recovery temporary file cleanup failed: {error}")

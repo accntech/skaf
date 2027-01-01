@@ -30,6 +30,96 @@ impl Step {
 }
 
 #[derive(Default)]
+enum Work {
+    #[default]
+    Idle,
+    RestoringSource,
+    LoadingSource,
+    PreparingPrint,
+    SavingPdfs,
+}
+
+#[derive(Default)]
+enum Restore {
+    #[default]
+    Available,
+    Attempted,
+}
+
+#[derive(Default)]
+enum PreviewDocument {
+    #[default]
+    Template,
+    Recipient {
+        revision: u64,
+        frame: Rc<WordPreview>,
+    },
+}
+
+#[derive(Default)]
+enum ReviewLayout {
+    #[default]
+    Rows,
+    Document,
+}
+
+#[derive(Default)]
+enum PreviewPageRail {
+    #[default]
+    Automatic,
+    Shown,
+    Hidden,
+}
+
+#[derive(Default)]
+pub(in crate::word) struct PreviewWorkspace {
+    document: PreviewDocument,
+    layout: ReviewLayout,
+    rail: PreviewPageRail,
+}
+
+impl PreviewWorkspace {
+    pub(in crate::word) fn frame(&self, requested: u64) -> Option<&Rc<WordPreview>> {
+        match &self.document {
+            PreviewDocument::Recipient { revision, frame } if *revision == requested => Some(frame),
+            _ => None,
+        }
+    }
+
+    pub(in crate::word) fn install(&mut self, revision: u64, frame: Rc<WordPreview>) {
+        self.document = PreviewDocument::Recipient { revision, frame };
+    }
+
+    pub(in crate::word) fn show_template(&mut self) {
+        self.document = PreviewDocument::Template;
+    }
+
+    pub(in crate::word) fn rail_visible(&self, automatic: bool) -> bool {
+        match self.rail {
+            PreviewPageRail::Automatic => automatic,
+            PreviewPageRail::Shown => true,
+            PreviewPageRail::Hidden => false,
+        }
+    }
+
+    pub(in crate::word) fn set_rail_visible(&mut self, visible: bool) {
+        self.rail = if visible {
+            PreviewPageRail::Shown
+        } else {
+            PreviewPageRail::Hidden
+        };
+    }
+
+    fn set_document_only(&mut self, document: bool) {
+        self.layout = if document {
+            ReviewLayout::Document
+        } else {
+            ReviewLayout::Rows
+        };
+    }
+}
+
+#[derive(Default)]
 pub(in crate::word) struct Autofill {
     step: Step,
     path: Option<PathBuf>,
@@ -46,14 +136,18 @@ pub(in crate::word) struct Autofill {
     data_scroll: ScrollHandle,
     row: usize,
     review: review::Review,
+    pub(in crate::word) preview: PreviewWorkspace,
     review_revision: Option<u64>,
-    restore_attempted: bool,
-    busy: bool,
-    saving_pdfs: bool,
+    restore: Restore,
+    work: Work,
     error: Option<String>,
 }
 
 impl Autofill {
+    fn busy(&self) -> bool {
+        !matches!(self.work, Work::Idle)
+    }
+
     pub(in crate::word) fn from_doc(doc: &WordDocument, path: Option<&Path>) -> Self {
         let Some(link) = mail::autofill_link_for_document(doc, path) else {
             return Self::default();
@@ -118,7 +212,7 @@ impl Autofill {
 
     pub(in crate::word) fn select_field(&mut self, field: Option<(String, Pos)>) {
         self.active_field = field;
-        if self.active_field.is_some() && self.source.is_some() && !self.busy {
+        if self.active_field.is_some() && self.source.is_some() && !self.busy() {
             self.step = Step::Match;
             self.error = None;
         }
@@ -128,7 +222,8 @@ impl Autofill {
         if self.step == Step::Preview {
             self.step = Step::Match;
         }
-        self.review.document_only = false;
+        self.preview.set_document_only(false);
+        self.preview.show_template();
     }
 
     fn data_page_size(&self) -> usize {
@@ -161,7 +256,7 @@ impl Autofill {
     fn can_output(&self, revision: u64) -> bool {
         self.step == Step::Preview
             && self.review_revision == Some(revision)
-            && !self.busy
+            && !self.busy()
             && self.selected_count() > 0
             && self.first_incomplete().is_none()
     }
@@ -341,7 +436,7 @@ pub(in crate::word) trait WordInspectorAutofillExt: crate::Host {
                 }),
             )
             .enabled(
-                !state.busy
+                !state.busy()
                     && match step {
                         Step::Data => true,
                         Step::Match => state.source.is_some(),
@@ -642,7 +737,7 @@ pub(in crate::word) trait WordInspectorAutofillExt: crate::Host {
 
     fn autofill_footer(&self, tab: &WordTab, cx: &Context<Self>) -> Div {
         let state = &tab.autofill;
-        let editable = !tab.storage.read_only() && !state.busy;
+        let editable = !tab.storage.read_only() && !state.busy();
         let can_output = editable && state.can_output(tab.session.rev());
         let back = |target| {
             action_button(
@@ -731,15 +826,18 @@ pub(in crate::word) trait WordInspectorAutofillExt: crate::Host {
             return;
         };
         let Some(tab) = self.word_mut() else { return };
-        if tab.autofill.busy || tab.autofill.source.is_some() || tab.autofill.restore_attempted {
+        if tab.autofill.busy()
+            || tab.autofill.source.is_some()
+            || matches!(tab.autofill.restore, Restore::Attempted)
+        {
             return;
         }
         let Some(path) = tab.autofill.path.clone() else {
             return;
         };
         let saved_sheet = tab.autofill.sheet.clone();
-        tab.autofill.restore_attempted = true;
-        tab.autofill.busy = true;
+        tab.autofill.restore = Restore::Attempted;
+        tab.autofill.work = Work::RestoringSource;
         tab.autofill.error = None;
         cx.notify();
         cx.spawn_in(w, async move |this, cx| {
@@ -760,7 +858,7 @@ pub(in crate::word) trait WordInspectorAutofillExt: crate::Host {
                     return;
                 };
                 let state = &mut tab.autofill;
-                state.busy = false;
+                state.work = Work::Idle;
                 match result {
                     Ok((loaded, index)) => {
                         state.sheets = loaded.sheets;
@@ -774,7 +872,7 @@ pub(in crate::word) trait WordInspectorAutofillExt: crate::Host {
                                 state.step = Step::Match;
                             }
                         }
-                        tab.autofill_preview = None;
+                        tab.autofill.preview.show_template();
                     }
                     Err(error) => state.error = Some(error.to_string()),
                 }
@@ -789,8 +887,8 @@ pub(in crate::word) trait WordInspectorAutofillExt: crate::Host {
         if !tab.showing_autofill_preview() {
             return;
         }
-        tab.autofill_preview = None;
-        tab.autofill.review.document_only = false;
+        tab.autofill.preview.show_template();
+        tab.autofill.preview.set_document_only(false);
         let hint = tab.session.page_hint;
         tab.viewport.view.page = tab
             .session
@@ -810,7 +908,7 @@ pub(in crate::word) trait WordInspectorAutofillExt: crate::Host {
         let Some(source) = &state.source else {
             return;
         };
-        if state.busy || row >= source.rows.len() {
+        if state.busy() || row >= source.rows.len() {
             return;
         }
         if needs_review {
@@ -897,7 +995,7 @@ trait WordInspectorAutofillLocal: crate::Host {
                     cx.listener(|editor, _, w, cx| editor.pick_autofill_source(w, cx)),
                 )
                 .primary()
-                .enabled(!state.busy && !read_only)
+                .enabled(!state.busy() && !read_only)
                 .reveal_on_focus(&tab.inspector_scroll)
                 .h(px(32.))
                 .px(px(10.))
@@ -953,7 +1051,7 @@ trait WordInspectorAutofillLocal: crate::Host {
                         "Change spreadsheet",
                         cx.listener(|editor, _, w, cx| editor.pick_autofill_source(w, cx)),
                     )
-                    .enabled(!state.busy && !read_only)
+                    .enabled(!state.busy() && !read_only)
                     .reveal_on_focus(&tab.inspector_scroll)
                     .outline()
                     .h(px(28.))
@@ -968,7 +1066,7 @@ trait WordInspectorAutofillLocal: crate::Host {
             .child(section(c, heading, subtitle))
             .when_none(&source_card, |group| group.child(choose_card))
             .when_some(source_card, |group, card| group.child(card))
-            .when(state.busy, |group| {
+            .when(state.busy(), |group| {
                 group.child(
                     row()
                         .gap(px(6.))
@@ -1265,7 +1363,7 @@ trait WordInspectorAutofillLocal: crate::Host {
         let selected = tab.autofill.sheet.clone();
         let label = selected.clone().unwrap_or_else(|| "Choose a sheet".into());
         Button::new("word-autofill-sheet", "Choose a sheet")
-            .enabled(!tab.autofill.busy && !tab.storage.read_only())
+            .enabled(!tab.autofill.busy() && !tab.storage.read_only())
             .reveal_on_focus(&tab.inspector_scroll)
             .outline()
             .h(px(32.))
@@ -1354,7 +1452,7 @@ trait WordInspectorAutofillLocal: crate::Host {
 
     fn autofill_step(&mut self, step: Step, cx: &mut Context<Self>) {
         if let Some(tab) = self.word_mut() {
-            if tab.autofill.busy || (step == Step::Match && tab.autofill.source.is_none()) {
+            if tab.autofill.busy() || (step == Step::Match && tab.autofill.source.is_none()) {
                 return;
             }
             if tab.autofill.step == Step::Data && step == Step::Match {
@@ -1364,10 +1462,10 @@ trait WordInspectorAutofillLocal: crate::Host {
                     tab.collapsed_groups.remove(INSERT_FIELDS_GROUP);
                 }
             }
-            tab.autofill.review.document_only = false;
+            tab.autofill.preview.set_document_only(false);
             tab.autofill.step = step;
             tab.autofill.error = None;
-            tab.autofill_preview = None;
+            tab.autofill.preview.show_template();
             tab.inspector_scroll.set_offset(point(px(0.), px(0.)));
             cx.notify();
         }
@@ -1419,10 +1517,10 @@ trait WordInspectorAutofillLocal: crate::Host {
             return;
         };
         let Some(tab) = self.word_mut() else { return };
-        if tab.autofill.busy || tab.storage.read_only() {
+        if tab.autofill.busy() || tab.storage.read_only() {
             return;
         }
-        tab.autofill.busy = true;
+        tab.autofill.work = Work::LoadingSource;
         tab.autofill.error = None;
         cx.notify();
         cx.spawn_in(w, async move |this, cx| {
@@ -1442,7 +1540,7 @@ trait WordInspectorAutofillLocal: crate::Host {
                     return;
                 };
                 let state = &mut tab.autofill;
-                state.busy = false;
+                state.work = Work::Idle;
                 match result {
                     Ok((result, index)) => {
                         let sheets = if sheet.is_some() {
@@ -1454,7 +1552,7 @@ trait WordInspectorAutofillLocal: crate::Host {
                             path: Some(path),
                             sheets,
                             active_field: state.active_field.take(),
-                            restore_attempted: true,
+                            restore: Restore::Attempted,
                             ..Default::default()
                         };
                         match result {
@@ -1469,7 +1567,7 @@ trait WordInspectorAutofillLocal: crate::Host {
                                 }
                             }
                         }
-                        tab.autofill_preview = None;
+                        tab.autofill.preview.show_template();
                         sync_autofill_link(tab);
                     }
                     Err(error) => state.error = Some(error.to_string()),
@@ -1502,7 +1600,7 @@ trait WordInspectorAutofillLocal: crate::Host {
         let source = Arc::clone(source);
         let matches = state.matches.clone();
         let included = state.included.clone();
-        state.busy = true;
+        state.work = Work::PreparingPrint;
         state.error = None;
         cx.notify();
         cx.spawn_in(w, async move |this, cx| {
@@ -1518,7 +1616,7 @@ trait WordInspectorAutofillLocal: crate::Host {
                     let Some(tab) = editor.words_mut().tabs.get_mut(&id) else {
                         return;
                     };
-                    tab.autofill.busy = false;
+                    tab.autofill.work = Work::Idle;
                     cx.notify();
                     if !can_present || tab.session.rev() != rev || !tab.autofill.reviewing_rows() {
                         return;
@@ -1550,8 +1648,7 @@ trait WordInspectorAutofillLocal: crate::Host {
         let matches = state.matches.clone();
         let included = state.included.clone();
         let selected = state.selected_count();
-        state.busy = true;
-        state.saving_pdfs = true;
+        state.work = Work::SavingPdfs;
         state.error = None;
         let open_files = self.open_files();
         let destination = desktop_shell::file_picker::choose_folder(w, cx, &directory);
@@ -1581,8 +1678,7 @@ trait WordInspectorAutofillLocal: crate::Host {
                 this.update(cx, |editor, cx| {
                     let tab = editor.words_mut().tabs.get_mut(&id);
                     if let Some(tab) = tab {
-                        tab.autofill.busy = false;
-                        tab.autofill.saving_pdfs = false;
+                        tab.autofill.work = Work::Idle;
                     }
                     match result {
                         Ok(Some((folder, count))) => {

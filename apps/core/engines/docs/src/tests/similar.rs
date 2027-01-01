@@ -127,11 +127,12 @@ fn same_corners_clear_rectangle_and_pending_style() {
     let targets = columns();
     editor.sel = targets[0].clone();
     run(&mut editor, "select.column", json!(targets[0]));
-    editor.column.as_mut().unwrap().segments = targets.iter().map(|s| (s.drag.start.clone(), s.drag.end.clone())).collect();
-    editor.column_mode = true;
-    editor.pending = Some(CharProps { italic: Some(true), ..Default::default() });
+    let mut block = editor.column_selection.block().unwrap().clone();
+    block.segments = targets.iter().map(|s| (s.drag.start.clone(), s.drag.end.clone())).collect();
+    editor.column_selection = crate::session::ColumnSelectionState::Extending { block: Some(block) };
+    editor.set_pending_props(CharProps { italic: Some(true), ..Default::default() });
     search(&mut editor, &targets);
-    assert!(!editor.column_mode && editor.column.is_none() && editor.pending.is_none());
+    assert!(!editor.column_mode() && editor.column_selection.block().is_none() && editor.pending_props().is_none());
     run(&mut editor, "format.italic", json!({"value":true}));
     check_italics(&editor, 1);
 }

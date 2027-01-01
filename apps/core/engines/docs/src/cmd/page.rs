@@ -245,11 +245,10 @@ fn part_section(session: &Session, sections: &Sections<'_>, id: u32) -> usize {
         let at_most = sections.len().saturating_sub(1);
         let hint = session.cached_layout().and_then(|cache| cache.pages.get(session.page_hint)).map(|page| page.section);
         let fallback = session
-            .hf_return
-            .as_ref()
+            .header_footer.position.return_to()
             .filter(|selection| selection.drag.end.story == StoryRef::Body)
             .map(|selection| containing(sections, body_index(&selection.drag.end)));
-        for index in [session.hf_section, hint, fallback].into_iter().flatten().map(|index| index.min(at_most)) {
+        for index in [session.header_footer.position.section(), hint, fallback].into_iter().flatten().map(|index| index.min(at_most)) {
             if section_uses_hf_part(sections, index, id) {
                 return index;
             }
@@ -914,10 +913,10 @@ fn remove_section_break(session: &mut Session, args: &Value) -> CmdResult {
     };
     para.touch();
     *session.doc.section_mut(block) = *preceding;
-    if let Some(hf) = &mut session.hf_section
-        && *hf >= index
+    if let Some(hf) = session.header_footer.position.section()
+        && hf >= index
     {
-        *hf = hf.saturating_sub(1);
+        session.header_footer.position.set_section(Some(hf.saturating_sub(1)));
     }
     super::sel_result(session)
 }

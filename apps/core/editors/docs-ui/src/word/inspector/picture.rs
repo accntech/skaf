@@ -271,6 +271,36 @@ impl Property {
     }
 }
 
+#[derive(Clone, Copy)]
+struct AdjustmentDraft {
+    field: &'static str,
+    percent: f32,
+}
+
+impl AdjustmentDraft {
+    fn params(self) -> Value {
+        json!({"field": self.field, "percent": self.percent})
+    }
+}
+
+enum Adjustment {
+    Idle,
+    Draft(AdjustmentDraft),
+    Previewed {
+        draft: AdjustmentDraft,
+        frame: Rc<WordPreview>,
+    },
+}
+
+impl Adjustment {
+    fn finish(&mut self) -> Option<AdjustmentDraft> {
+        match std::mem::replace(self, Self::Idle) {
+            Self::Idle => None,
+            Self::Draft(draft) | Self::Previewed { draft, .. } => Some(draft),
+        }
+    }
+}
+
 pub(in crate::word) struct PictureInputs {
     pub(in crate::word) pos: Pos,
     revision: u64,
@@ -285,8 +315,7 @@ pub(in crate::word) struct PictureInputs {
     chart: bool,
     source: Option<String>,
     sliders: [Entity<SliderState>; 3],
-    pending: Option<Value>,
-    preview: Option<Rc<WordPreview>>,
+    adjustment: Adjustment,
     appearance: Option<appearance::Inputs>,
 }
 
@@ -588,18 +617,20 @@ impl PictureInputs {
                 {
                     return;
                 }
-                form.preview = None;
                 match event {
                     SliderEvent::Change(value) => {
                         let key = ADJUST_KEYS[i];
                         form.fields[ADJUST_START + i].input.update(cx, |input, cx| {
                             input.set_value(value.end().to_string(), w, cx)
                         });
-                        form.pending = Some(json!({"field":key, "percent":value.end()}));
+                        form.adjustment = Adjustment::Draft(AdjustmentDraft {
+                            field: key,
+                            percent: value.end(),
+                        });
                     }
                     SliderEvent::Release(_) => {
-                        if let Some(params) = form.pending.take() {
-                            editor.apply_word("picture.adjust", params, false, w, cx);
+                        if let Some(draft) = form.adjustment.finish() {
+                            editor.apply_word("picture.adjust", draft.params(), false, w, cx);
                         }
                     }
                 }
@@ -614,8 +645,7 @@ impl PictureInputs {
         tab.picture.inputs = Some(Self {
             appearance,
             sliders,
-            pending: None,
-            preview: None,
+            adjustment: Adjustment::Idle,
             pos,
             revision,
             fields,
@@ -648,16 +678,22 @@ impl WordTab {
             return None;
         }
         let form = self.picture.inputs.as_mut()?;
-        let params = form.pending.as_ref()?;
-        if form.preview.is_none() {
-            let (doc, selection, layout) = self.session.preview_layout("picture.adjust", params)?;
-            form.preview = Some(Rc::new(WordPreview {
-                doc,
-                selection,
-                layout,
-            }));
+        if let Adjustment::Draft(draft) = form.adjustment {
+            let (doc, selection, layout) =
+                self.session.preview_layout("picture.adjust", &draft.params())?;
+            form.adjustment = Adjustment::Previewed {
+                draft,
+                frame: Rc::new(WordPreview {
+                    doc,
+                    selection,
+                    layout,
+                }),
+            };
         }
-        form.preview.clone()
+        match &form.adjustment {
+            Adjustment::Previewed { frame, .. } => Some(frame.clone()),
+            _ => None,
+        }
     }
 }
 
@@ -982,7 +1018,7 @@ pub(in crate::word) trait WordInspectorPictureExt: crate::Host {
                     ),
                 );
         }
-        if let Some(draft) = &tab.picture.crop {
+        if let Some(draft) = tab.picture.crop.draft() {
             let offsets = col()
                 .child(
                     row()
@@ -1321,7 +1357,7 @@ trait WordInspectorPictureLocal: crate::Host {
     ) {
         match edit {
             PictureEdit::Offset(edge, value) => {
-                if let Some(draft) = self.word_mut().and_then(|tab| tab.picture.crop.as_mut()) {
+                if let Some(draft) = self.word_mut().and_then(|tab| tab.picture.crop.draft_mut()) {
                     draft.set_edge(edge, value);
                 }
                 if focus_document {

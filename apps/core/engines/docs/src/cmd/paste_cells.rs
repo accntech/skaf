@@ -256,9 +256,9 @@ pub(super) fn paste_over_selection(editor: &mut Session, fragment: &Fragment) ->
         return Ok(false);
     };
     target.commit(editor, fragment, grid, op, Appearance::Copied)?;
-    editor.pending = None;
+    editor.clear_pending_formatting();
     editor.goal_x = None;
-    editor.column = None;
+    editor.clear_column_block();
     Ok(true)
 }
 

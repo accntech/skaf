@@ -169,8 +169,7 @@ impl LinkTarget {
         editor.end_word_input();
         let Some(tab) = editor.word_mut() else { return };
         tab.session.close_typing();
-        tab.session.column = None;
-        tab.session.column_mode = false;
+        tab.session.clear_rectangular_selection();
         tab.session.also_selected.clear();
         tab.session.set_selection(selection);
         tab.session.page_hint = self.page;
@@ -232,8 +231,8 @@ fn target<Editor: crate::Host>(
                     && let Some(tab) = editor.word()
                     && tab.session.rev() == rev
                     && tab.session.sel.is_collapsed()
-                    && tab.drags.ruler_drag.is_none()
-                    && tab.picture.drag.is_none()
+                    && !tab.drags.ruler_drag.active()
+                    && !tab.picture.drag.active()
                 {
                     cx.stop_propagation();
                     cx.open_url(&url);

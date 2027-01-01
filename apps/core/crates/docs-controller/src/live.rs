@@ -20,7 +20,50 @@ pub struct Peer {
     base: Document,
     storage: Storage,
     marker: io::FileStamp,
-    verified: Option<(WorkingStamp, Instant)>,
+    verification: Verification,
+}
+
+struct StagedCopy(tempfile::TempDir);
+
+impl StagedCopy {
+    fn prepare(parent: &Path, doc: &Document) -> Result<Self> {
+        let stage = tempfile::tempdir_in(parent)?;
+        let path = stage.path().join(WORKING);
+        Storage::default().save(&path, doc, true)?;
+        open_copy(&path, read_copy(&path)?)?;
+        Ok(Self(stage))
+    }
+
+    fn publish(self, folder: &Path) -> Result<()> {
+        fs::create_dir(folder).context("Choose a new folder name for live editing.")?;
+        // Create the marker last. Readers never join an incomplete session.
+        let mut working = File::create_new(folder.join(WORKING))?;
+        std::io::copy(&mut File::open(self.0.path().join(WORKING))?, &mut working)?;
+        working.sync_all()?;
+        drop(working);
+        let mut lock = File::create_new(folder.join(MARKER))?;
+        lock.write_all(MARKER.as_bytes())?;
+        lock.sync_all()?;
+        Ok(())
+    }
+}
+
+enum Exchange<'a> {
+    Unchanged,
+    Publish(&'a Document),
+    Adopt(Vec<u8>),
+    Merge {
+        local: &'a Document,
+        remote: Vec<u8>,
+    },
+}
+
+enum Verification {
+    Unverified,
+    Verified {
+        stamp: WorkingStamp,
+        observed_at: Instant,
+    },
 }
 
 /// A cheap check for the read-only poll. The inode catches atomic replacement
@@ -91,19 +134,7 @@ impl Peer {
             "Protected documents cannot start live editing."
         );
         let parent = folder.parent().context("Missing session parent folder.")?;
-        let stage = tempfile::tempdir_in(parent)?;
-        let path = stage.path().join(WORKING);
-        Storage::default().save(&path, doc, true)?;
-        open_copy(&path, read_copy(&path)?)?;
-        fs::create_dir(folder).context("Choose a new folder name for live editing.")?;
-        // Create the marker last. Readers never join an incomplete session.
-        let mut working = File::create_new(folder.join(WORKING))?;
-        std::io::copy(&mut File::open(path)?, &mut working)?;
-        working.sync_all()?;
-        drop(working);
-        let mut lock = File::create_new(folder.join(MARKER))?;
-        lock.write_all(MARKER.as_bytes())?;
-        lock.sync_all()?;
+        StagedCopy::prepare(parent, doc)?.publish(folder)?;
         Self::join(folder)
     }
 
@@ -131,7 +162,7 @@ impl Peer {
                 base,
                 storage,
                 marker,
-                verified: None,
+                verification: Verification::Unverified,
             },
             doc,
         ))
@@ -168,9 +199,12 @@ impl Peer {
         let path = self.folder.join(WORKING);
         let stamp = if local.is_none() {
             let stamp = WorkingStamp::read(&path)?;
-            if let Some((verified, when)) = &self.verified
+            if let Verification::Verified {
+                stamp: verified,
+                observed_at,
+            } = &self.verification
                 && stamp.as_ref() == Some(verified)
-                && when.elapsed() < VERIFY_INTERVAL
+                && observed_at.elapsed() < VERIFY_INTERVAL
             {
                 return Ok(None);
             }
@@ -178,39 +212,55 @@ impl Peer {
         } else {
             None
         };
-        self.verified = None;
+        self.verification = Verification::Unverified;
         let bytes = read_copy(&path)?;
         // Only cache metadata observed on both sides of a read. A periodic
         // byte comparison also covers filesystems with coarse timestamps.
         let verified = if let Some(stamp) = stamp
             && WorkingStamp::read(&path)?.as_ref() == Some(&stamp)
         {
-            Some((stamp, Instant::now()))
+            Verification::Verified {
+                stamp,
+                observed_at: Instant::now(),
+            }
         } else {
-            None
+            Verification::Unverified
         };
         let edited = local.filter(|doc| **doc != self.base);
-        if self.storage.matches_original(&bytes) {
-            if let Some(local) = edited {
+        let exchange = match (self.storage.matches_original(&bytes), edited) {
+            (true, None) => Exchange::Unchanged,
+            (true, Some(local)) => Exchange::Publish(local),
+            (false, None) => Exchange::Adopt(bytes),
+            (false, Some(local)) => Exchange::Merge {
+                local,
+                remote: bytes,
+            },
+        };
+        let update = match exchange {
+            Exchange::Unchanged => None,
+            Exchange::Publish(local) => {
                 self.storage.save_live(&path, local, LIMIT)?;
                 self.base = local.clone();
+                None
             }
-            self.verified = verified;
-            return Ok(None);
+            Exchange::Adopt(bytes) => Some(open_copy(&path, bytes)?),
+            Exchange::Merge { local, remote } => {
+                let (mut storage, mut remote) = open_copy(&path, remote)?;
+                // Word can normalize properties on save. Compare each edit
+                // against the baseline from the same side of that save.
+                let old = self.storage.original_document()?;
+                merge(&self.base, local, &old, &mut remote)?;
+                storage.save_live(&path, &remote, LIMIT)?;
+                Some((storage, remote))
+            }
+        };
+        self.verification = verified;
+        if let Some((storage, remote)) = update {
+            self.storage = storage;
+            self.base = remote.clone();
+            return Ok(Some(remote));
         }
-        let (mut storage, mut remote) = open_copy(&path, bytes)?;
-        if let Some(local) = edited {
-            // Word normalizes some properties during serialization. Compare
-            // remote changes with the persisted base and local edits with
-            // the original in-memory base, without confusing the two.
-            let old = self.storage.original_document()?;
-            merge(&self.base, local, &old, &mut remote)?;
-            storage.save_live(&path, &remote, LIMIT)?;
-        }
-        self.storage = storage;
-        self.base = remote.clone();
-        self.verified = verified;
-        Ok(Some(remote))
+        Ok(None)
     }
 }
 

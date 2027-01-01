@@ -12,16 +12,85 @@ pub(crate) enum Request {
     ReplaceBlank { document: u64, revision: u64 },
 }
 
+pub(crate) enum BlankTarget {
+    Parked,
+    Current,
+    Changed,
+}
+
+pub(crate) enum RestoreDelivery {
+    Unavailable,
+    AwaitingTab,
+    Rejected,
+    OpenCopy(Box<Snapshot>),
+    ReplaceBlank(Box<Snapshot>),
+}
+
+#[derive(Default)]
+enum RestoreState {
+    #[default]
+    Idle,
+    Reading(Request),
+    OpenCopy(Box<Snapshot>),
+    ReplaceBlank {
+        snapshot: Box<Snapshot>,
+        document: u64,
+        revision: u64,
+    },
+}
+
+impl RestoreState {
+    fn finish_read(&mut self, result: Result<Box<Snapshot>, String>) -> Result<(), String> {
+        let Self::Reading(request) = *self else { return Ok(()) };
+        *self = Self::Idle;
+        *self = match (request, result?) {
+            (Request::OpenCopy, snapshot) => Self::OpenCopy(snapshot),
+            (Request::ReplaceBlank { document, revision }, snapshot) => Self::ReplaceBlank { snapshot, document, revision },
+        };
+        Ok(())
+    }
+
+    fn loaded_id(&self) -> Option<&str> {
+        match self {
+            Self::Idle | Self::Reading(_) => None,
+            Self::OpenCopy(snapshot) | Self::ReplaceBlank { snapshot, .. } => Some(&snapshot.info.id),
+        }
+    }
+
+    fn deliver(&mut self, blank_target: impl FnOnce(u64, u64) -> BlankTarget) -> RestoreDelivery {
+        match std::mem::take(self) {
+            Self::Idle => RestoreDelivery::Unavailable,
+            Self::Reading(request) => {
+                *self = Self::Reading(request);
+                RestoreDelivery::Unavailable
+            }
+            Self::OpenCopy(snapshot) => RestoreDelivery::OpenCopy(snapshot),
+            Self::ReplaceBlank { snapshot, document, revision } => match blank_target(document, revision) {
+                BlankTarget::Parked => {
+                    *self = Self::ReplaceBlank { snapshot, document, revision };
+                    RestoreDelivery::AwaitingTab
+                }
+                BlankTarget::Current => RestoreDelivery::ReplaceBlank(snapshot),
+                BlankTarget::Changed => RestoreDelivery::Rejected,
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Slot {
     pub due: Instant,
-    pub retry: Option<Instant>,
-    pub id: Option<String>,
-    pub revision: Option<u64>,
+    copy: RecoveryCopy,
+    revision: Option<u64>,
+}
+#[derive(Debug, Clone)]
+enum RecoveryCopy {
+    Absent,
+    Tracked { id: String, retry_delete_at: Option<Instant> },
 }
 impl Default for Slot {
     fn default() -> Self {
-        Self { id: None, revision: None, retry: None, due: Instant::now() + INTERVAL }
+        Self { copy: RecoveryCopy::Absent, revision: None, due: Instant::now() + INTERVAL }
     }
 }
 impl Slot {
@@ -29,30 +98,52 @@ impl Slot {
         if wanted {
             return (self.revision != Some(current)).then_some(self.due);
         }
-        self.id.as_ref().map(|_| self.retry.unwrap_or(now))
+        match &self.copy {
+            RecoveryCopy::Absent => None,
+            RecoveryCopy::Tracked { retry_delete_at, .. } => Some(retry_delete_at.unwrap_or(now)),
+        }
+    }
+    pub fn record_id(&self) -> Option<&str> {
+        match &self.copy {
+            RecoveryCopy::Absent => None,
+            RecoveryCopy::Tracked { id, .. } => Some(id.as_str()),
+        }
+    }
+    pub fn into_record_id(self) -> Option<String> {
+        match self.copy {
+            RecoveryCopy::Absent => None,
+            RecoveryCopy::Tracked { id, .. } => Some(id),
+        }
     }
     pub(in crate::recovery) fn detach_current(&mut self, revision: u64) -> Option<String> {
-        let key = self.id.take()?;
+        let RecoveryCopy::Tracked { id, .. } = std::mem::replace(&mut self.copy, RecoveryCopy::Absent) else { return None };
         self.revision = Some(revision);
-        Some(key)
+        Some(id)
+    }
+
+    pub(in crate::recovery) fn invalidate_revision(&mut self) {
+        self.revision = None;
     }
 
     pub fn adopt(&mut self, id: String, revision: u64) {
-        *self = Self { id: Some(id), revision: Some(revision), ..Self::default() };
+        *self = Self { copy: RecoveryCopy::Tracked { id, retry_delete_at: None }, revision: Some(revision), due: Instant::now() + INTERVAL };
     }
     pub fn apply(&mut self, event: &Applied) {
         match event {
-            Applied::Failed { permanent, discard, .. } => {
+            Applied::Failed { failure, .. } => {
                 self.due = Instant::now() + INTERVAL;
-                match (*discard, *permanent) {
-                    (true, _) => self.retry = Some(self.due),
-                    (false, false) => self.revision = None,
-                    _ => (),
+                match failure {
+                    CopyFailure::Delete => {
+                        if let RecoveryCopy::Tracked { retry_delete_at, .. } = &mut self.copy {
+                            *retry_delete_at = Some(self.due);
+                        }
+                    }
+                    CopyFailure::RetryWrite => self.invalidate_revision(),
+                    CopyFailure::KeepRevision => {}
                 }
             }
-            Applied::Discarded(key) if self.id.as_ref() == Some(key) => {
-                self.retry = None;
-                self.id = None;
+            Applied::Discarded(key) if self.record_id() == Some(key.as_str()) => {
+                self.copy = RecoveryCopy::Absent;
             }
             _ => (),
         }
@@ -70,15 +161,21 @@ pub(crate) struct DocRecovery<'a> {
 
 pub(crate) enum Applied {
     Nothing,
-    Loaded(Box<Snapshot>, Request),
+    RestoreRead(Result<Box<Snapshot>, String>),
     Discarded(String),
-    Failed { document: u64, discard: bool, permanent: bool },
+    Failed { document: u64, failure: CopyFailure },
+}
+
+pub(crate) enum CopyFailure {
+    Delete,
+    RetryWrite,
+    KeepRevision,
 }
 
 enum Task {
     Inspect,
     Prune,
-    Read(Request, String),
+    Read(String),
     Write(u64, Box<Snapshot>),
     Delete(Option<u64>, String),
 }
@@ -105,14 +202,15 @@ impl Store {
         let outcome = match task {
             Task::Inspect => self.scan().map(|_| Applied::Nothing),
             Task::Prune => self.reclaim_retained_backups().map(|_| Applied::Nothing),
-            Task::Read(request, key) => self.load(&key).map(|record| Applied::Loaded(Box::new(record), request)),
+            Task::Read(key) => Ok(Applied::RestoreRead(self.load(&key).map(Box::new))),
             Task::Write(document, data) => self.save(*data).map(|_| Applied::Nothing).map_err(|issue| {
-                failure = Some(Applied::Failed { document, permanent: issue.permanent, discard: false });
+                let cause = if issue.permanent { CopyFailure::KeepRevision } else { CopyFailure::RetryWrite };
+                failure = Some(Applied::Failed { document, failure: cause });
                 issue.message
             }),
             Task::Delete(source, key) => {
                 closed = Some(key.clone());
-                failure = source.map(|document| Applied::Failed { document, discard: true, permanent: false });
+                failure = source.map(|document| Applied::Failed { document, failure: CopyFailure::Delete });
                 self.discard(&key).map(|_| Applied::Discarded(key))
             }
         };
@@ -143,16 +241,105 @@ fn serve(path: PathBuf, inbox: Receiver<Task>, outbox: SyncSender<Event>, notify
         notify();
     }
 }
+
+enum WorkerState {
+    Starting(SyncSender<Task>),
+    Idle(SyncSender<Task>),
+    Running(SyncSender<Task>),
+    DisconnectedBeforeReady,
+    DisconnectedAfterReady,
+}
+
+impl WorkerState {
+    fn busy(&self) -> bool {
+        matches!(self, Self::Starting(_) | Self::Running(_))
+    }
+
+    fn ready(&self) -> bool {
+        matches!(self, Self::Idle(_) | Self::Running(_) | Self::DisconnectedAfterReady)
+    }
+
+    fn connected(&self) -> bool {
+        matches!(self, Self::Starting(_) | Self::Idle(_) | Self::Running(_))
+    }
+
+    fn send(&mut self, task: Task) -> Result<(), String> {
+        match self {
+            Self::Idle(sender) => {
+                sender.try_send(task).map_err(describe)?;
+                *self = Self::Running(sender.clone());
+                Ok(())
+            }
+            Self::Starting(_) | Self::Running(_) => Err("Wait for the current recovery to finish and try again".into()),
+            Self::DisconnectedBeforeReady | Self::DisconnectedAfterReady => Err(OFFLINE.into()),
+        }
+    }
+
+    fn received(&mut self) {
+        match self {
+            Self::Starting(sender) | Self::Running(sender) => *self = Self::Idle(sender.clone()),
+            Self::Idle(_) | Self::DisconnectedBeforeReady | Self::DisconnectedAfterReady => {}
+        }
+    }
+
+    fn disconnected(&mut self) {
+        *self = if self.ready() { Self::DisconnectedAfterReady } else { Self::DisconnectedBeforeReady };
+    }
+}
+
+enum ClosingCopy {
+    Queued(String),
+    Deleting(String),
+}
+
+impl ClosingCopy {
+    fn id(&self) -> &str {
+        match self {
+            Self::Queued(id) | Self::Deleting(id) => id,
+        }
+    }
+
+    fn queued(&self) -> bool {
+        matches!(self, Self::Queued(_))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum InventoryRefresh {
+    Idle,
+    Deferred,
+    Inspecting,
+    InspectingThenRefresh,
+}
+
+impl InventoryRefresh {
+    fn defer(&mut self) {
+        *self = match self {
+            Self::Idle | Self::Deferred => Self::Deferred,
+            Self::Inspecting | Self::InspectingThenRefresh => Self::InspectingThenRefresh,
+        };
+    }
+
+    fn finish(&mut self) {
+        *self = match self {
+            Self::Inspecting | Self::Idle => Self::Idle,
+            Self::InspectingThenRefresh | Self::Deferred => Self::Deferred,
+        };
+    }
+
+    fn deferred(self) -> bool {
+        matches!(self, Self::Deferred | Self::InspectingThenRefresh)
+    }
+}
+
 pub(crate) struct Recovery {
     root: PathBuf,
-    sender: Option<SyncSender<Task>>,
+    worker: WorkerState,
     replies: Receiver<Event>,
-    closing_ids: Vec<(String, bool)>,
-    pub(super) refresh_pending: bool,
-    pub busy: bool,
-    pub ready: bool,
+    closing_ids: Vec<ClosingCopy>,
+    inventory: InventoryRefresh,
     pub error: Option<String>,
-    pub held: Option<(Box<Snapshot>, Request)>,
+    restore: RestoreState,
     pub retained_backup_count: usize,
     pub documents: Vec<RecoveryInfo>,
 }
@@ -167,33 +354,32 @@ impl Recovery {
         std::thread::Builder::new().name("skaf-docs-recovery".into()).spawn(move || serve(path, inbox, outbox, wake)).map_err(describe)?;
         Ok(Self {
             root,
-            sender: Some(requests),
+            worker: WorkerState::Starting(requests),
             replies,
             closing_ids: vec![],
-            refresh_pending: false,
-            busy: true,
-            ready: false,
+            inventory: InventoryRefresh::Idle,
             error: None,
-            held: None,
+            restore: RestoreState::Idle,
             retained_backup_count: 0,
             documents: vec![],
         })
     }
+    pub fn busy(&self) -> bool {
+        self.worker.busy()
+    }
+    pub fn ready(&self) -> bool {
+        self.worker.ready()
+    }
     fn idle(&self) -> bool {
-        self.ready && self.sender.is_some() && !self.busy
+        matches!(self.worker, WorkerState::Idle(_))
     }
     fn send(&mut self, task: Task) -> Result<(), String> {
-        let sender = self.sender.as_ref().ok_or(OFFLINE)?;
-        if self.busy {
-            return Err("Wait for the current recovery to finish and try again".into());
-        }
-        sender.try_send(task).map_err(describe)?;
+        self.worker.send(task)?;
         self.error = None;
-        self.busy = true;
         Ok(())
     }
     pub fn receive(&mut self, block: bool) -> Option<Event> {
-        let result = match (block, self.busy) {
+        let result = match (block, self.busy()) {
             (true, false) => return None,
             (true, true) => self.replies.recv().ok(),
             _ => match self.replies.try_recv() {
@@ -201,20 +387,24 @@ impl Recovery {
                 other => other.ok(),
             },
         };
-        self.busy = false;
         let Some(mut event) = result else {
-            self.sender = None;
+            self.worker.disconnected();
+            self.inventory.finish();
+            if matches!(self.restore, RestoreState::Reading(_)) {
+                self.restore = RestoreState::Idle;
+            }
             self.error.get_or_insert_with(|| OFFLINE.to_string());
             return None;
         };
         self.documents = std::mem::take(&mut event.report.items);
         self.retained_backup_count = event.report.retained;
-        self.ready = true;
+        self.worker.received();
+        self.inventory.finish();
         Some(event)
     }
     pub fn apply(&mut self, event: Event) -> Applied {
         if let Some(id) = event.closed {
-            self.closing_ids.retain(|row| row.0 != id);
+            self.closing_ids.retain(|copy| copy.id() != id);
         }
         if let Some(message) = event.error {
             self.error = Some(message);
@@ -223,17 +413,18 @@ impl Recovery {
     }
     pub fn close(&mut self, key: String) {
         if !self.closing().any(|id| id == key) {
-            self.closing_ids.push((key, false));
+            self.closing_ids.push(ClosingCopy::Queued(key));
         }
     }
     pub fn closing(&self) -> impl Iterator<Item = &str> {
-        self.closing_ids.iter().map(|record| record.0.as_str())
+        self.closing_ids.iter().map(ClosingCopy::id)
     }
     pub fn take_closed(&mut self) -> Vec<String> {
         let mut batch = Vec::new();
-        for (key, sent) in &mut self.closing_ids {
-            if !std::mem::replace(sent, true) {
+        for copy in &mut self.closing_ids {
+            if let ClosingCopy::Queued(key) = copy {
                 batch.push(key.clone());
+                *copy = ClosingCopy::Deleting(std::mem::take(key));
             }
         }
         batch
@@ -247,25 +438,42 @@ impl Recovery {
     }
     pub fn restore(&mut self, id: &str, request: Request) -> Result<(), String> {
         let key = self.known(id)?;
-        if self.held.is_some() {
+        if self.restore.loaded_id().is_some() {
             return Err("A restored copy is already waiting for a document".into());
         }
-        self.send(Task::Read(request, key))
+        self.send(Task::Read(key))?;
+        self.restore = RestoreState::Reading(request);
+        Ok(())
+    }
+    pub fn loaded_restore_id(&self) -> Option<&str> {
+        self.restore.loaded_id()
+    }
+    pub fn complete_restore(&mut self, result: Result<Box<Snapshot>, String>) {
+        if let Err(error) = self.restore.finish_read(result) {
+            self.error = Some(error);
+        }
+    }
+    pub fn deliver_restore(&mut self, blank_target: impl FnOnce(u64, u64) -> BlankTarget) -> RestoreDelivery {
+        self.restore.deliver(blank_target)
     }
     pub fn discard(&mut self, id: &str) -> Result<(), String> {
         self.send(Task::Delete(None, self.known(id)?))
     }
     pub fn refresh(&mut self) -> Result<(), String> {
         self.send(Task::Inspect)?;
-        self.refresh_pending = false;
+        self.inventory = InventoryRefresh::Inspecting;
         Ok(())
     }
+    #[cfg(test)]
+    pub(in crate::recovery::desktop) fn refresh_deferred(&self) -> bool {
+        self.inventory.deferred()
+    }
     pub fn request_refresh(&mut self) {
-        if self.sender.is_none() {
+        if !self.worker.connected() {
             return;
         }
         if !self.idle() || self.refresh().is_err() {
-            self.refresh_pending = true;
+            self.inventory.defer();
         }
     }
     pub fn reclaim_retained_backups(&mut self) -> Result<(), String> {
@@ -275,7 +483,7 @@ impl Recovery {
         if !self.idle() {
             return None;
         }
-        if self.refresh_pending || self.closing_ids.iter().any(|row| !row.1) || matches!(self.held.as_ref(), Some((_, Request::OpenCopy))) {
+        if self.inventory.deferred() || self.closing_ids.iter().any(ClosingCopy::queued) || matches!(self.restore, RestoreState::OpenCopy(_)) {
             return Some(POLL);
         }
         let now = Instant::now();
@@ -286,20 +494,21 @@ impl Recovery {
         if !self.idle() {
             return Ok(());
         }
-        if self.refresh_pending {
+        if self.inventory.deferred() {
             return self.refresh();
         }
-        if let Some(index) = self.closing_ids.iter().position(|row| !row.1) {
-            self.send(Task::Delete(None, self.closing_ids[index].0.clone()))?;
-            self.closing_ids[index].1 = true;
+        if let Some(index) = self.closing_ids.iter().position(ClosingCopy::queued) {
+            let id = self.closing_ids[index].id().to_owned();
+            self.send(Task::Delete(None, id.clone()))?;
+            self.closing_ids[index] = ClosingCopy::Deleting(id);
             return Ok(());
         }
         let Some(next) = docs.find(|item| item.slot.scheduled(item.wants_copy, item.rev, now).is_some_and(|due| due <= now)) else { return Ok(()) };
         if !next.wants_copy {
-            let key = next.slot.id.clone().ok_or("missing recovery record id")?;
+            let key = next.slot.record_id().ok_or("missing recovery record id")?.to_owned();
             return self.send(Task::Delete(Some(next.id), key));
         }
-        let key = next.slot.id.clone().map_or_else(new_id, Ok)?;
+        let key = next.slot.record_id().map_or_else(new_id, |id| Ok(id.to_owned()))?;
         let name = next.path.and_then(Path::file_name).map_or_else(|| String::from("Untitled draft"), |os| os.to_string_lossy().into_owned());
         let info = RecoveryInfo { id: key.clone(), saved_at: crate::cmd::now_iso(), name };
         let copy = Snapshot::new(info, next.doc.clone());

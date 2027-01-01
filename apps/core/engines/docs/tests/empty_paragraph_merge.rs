@@ -48,7 +48,9 @@ fn merging_an_empty_heading_retains_the_other_paragraph_and_its_history() {
             let mut session = editing_session();
             let expected = session.doc.para_at(&body).expect("original body").clone();
             session.sel = selection.clone();
-            session.pending = pending_size.map(|size| CharProps { size: Some(size), bold: Some(true), ..Default::default() });
+            if let Some(size) = pending_size {
+                session.set_pending_props(CharProps { size: Some(size), bold: Some(true), ..Default::default() });
+            }
             let before = serde_json::to_value(&session.doc.body).unwrap();
 
             command(&mut session, operation, &no_args);
@@ -62,7 +64,7 @@ fn merging_an_empty_heading_retains_the_other_paragraph_and_its_history() {
                 (c.font, c.size, c.bold, c.italic)
             };
             assert_eq!(resolved(survivor), resolved(&expected));
-            assert!(session.pending.is_none());
+            assert!(session.pending_props().is_none());
             outline_after_merge(&session.doc);
 
             let after = serde_json::to_value(&session.doc.body).unwrap();

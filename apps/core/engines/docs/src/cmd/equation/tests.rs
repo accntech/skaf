@@ -850,7 +850,7 @@ fn paste_formatting_and_failed_pastes_preserve_the_active_editor() {
     for id in ["edit.paste", "edit.pasteMerge"] {
         assert!(editor.run(id, &json!({})).is_err());
         assert_eq!((&editor.math, &editor.sel), (&editing, &caret));
-        assert!(!editor.math_left);
+        assert!(editor.equation_exit != crate::session::EquationExit::AfterObject);
     }
     command(&mut editor, "edit.pasteText", json!({"text":" appendix"}));
     assert!(editor.math.is_none());

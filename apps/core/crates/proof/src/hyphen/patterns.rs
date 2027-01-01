@@ -124,13 +124,61 @@ enum Section {
     Ignore,
 }
 
+#[derive(Default)]
+struct SectionReader {
+    current: Section,
+    directive: Option<Section>,
+    depth: usize,
+}
+
+impl SectionReader {
+    fn token(&mut self, token: &str, result: &mut Patterns) {
+        if matches!(self.current, Section::Ignore) {
+            return;
+        }
+        if let Some(command) = token.strip_prefix('\\') {
+            self.directive = Some(match command {
+                "patterns" => Section::Patterns,
+                "hyphenation" => Section::Exceptions,
+                _ => Section::Ignore,
+            });
+            return;
+        }
+        // Plain-token files can declare a new section without braces.
+        if let Some(next @ (Section::Patterns | Section::Exceptions)) = self.directive.take() {
+            self.current = next;
+        }
+        if matches!(self.current, Section::Exceptions) || token.contains('-') {
+            result.insert_exception(token);
+        } else {
+            result.insert(token);
+        }
+    }
+
+    fn delimiter(&mut self, ch: char) {
+        match ch {
+            '{' => {
+                if let Some(next) = self.directive.take() {
+                    self.current = next;
+                }
+                self.depth += 1;
+            }
+            '}' => {
+                self.depth = self.depth.saturating_sub(1);
+                if self.depth == 0 {
+                    *self = Self::default();
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 impl Patterns {
     /// Accept plain tokens and TeX patterns or exception groups. Ignore comments and other commands.
     pub fn parse(text: &str) -> Self {
         let mut result = Self::default();
-        let mut section = Section::Patterns;
-        let mut pending = None;
-        let mut depth = 0usize;
+        let mut section = SectionReader::default();
         for line in text.lines() {
             let line = line.trim_start();
             if line.starts_with('#') {
@@ -143,44 +191,10 @@ impl Patterns {
                     start.get_or_insert(index);
                     continue;
                 }
-                if let Some(start) = start.take()
-                    && !matches!(section, Section::Ignore)
-                {
-                    let token = &line[start..index];
-                    if let Some(command) = token.strip_prefix('\\') {
-                        pending = Some(match command {
-                            "patterns" => Section::Patterns,
-                            "hyphenation" => Section::Exceptions,
-                            _ => Section::Ignore,
-                        });
-                    } else {
-                        // The plain-token format also accepts a section directive without braces.
-                        if let Some(next @ (Section::Patterns | Section::Exceptions)) = pending.take() {
-                            section = next;
-                        }
-                        if matches!(section, Section::Exceptions) || token.contains('-') {
-                            result.insert_exception(token);
-                        } else {
-                            result.insert(token);
-                        }
-                    }
+                if let Some(start) = start.take() {
+                    section.token(&line[start..index], &mut result);
                 }
-                match ch {
-                    '{' => {
-                        if let Some(next) = pending.take() {
-                            section = next;
-                        }
-                        depth += 1;
-                    }
-                    '}' => {
-                        depth = depth.saturating_sub(1);
-                        if depth == 0 {
-                            section = Section::Patterns;
-                            pending = None;
-                        }
-                    }
-                    _ => {}
-                }
+                section.delimiter(ch);
             }
         }
         // An over-budget pack must not silently replace a complete pattern set.

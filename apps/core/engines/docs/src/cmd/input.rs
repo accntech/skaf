@@ -144,9 +144,7 @@ fn write(editor: &mut Session, input: &str, source: Source<'_>) -> Result<Insert
         }
         content_changed = true;
     }
-    if let Some(point) = editor.pending_at.as_mut() {
-        point.clone_from(&cursor);
-    }
+    editor.move_carried_formatting(|anchor| anchor.clone_from(&cursor));
     editor.sel = crate::Selection::caret(cursor);
     editor.goal_x = None;
     Ok(match (content_changed, changed_control) {

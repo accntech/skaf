@@ -10,11 +10,15 @@ pub(in crate::word) struct EquationDrag {
     revision: u64,
     start: Point<Pixels>,
     pointer: Point<Pixels>,
-    moved: bool,
+    phase: DragPhase,
     grab: Option<Point<Pixels>>,
     last_scroll: Instant,
     turn: Option<(usize, Instant)>,
-    destination: Option<DropTarget>,
+}
+
+enum DragPhase {
+    Pressed,
+    Moving { destination: Option<DropTarget> },
 }
 
 enum DropTarget {
@@ -23,8 +27,19 @@ enum DropTarget {
 }
 
 impl EquationDrag {
+    fn moved(&self) -> bool {
+        matches!(self.phase, DragPhase::Moving { .. })
+    }
+
+    fn preview_destination(&self) -> Option<&DropTarget> {
+        match &self.phase {
+            DragPhase::Pressed => None,
+            DragPhase::Moving { destination } => destination.as_ref(),
+        }
+    }
+
     pub(in crate::word) fn cursor(&self) -> CursorStyle {
-        if self.moved && self.destination.is_none() {
+        if matches!(self.phase, DragPhase::Moving { destination: None }) {
             CursorStyle::OperationNotAllowed
         } else {
             CursorStyle::ClosedHand
@@ -37,7 +52,7 @@ impl EquationDrag {
         layout: &DocLayout,
         point: Point<Pixels>,
     ) -> Option<DropTarget> {
-        if (!self.moved && (point - self.start).magnitude() < MOVE_THRESHOLD)
+        if (!self.moved() && (point - self.start).magnitude() < MOVE_THRESHOLD)
             || self.revision != tab.session.rev()
             || tab.session.sel.ordered() != (self.source.clone(), equation_end(&self.source))
             || !tab.viewport.scroll.bounds().contains(&point)
@@ -126,7 +141,12 @@ impl WordTab {
         w: &Window,
         cx: &App,
     ) {
-        let Some(drag) = self.drags.equation_drag.as_mut().filter(|drag| drag.moved) else {
+        let Some(drag) = self
+            .drags
+            .equation_drag
+            .as_mut()
+            .filter(|drag| drag.moved())
+        else {
             return;
         };
         let now = cx.background_executor().now();
@@ -184,7 +204,11 @@ impl WordTab {
 
     pub(in crate::word) fn refresh_equation_drag(&mut self, layout: &DocLayout) {
         if let Some(mut drag) = self.drags.equation_drag.take() {
-            drag.destination = drag.destination(self, layout, drag.pointer);
+            if drag.moved() {
+                drag.phase = DragPhase::Moving {
+                    destination: drag.destination(self, layout, drag.pointer),
+                };
+            }
             self.drags.equation_drag = Some(drag);
         }
     }
@@ -205,7 +229,7 @@ impl WordTab {
             .drags
             .equation_drag
             .as_ref()
-            .and_then(|drag| drag.destination.as_ref())
+            .and_then(EquationDrag::preview_destination)
             && caret.page == page
         {
             overlays.push(
@@ -220,7 +244,12 @@ impl WordTab {
                     .into_any_element(),
             );
         }
-        if let Some(drag) = self.drags.equation_drag.as_ref().filter(|drag| drag.moved) {
+        if let Some(drag) = self
+            .drags
+            .equation_drag
+            .as_ref()
+            .filter(|drag| drag.moved())
+        {
             let sheet = self.viewport.stack.sheet(page);
             let pointer =
                 drag.pointer - self.viewport.scroll.bounds().origin - self.viewport.scroll.offset();
@@ -234,7 +263,7 @@ impl WordTab {
                     .debug_selector(|| "word-equation-drag-preview".into());
                 // Reuse the page raster for a full-size preview of the actual
                 // formula, including imported math that has no linear equivalent.
-                let preview = if let Some(DropTarget::Page(frame)) = &drag.destination
+                let preview = if let Some(DropTarget::Page(frame)) = drag.preview_destination()
                     && let Some(eq) = layout.equation_box(&drag.source, page)
                     && let Some(image) = self.rasters.image(eq.page)
                 {
@@ -256,7 +285,7 @@ impl WordTab {
                                 .h(px(source.h * scale)),
                         )
                 } else {
-                    let origin = match &drag.destination {
+                    let origin = match drag.preview_destination() {
                         Some(DropTarget::Page(frame)) => {
                             point(px(frame.x * scale), px(frame.top * scale))
                         }
@@ -270,7 +299,7 @@ impl WordTab {
                         .squircle_frame(
                             px(4.),
                             paper.bg,
-                            if drag.destination.is_some() {
+                            if drag.preview_destination().is_some() {
                                 accent
                             } else {
                                 paper.line
@@ -289,11 +318,7 @@ impl WordTab {
         }
 
         let (source, frame, selected) = if let Some(preview) = preview {
-            let Some(source) = self
-                .equation
-                .as_ref()
-                .and_then(|draft| draft.target.clone())
-            else {
+            let Some(source) = self.equation.draft().and_then(|draft| draft.target.clone()) else {
                 return overlays;
             };
             (source, preview.caret(), false)
@@ -416,7 +441,7 @@ trait WordEquationGripExt: crate::Host {
         }
         tab.session.math = None;
         tab.session.member = None;
-        tab.session.column = None;
+        tab.session.clear_column_block();
         tab.session.also_selected.clear();
         tab.session
             .set_selection(Selection::new(source.clone(), equation_end(source)));
@@ -441,11 +466,10 @@ trait WordEquationGripExt: crate::Host {
                 revision: tab.session.rev(),
                 start,
                 pointer: start,
-                moved: false,
+                phase: DragPhase::Pressed,
                 grab,
                 last_scroll: cx.background_executor().now(),
                 turn: None,
-                destination: None,
             }
         });
         w.focus(self.focus(), cx);
@@ -495,7 +519,9 @@ pub(in crate::word) fn track<Editor: crate::Host>(body: Div, cx: &Context<Editor
             };
             if event.pressed_button == Some(MouseButton::Left) {
                 drag.pointer = event.position;
-                drag.moved |= (event.position - drag.start).magnitude() >= MOVE_THRESHOLD;
+                if !drag.moved() && (event.position - drag.start).magnitude() >= MOVE_THRESHOLD {
+                    drag.phase = DragPhase::Moving { destination: None };
+                }
                 tab.drags.equation_drag = Some(drag);
                 cx.stop_propagation();
             }

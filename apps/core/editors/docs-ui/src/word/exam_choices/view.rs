@@ -110,7 +110,7 @@ impl ExamChoices {
         };
         let list = self.question_list(c, list_height, cx);
         let detail = self
-            .selected
+            .selected()
             .and_then(|id| groups.iter().find(|item| item.id == id))
             .map(|item| self.detail(item, c, preview_height, side_by_side, cx));
         let workspace = if side_by_side {
@@ -190,7 +190,7 @@ impl ExamChoices {
                     cx.listener(move |editor, _, _, cx| editor.select_exam_question(id, cx)),
                 )
                 .debug_selector(move || format!("exam-question-{id}"))
-                .selected(self.selected == Some(id))
+                .selected(self.selected() == Some(id))
                 .reveal_on_focus(&self.list_scroll)
                 .justify_start()
                 .items_center()
@@ -224,7 +224,7 @@ impl ExamChoices {
         cx: &Context<Editor>,
     ) -> Div {
         let id = batch_item.id;
-        let own = self.item.as_ref().filter(|item| item.id == id);
+        let own = self.item().filter(|item| item.id == id);
         let individual_layout = own.map_or(self.layout, |item| item.layout);
         let individual = own
             .and_then(|item| item.report.as_ref().ok())

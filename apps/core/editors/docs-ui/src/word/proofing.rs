@@ -38,20 +38,116 @@ impl Drop for Scan {
 }
 
 #[derive(Default)]
+enum ScanSchedule {
+    #[default]
+    Idle,
+    Debouncing {
+        _timer: Task<()>,
+    },
+    Queued,
+}
+
+#[derive(Default)]
+enum ScanWorker {
+    #[default]
+    Idle,
+    Running(Scan),
+}
+
+#[derive(Default)]
+enum DetailWork {
+    #[default]
+    Idle,
+    Queued,
+    Running {
+        _task: Task<()>,
+        follow_up: DetailFollowUp,
+    },
+}
+
+enum DetailFollowUp {
+    None,
+    Queued,
+}
+
+impl DetailWork {
+    fn queue(&mut self) {
+        match self {
+            Self::Running { follow_up, .. } => *follow_up = DetailFollowUp::Queued,
+            _ => *self = Self::Queued,
+        }
+    }
+
+    fn clear_queue(&mut self) {
+        match self {
+            Self::Running { follow_up, .. } => *follow_up = DetailFollowUp::None,
+            _ => *self = Self::Idle,
+        }
+    }
+
+    fn started(&mut self, task: Task<()>) {
+        *self = Self::Running {
+            _task: task,
+            follow_up: DetailFollowUp::None,
+        };
+    }
+
+    fn finished(&mut self) {
+        *self = if matches!(
+            self,
+            Self::Running {
+                follow_up: DetailFollowUp::Queued,
+                ..
+            }
+        ) {
+            Self::Queued
+        } else {
+            Self::Idle
+        };
+    }
+}
+
+#[derive(Default)]
+enum ReviewPresentation {
+    #[default]
+    Hidden,
+    Open(ReviewSelection),
+}
+
+#[derive(Default)]
+enum ReviewSelection {
+    #[default]
+    None,
+    AwaitingDetails(DetailRequest),
+    NoDetails(DetailRequest),
+    Ready {
+        request: DetailRequest,
+        detail: Value,
+    },
+}
+
+impl ReviewSelection {
+    fn request(&self) -> Option<&DetailRequest> {
+        match self {
+            Self::None => None,
+            Self::AwaitingDetails(request)
+            | Self::NoDetails(request)
+            | Self::Ready { request, .. } => Some(request),
+        }
+    }
+}
+
+#[derive(Default)]
 pub(super) struct Panel {
     sequence: u64,
-    review_open: bool,
+    review: ReviewPresentation,
     pub request: Option<Request>,
-    pending_scan: bool,
-    debounce: Option<Task<()>>,
-    scan: Option<Scan>,
+    scan_schedule: ScanSchedule,
+    scan: ScanWorker,
     observer: Option<Task<()>>,
-    pub report: Option<DisplayReport>,
+    report: Option<DisplayReport>,
     pub filter: ProofFilter,
-    pub selected: Option<DetailRequest>,
-    pub detail: Option<Value>,
-    pending_detail: bool,
-    details: Option<Task<()>>,
+    details: DetailWork,
     pub scroll: UniformListScrollHandle,
     #[cfg(feature = "test-support")]
     scan_gate: Option<async_channel::Receiver<()>>,
@@ -60,47 +156,92 @@ pub(super) struct Panel {
 }
 
 impl Panel {
+    pub fn report(&self) -> Option<&DisplayReport> {
+        self.report.as_ref()
+    }
+
+    pub fn selected(&self) -> Option<&DetailRequest> {
+        match &self.review {
+            ReviewPresentation::Open(selection) => selection.request(),
+            ReviewPresentation::Hidden => None,
+        }
+    }
+
+    pub fn detail(&self) -> Option<&Value> {
+        match &self.review {
+            ReviewPresentation::Open(ReviewSelection::Ready { detail, .. }) => Some(detail),
+            _ => None,
+        }
+    }
+
+    fn set_review_open(&mut self, open: bool) -> bool {
+        match (&self.review, open) {
+            (ReviewPresentation::Hidden, true) => {
+                self.review = ReviewPresentation::Open(ReviewSelection::None);
+                true
+            }
+            (ReviewPresentation::Open(_), false) => {
+                self.review = ReviewPresentation::Hidden;
+                self.reset_review();
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn set_selection(&mut self, next: ReviewSelection) {
+        if let ReviewPresentation::Open(selection) = &mut self.review {
+            *selection = next;
+        }
+    }
+
+    fn accept_details(&mut self, request: DetailRequest, detail: Option<Value>) {
+        self.set_selection(match detail {
+            Some(detail) => ReviewSelection::Ready { request, detail },
+            None => ReviewSelection::NoDetails(request),
+        });
+    }
+
     fn next_sequence(&mut self) -> u64 {
         self.sequence = self.sequence.wrapping_add(1);
         self.sequence
     }
 
     fn cancel_scan(&self) {
-        if let Some(scan) = &self.scan {
+        if let ScanWorker::Running(scan) = &self.scan {
             scan.cancelled.store(true, Ordering::Relaxed);
         }
     }
 
     fn reset_review(&mut self) {
         self.filter = ProofFilter::All;
-        self.selected = None;
-        self.detail = None;
-        self.pending_detail = false;
+        self.set_selection(ReviewSelection::None);
+        self.details.clear_queue();
         self.scroll = Default::default();
     }
 
     fn close(&mut self) {
         self.cancel_scan();
         self.request = None;
-        self.pending_scan = false;
-        self.debounce = None;
+        self.scan_schedule = ScanSchedule::Idle;
         self.observer = None;
         self.report = None;
-        self.review_open = false;
+        self.review = ReviewPresentation::Hidden;
         self.reset_review();
     }
 
     fn select_report_issue(&mut self, index: Option<usize>) {
-        if self.selected.is_none()
+        if self.selected().is_none()
             && let Some(report) = &self.report
             && let Some(issue) = index.and_then(|index| report.issues.get(index)).cloned()
         {
-            self.selected = Some(DetailRequest {
+            let selected = DetailRequest {
                 report: report.request,
                 issue,
                 sequence: self.next_sequence(),
-            });
-            self.pending_detail = true;
+            };
+            self.set_selection(ReviewSelection::AwaitingDetails(selected));
+            self.details.queue();
         }
         if let Some(row) = self.selected_row() {
             self.reveal_row(row);
@@ -117,7 +258,7 @@ impl Panel {
     }
 
     pub fn selected_row(&self) -> Option<usize> {
-        let selected = self.selected.as_ref()?;
+        let selected = self.selected()?;
         let report = self.report.as_ref()?;
         if selected.report != report.request {
             return None;
@@ -141,13 +282,13 @@ impl Panel {
     }
 
     pub fn can_continue(&self) -> bool {
-        if self.selected.as_ref().map(|selected| selected.report) != self.request {
+        if self.selected().map(|selected| selected.report) != self.request {
             return false;
         }
         let Some(report) = &self.report else {
-            return self.selected.is_some();
+            return self.selected().is_some();
         };
-        self.selected.is_some()
+        self.selected().is_some()
             && match self.selected_row() {
                 Some(index) => report.more && report.adjacent(index, true, self.filter).is_none(),
                 None => true,
@@ -177,13 +318,15 @@ trait WordProofingLocal: crate::Host {
 
     fn start_proof_scan(&mut self, cx: &mut Context<Self>) {
         let panel = &mut self.words_mut().proof;
-        if panel.scan.is_some() || !panel.pending_scan {
+        if matches!(panel.scan, ScanWorker::Running(_))
+            || !matches!(panel.scan_schedule, ScanSchedule::Queued)
+        {
             return;
         }
         let Some(request) = panel.request else {
             return;
         };
-        panel.pending_scan = false;
+        panel.scan_schedule = ScanSchedule::Idle;
         let cancelled = Arc::new(AtomicBool::new(false));
         let stop = cancelled.clone();
         #[cfg(feature = "test-support")]
@@ -231,25 +374,23 @@ trait WordProofingLocal: crate::Host {
                         );
                     panel.report = report;
                     if panel
-                        .selected
-                        .as_ref()
+                        .selected()
                         .is_some_and(|selected| selected.report != request)
                     {
-                        panel.selected = None;
-                        panel.detail = None;
+                        panel.set_selection(ReviewSelection::None);
                     }
-                    if panel.review_open {
+                    if matches!(panel.review, ReviewPresentation::Open(_)) {
                         panel.select_report_issue(index);
                     }
                 }
                 editor.start_proof_details(cx);
-                editor.words_mut().proof.scan = None;
+                editor.words_mut().proof.scan = ScanWorker::Idle;
                 editor.sync_word_proof(cx);
                 editor.start_proof_scan(cx);
                 cx.notify();
             });
         });
-        panel.scan = Some(Scan {
+        panel.scan = ScanWorker::Running(Scan {
             cancelled,
             _task: task,
         });
@@ -257,11 +398,11 @@ trait WordProofingLocal: crate::Host {
 
     fn start_proof_details(&mut self, cx: &mut Context<Self>) {
         let panel = &mut self.words_mut().proof;
-        if panel.details.is_some() || !panel.pending_detail {
+        if !matches!(panel.details, DetailWork::Queued) {
             return;
         }
-        panel.pending_detail = false;
-        let Some(request) = panel.selected.clone() else {
+        panel.details.clear_queue();
+        let Some(request) = panel.selected().cloned() else {
             return;
         };
         if !self.current_proof_detail(&request) {
@@ -275,23 +416,26 @@ trait WordProofingLocal: crate::Host {
         #[cfg(feature = "test-support")]
         let gate = self.words_mut().proof.detail_gate.take();
         let issue = request.issue.clone();
-        self.words_mut().proof.details = Some(cx.spawn(async move |editor, cx| {
-            let detail = cx
-                .background_spawn(async move { snapshot.details(&issue) })
-                .await;
-            #[cfg(feature = "test-support")]
-            if let Some(gate) = gate {
-                let _ = gate.recv().await;
-            }
-            let _ = editor.update(cx, |editor, cx| {
-                if editor.current_proof_detail(&request) {
-                    editor.words_mut().proof.detail = detail;
+        self.words_mut()
+            .proof
+            .details
+            .started(cx.spawn(async move |editor, cx| {
+                let detail = cx
+                    .background_spawn(async move { snapshot.details(&issue) })
+                    .await;
+                #[cfg(feature = "test-support")]
+                if let Some(gate) = gate {
+                    let _ = gate.recv().await;
                 }
-                editor.words_mut().proof.details = None;
-                editor.start_proof_details(cx);
-                cx.notify();
-            });
-        }));
+                let _ = editor.update(cx, |editor, cx| {
+                    if editor.current_proof_detail(&request) {
+                        editor.words_mut().proof.accept_details(request, detail);
+                    }
+                    editor.words_mut().proof.details.finished();
+                    editor.start_proof_details(cx);
+                    cx.notify();
+                });
+            }));
     }
 
     fn select_proof_row(
@@ -315,23 +459,18 @@ trait WordProofingLocal: crate::Host {
             return;
         };
         let selection = issue.selection(request.key.story);
-        panel.selected = Some(DetailRequest {
-            report: request,
-            issue,
-            sequence: panel.next_sequence(),
-        });
-        panel.detail = None;
-        panel.pending_detail = true;
+        let selected = DetailRequest { report: request, issue, sequence: panel.next_sequence() };
+        panel.set_selection(ReviewSelection::AwaitingDetails(selected));
+        panel.details.queue();
         panel.reveal_row(index);
         let focus = self.focus().clone();
-        if self.word().is_some_and(|tab| tab.ime.composition.is_some()) {
+        if self.word().is_some_and(|tab| tab.ime.composing()) {
             self.end_word_input();
         }
         if let Some(tab) = self.word_mut() {
             tab.inspector_scroll.set_offset(point(px(0.), px(0.)));
             tab.session.close_typing();
-            tab.session.column = None;
-            tab.session.column_mode = false;
+            tab.session.clear_rectangular_selection();
             tab.session.also_selected.clear();
             tab.session.set_selection(selection);
             if let Some(caret) = tab
@@ -364,11 +503,7 @@ pub(in crate::word) trait WordProofingOps: crate::Host {
             return;
         };
         let panel = &mut self.words_mut().proof;
-        let opening_review = review_open && !panel.review_open;
-        if panel.review_open && !review_open {
-            panel.reset_review();
-        }
-        panel.review_open = review_open;
+        let opening_review = panel.set_review_open(review_open);
         if panel
             .request
             .is_some_and(|request| request.tab == tab && request.key == key)
@@ -380,8 +515,8 @@ pub(in crate::word) trait WordProofingOps: crate::Host {
                     .filter(|report| Some(report.request) == panel.request)
                     .and_then(|report| report.first_for(panel.filter));
                 panel.select_report_issue(first);
-                if panel.debounce.take().is_some() {
-                    panel.pending_scan = true;
+                if matches!(panel.scan_schedule, ScanSchedule::Debouncing { .. }) {
+                    panel.scan_schedule = ScanSchedule::Queued;
                     self.start_proof_scan(cx);
                 }
                 self.start_proof_details(cx);
@@ -389,8 +524,11 @@ pub(in crate::word) trait WordProofingOps: crate::Host {
             return;
         }
         let debounce = panel.request.is_some() && !opening_review;
-        panel.debounce = None;
-        panel.pending_scan = !debounce;
+        panel.scan_schedule = if debounce {
+            ScanSchedule::Idle
+        } else {
+            ScanSchedule::Queued
+        };
         panel.cancel_scan();
         let same_story = panel
             .request
@@ -400,22 +538,21 @@ pub(in crate::word) trait WordProofingOps: crate::Host {
             key,
             sequence: panel.next_sequence(),
         });
-        panel.pending_detail = false;
+        panel.details.clear_queue();
         if !same_story {
             panel.report = None;
-            panel.selected = None;
-            panel.detail = None;
+            panel.set_selection(ReviewSelection::None);
             panel.scroll = Default::default();
         }
         if debounce {
-            panel.debounce = Some(cx.spawn(async move |editor, cx| {
+            let timer = cx.spawn(async move |editor, cx| {
                 cx.background_executor().timer(DEBOUNCE).await;
                 let _ = editor.update(cx, |editor, cx| {
-                    editor.words_mut().proof.debounce = None;
-                    editor.words_mut().proof.pending_scan = true;
+                    editor.words_mut().proof.scan_schedule = ScanSchedule::Queued;
                     editor.start_proof_scan(cx);
                 });
-            }));
+            });
+            panel.scan_schedule = ScanSchedule::Debouncing { _timer: timer };
         }
         if panel.observer.is_none() {
             panel.observer = Some(cx.spawn(async move |editor, cx| {
@@ -444,8 +581,7 @@ pub(in crate::word) trait WordProofingOps: crate::Host {
             && self
                 .words()
                 .proof
-                .selected
-                .as_ref()
+                .selected()
                 .is_some_and(|selected| {
                     selected.sequence == request.sequence && selected.issue == request.issue
                 })
@@ -465,13 +601,17 @@ pub(in crate::word) trait WordProofingOps: crate::Host {
         {
             panel.filter = ProofFilter::All;
         }
-        panel.pending_detail = false;
-        panel.selected = issue.map(|issue| DetailRequest {
-            report,
-            issue,
-            sequence: panel.next_sequence(),
-        });
-        panel.detail = panel.selected.as_ref().map(|_| result);
+        panel.details.clear_queue();
+        if let Some(issue) = issue {
+            let request = DetailRequest {
+                report,
+                issue,
+                sequence: panel.next_sequence(),
+            };
+            panel.accept_details(request, Some(result));
+        } else {
+            panel.set_selection(ReviewSelection::None);
+        }
         if let Some(row) = panel.selected_row() {
             panel.reveal_row(row);
         }
@@ -487,8 +627,7 @@ pub(in crate::word) trait WordProofingOps: crate::Host {
         let keep_selected = self
             .words_mut()
             .proof
-            .selected
-            .as_ref()
+            .selected()
             .is_some_and(|selected| filter.matches(selected.issue.kind));
         if !keep_selected {
             let next = self
@@ -501,9 +640,8 @@ pub(in crate::word) trait WordProofingOps: crate::Host {
                 self.select_proof_row(request, index, w, cx);
                 return;
             }
-            self.words_mut().proof.selected = None;
-            self.words_mut().proof.detail = None;
-            self.words_mut().proof.pending_detail = false;
+            self.words_mut().proof.set_selection(ReviewSelection::None);
+            self.words_mut().proof.details.clear_queue();
         } else if let Some(row) = self.words().proof.selected_row() {
             self.words().proof.reveal_row(row);
         }
@@ -516,7 +654,7 @@ pub(in crate::word) trait WordProofingOps: crate::Host {
         }
         let panel = &self.words().proof;
         if panel.can_continue() {
-            if let Some(selected) = &panel.selected {
+            if let Some(selected) = panel.selected() {
                 let target = CommandTarget::Continue(selected.clone());
                 self.run_proof_action(target, w, cx);
             }
@@ -540,8 +678,7 @@ pub(in crate::word) trait WordProofingOps: crate::Host {
         let Some(original) = self
             .words_mut()
             .proof
-            .detail
-            .as_ref()
+            .detail()
             .and_then(|detail| detail["text"].as_str())
             .map(str::to_owned)
         else {

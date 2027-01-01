@@ -78,10 +78,10 @@ fn column_mode_accepts_keyboard_navigation_and_mouse_coordinates() {
     assert_eq!(command(&mut edit, "caret.down")["rows"], json!(vec!["bc"; 3]));
     command(&mut edit, "text.backspace");
     assert_eq!(body_texts(&edit), ["adef"; 3]);
-    assert!(!edit.column_mode);
+    assert!(!edit.column_mode());
     command(&mut edit, "select.column");
     command(&mut edit, "select.collapse");
-    assert!(!edit.column_mode);
+    assert!(!edit.column_mode());
 
     let mut edit = column_doc();
     let layout = edit.layout();

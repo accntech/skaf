@@ -1,7 +1,41 @@
 //! Character formatting at a caret or selection, including transient input state.
-use document::{Path, StoryRef, props::CharProps};
+use document::{Path, Pos, StoryRef, props::CharProps};
 
 use super::super::{Selection, Session};
+
+/// Typing formatting shared by the live editor, undo, rollback, and parked tabs.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) enum PendingFormatting {
+    #[default]
+    None,
+    Explicit(CharProps),
+    BackspaceCarried {
+        format: CharProps,
+        anchor: Pos,
+    },
+}
+
+impl PendingFormatting {
+    fn props(&self) -> Option<&CharProps> {
+        match self {
+            Self::None => None,
+            Self::Explicit(format) | Self::BackspaceCarried { format, .. } => Some(format),
+        }
+    }
+
+    fn props_mut(&mut self) -> Option<&mut CharProps> {
+        match self {
+            Self::None => None,
+            Self::Explicit(format) | Self::BackspaceCarried { format, .. } => Some(format),
+        }
+    }
+
+    pub(crate) fn forget_carried(&mut self) {
+        if matches!(self, Self::BackspaceCarried { .. }) {
+            *self = Self::None;
+        }
+    }
+}
 
 struct TypingContext<'a> {
     extend_link: bool,
@@ -69,26 +103,75 @@ impl Session {
     /// Explicit formatting can outlive the current position. Carried
     /// formatting stays valid only at its collapsed anchor.
     fn carried_is_stale(&self) -> bool {
-        self.pending_at.as_ref().is_some_and(|anchor| !self.sel.is_collapsed() || &self.sel.drag.end != anchor)
+        matches!(&self.formatting, PendingFormatting::BackspaceCarried { anchor, .. }
+            if !self.sel.is_collapsed() || &self.sel.drag.end != anchor)
     }
 
     pub fn waiting(&self) -> Option<&CharProps> {
-        if self.carried_is_stale() {
-            return None;
+        if self.carried_is_stale() { None } else { self.pending_props() }
+    }
+
+    /// The saved typing properties before checking their caret anchor.
+    pub fn pending_props(&self) -> Option<&CharProps> {
+        self.formatting.props()
+    }
+
+    pub fn clear_pending_formatting(&mut self) {
+        self.formatting = PendingFormatting::None;
+    }
+
+    pub(crate) fn pending_props_mut(&mut self) -> Option<&mut CharProps> {
+        self.formatting.props_mut()
+    }
+
+    /// Replace the properties for the next typed text, preserving an existing caret anchor.
+    pub fn set_pending_props(&mut self, properties: CharProps) {
+        if let Some(format) = self.pending_props_mut() {
+            *format = properties;
+        } else {
+            self.formatting = PendingFormatting::Explicit(properties);
         }
-        self.pending.as_ref()
+    }
+
+    pub(crate) fn pending_formatting(&self) -> PendingFormatting {
+        self.formatting.clone()
+    }
+
+    pub(crate) fn pending_formatting_matches(&self, saved: &PendingFormatting) -> bool {
+        &self.formatting == saved
+    }
+
+    pub(crate) fn replace_pending_formatting(&mut self, next: PendingFormatting) -> PendingFormatting {
+        std::mem::replace(&mut self.formatting, next)
+    }
+
+    pub(crate) fn carry_formatting(&mut self, format: Option<CharProps>, anchor: Pos) {
+        self.formatting = format.map_or(PendingFormatting::None, |format| PendingFormatting::BackspaceCarried { format, anchor });
+    }
+
+    pub(crate) fn move_carried_formatting(&mut self, update: impl FnOnce(&mut Pos)) {
+        if let PendingFormatting::BackspaceCarried { anchor, .. } = &mut self.formatting {
+            update(anchor);
+        }
+    }
+
+    pub(in crate::session) fn finish_pending_formatting_edit(&mut self, before: PendingFormatting) {
+        if let PendingFormatting::BackspaceCarried { format: prior, anchor: previous } = before
+            && let PendingFormatting::BackspaceCarried { format, anchor } = &mut self.formatting
+            && *anchor == previous
+            && *format != prior
+        {
+            *anchor = self.sel.drag.end.clone();
+        }
+        self.drop_stale_carried();
     }
 
     pub(crate) fn forget_carried(&mut self) {
-        // No anchor means the user explicitly chose the formatting.
-        if self.pending_at.is_none() {
-            return;
-        }
-        (self.pending_at, self.pending) = (None, None);
+        self.formatting.forget_carried();
     }
 
     pub(crate) fn drop_stale_carried(&mut self) {
-        if self.carried_is_stale() || self.pending.is_none() {
+        if self.carried_is_stale() {
             self.forget_carried();
         }
     }

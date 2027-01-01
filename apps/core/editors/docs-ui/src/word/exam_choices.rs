@@ -80,6 +80,17 @@ struct ItemPreview {
     report: Result<Report>,
 }
 
+enum QuestionReview {
+    Unselected,
+    Selected(usize),
+    Preview(ItemPreview),
+}
+
+enum ReviewProgress {
+    Reviewing,
+    AppliedItem,
+}
+
 pub struct ExamChoices {
     tab: WordId,
     has_selection: bool,
@@ -87,9 +98,8 @@ pub struct ExamChoices {
     layout: Layout,
     report: Result<Report>,
     excluded: BTreeSet<usize>,
-    selected: Option<usize>,
-    item: Option<ItemPreview>,
-    applied_item: bool,
+    question: QuestionReview,
+    progress: ReviewProgress,
     search: Entity<InputState>,
     list_scroll: ScrollHandle,
     detail_scroll: ScrollHandle,
@@ -152,7 +162,26 @@ impl ExamChoices {
     }
 
     pub fn applied_item(&self) -> bool {
-        self.applied_item
+        matches!(self.progress, ReviewProgress::AppliedItem)
+    }
+
+    fn selected(&self) -> Option<usize> {
+        match &self.question {
+            QuestionReview::Unselected => None,
+            QuestionReview::Selected(id) => Some(*id),
+            QuestionReview::Preview(item) => Some(item.id),
+        }
+    }
+
+    fn select(&mut self, id: Option<usize>) {
+        self.question = id.map_or(QuestionReview::Unselected, QuestionReview::Selected);
+    }
+
+    fn item(&self) -> Option<&ItemPreview> {
+        match &self.question {
+            QuestionReview::Preview(item) => Some(item),
+            _ => None,
+        }
     }
 
     fn groups(&self) -> &[ChoiceGroup] {
@@ -169,7 +198,7 @@ impl ExamChoices {
         let query = self.query(cx);
         let mut matches = self.groups().iter().filter(|item| item.matches(&query));
         let first = matches.next()?;
-        self.selected
+        self.selected()
             .filter(|id| *id == first.id || matches.any(|item| item.id == *id))
             .or(Some(first.id))
     }
@@ -225,7 +254,7 @@ pub(in crate::word) trait WordExamChoicesOps: crate::Host {
                     });
             if invalidated {
                 exam.excluded.clear();
-                exam.selected = None;
+                exam.select(None);
                 exam.list_scroll.set_offset(Point::default());
             }
             *dialog.error = None;
@@ -233,10 +262,9 @@ pub(in crate::word) trait WordExamChoicesOps: crate::Host {
             exam.scope = scope;
             exam.layout = layout;
             exam.report = report;
-            exam.selected = exam.fallback_selection(cx);
-            exam.item = None;
+            exam.select(exam.fallback_selection(cx));
             exam.detail_scroll.set_offset(Point::default());
-            if let Some(id) = exam.selected {
+            if let Some(id) = exam.selected() {
                 self.preview_exam_question(id, layout, cx);
             }
             cx.notify();
@@ -245,8 +273,7 @@ pub(in crate::word) trait WordExamChoicesOps: crate::Host {
 
     fn select_exam_question(&mut self, id: usize, cx: &mut Context<Self>) {
         if let Some(exam) = self.dialog_mut().and_then(|d| d.body.exam_choices_mut()) {
-            exam.selected = Some(id);
-            exam.item = None;
+            exam.select(Some(id));
             exam.detail_scroll.set_offset(Point::default());
             let layout = exam.layout;
             self.preview_exam_question(id, layout, cx);
@@ -259,7 +286,7 @@ pub(in crate::word) trait WordExamChoicesOps: crate::Host {
             return;
         };
         if self.active_word() != Some(exam.tab)
-            || exam.selected != Some(id)
+            || exam.selected() != Some(id)
             || exam.scope == Scope::Manual
         {
             return;
@@ -271,7 +298,7 @@ pub(in crate::word) trait WordExamChoicesOps: crate::Host {
             && let Some(exam) = dialog.body.exam_choices_mut()
         {
             *dialog.error = None;
-            exam.item = Some(ItemPreview { id, layout, report });
+            exam.question = QuestionReview::Preview(ItemPreview { id, layout, report });
             cx.notify();
         }
     }
@@ -293,9 +320,8 @@ pub(in crate::word) trait WordExamChoicesOps: crate::Host {
         let scope = exam.scope;
         let (layout, report) = if let Some(id) = only {
             let item = exam
-                .item
-                .as_ref()
-                .filter(|item| item.id == id && exam.selected == Some(id))
+                .item()
+                .filter(|item| item.id == id && exam.selected() == Some(id))
                 .context("Choose a layout for this question first.")?;
             (item.layout, &item.report)
         } else {
@@ -419,9 +445,8 @@ pub trait WordExamChoicesExt: crate::Host {
             exam.list_scroll.set_offset(Point::default());
             exam.detail_scroll.set_offset(Point::default());
             let selected = exam.fallback_selection(cx);
-            if exam.selected != selected {
-                exam.selected = selected;
-                exam.item = None;
+            if exam.selected() != selected {
+                exam.select(selected);
                 if let Some(id) = selected {
                     let layout = exam.layout;
                     editor.preview_exam_question(id, layout, cx);
@@ -436,11 +461,13 @@ pub trait WordExamChoicesExt: crate::Host {
             scope,
             layout,
             report,
-            selected,
+            question: match item {
+                Some(item) => QuestionReview::Preview(item),
+                None => selected.map_or(QuestionReview::Unselected, QuestionReview::Selected),
+            },
             search,
             excluded: Default::default(),
-            item,
-            applied_item: false,
+            progress: ReviewProgress::Reviewing,
             list_scroll: ScrollHandle::new(),
             detail_scroll: ScrollHandle::new(),
         })
@@ -459,7 +486,7 @@ trait WordExamChoicesLocal: crate::Host {
         };
         let scope = exam.scope;
         let layout = exam.layout;
-        let own_layout = exam.item.as_ref().map_or(layout, |item| item.layout);
+        let own_layout = exam.item().map_or(layout, |item| item.layout);
         let Some(tab) = self.word_mut() else { return };
         let report = scan(tab, scope, layout, None);
         if let Some(dialog) = self.dialog_mut()
@@ -486,17 +513,16 @@ trait WordExamChoicesLocal: crate::Host {
                             (a.id == id || exam.excluded.contains(&a.id)).then_some(b.id)
                         })
                         .collect();
-                    exam.selected = selected;
+                    exam.select(selected);
                 } else {
                     exam.excluded.clear();
-                    exam.selected = None;
+                    exam.select(None);
                 }
             }
             exam.report = report;
-            exam.selected = exam.fallback_selection(cx);
-            exam.item = None;
-            exam.applied_item = true;
-            if let Some(id) = exam.selected {
+            exam.select(exam.fallback_selection(cx));
+            exam.progress = ReviewProgress::AppliedItem;
+            if let Some(id) = exam.selected() {
                 self.preview_exam_question(id, own_layout, cx);
             }
             cx.notify();

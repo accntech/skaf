@@ -9,7 +9,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError, RwLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
 };
 
@@ -161,10 +161,62 @@ pub(crate) fn network_off() -> String {
 #[derive(Default)]
 struct Profile {
     service: Option<Arc<dyn Backend>>,
-    list: Mutex<Option<Arc<[Pack]>>>,
-    refreshed: AtomicBool,
-    attempted: AtomicBool,
+    catalog: Mutex<CatalogState>,
     queue: Mutex<jobs::Queue>,
+}
+
+#[derive(Default)]
+enum CatalogSnapshot {
+    #[default]
+    Unloaded,
+    Local(Arc<[Pack]>),
+    Remote(Arc<[Pack]>),
+}
+
+#[derive(Default)]
+enum AutomaticRefresh {
+    #[default]
+    Eligible,
+    Consumed,
+}
+
+#[derive(Default)]
+struct CatalogState {
+    snapshot: CatalogSnapshot,
+    automatic: AutomaticRefresh,
+}
+
+impl CatalogSnapshot {
+    fn items(&self) -> Option<&Arc<[Pack]>> {
+        match self {
+            Self::Unloaded => None,
+            Self::Local(items) | Self::Remote(items) => Some(items),
+        }
+    }
+}
+
+impl CatalogState {
+    fn claim_automatic_refresh(&mut self) -> bool {
+        matches!(std::mem::replace(&mut self.automatic, AutomaticRefresh::Consumed), AutomaticRefresh::Eligible)
+    }
+
+    fn publish_local(&mut self, snapshot: Arc<[Pack]>) -> Arc<[Pack]> {
+        if let Some(items) = self.snapshot.items() {
+            return Arc::clone(items);
+        }
+        self.snapshot = CatalogSnapshot::Local(Arc::clone(&snapshot));
+        GENERATION.fetch_add(1, Ordering::AcqRel);
+        snapshot
+    }
+
+    fn publish_remote(&mut self, items: Arc<[Pack]>) {
+        self.snapshot = CatalogSnapshot::Remote(items);
+        GENERATION.fetch_add(1, Ordering::AcqRel);
+    }
+
+    fn refreshed(&self) -> bool {
+        matches!(self.snapshot, CatalogSnapshot::Remote(_))
+    }
 }
 
 fn normalized(items: Vec<Pack>) -> Arc<[Pack]> {
@@ -188,19 +240,14 @@ impl Profile {
         std::ptr::eq(self, profile().as_ref())
     }
     fn catalog(&self) -> Arc<[Pack]> {
-        if let Some(items) = locked(&self.list).as_ref() {
+        if let Some(items) = locked(&self.catalog).snapshot.items() {
             return Arc::clone(items);
         }
         let Some(store) = &self.service else { return Arc::default() };
         // A denied or temporarily unreadable index must not poison the
         // shared profile's cache for subsequent callers.
         let Ok(raw) = store.index() else { return Arc::default() };
-        let snapshot = normalized(raw);
-        let mut slot = locked(&self.list);
-        Arc::clone(slot.get_or_insert_with(|| {
-            GENERATION.fetch_add(1, Ordering::AcqRel);
-            snapshot
-        }))
+        locked(&self.catalog).publish_local(normalized(raw))
     }
     fn choice(&self, id: &str) -> Option<Pack> {
         let items = self.catalog();
@@ -309,7 +356,7 @@ pub fn find(locale: &str) -> Option<Pack> {
     profile().choice(locale)
 }
 pub fn fetched() -> bool {
-    profile().refreshed.load(Ordering::Acquire)
+    locked(&profile().catalog).refreshed()
 }
 pub fn install(locale: &str, cancel: &Cancel, progress: &mut dyn FnMut(u64, u64)) -> Result<Installed, String> {
     let active = profile();
@@ -386,6 +433,23 @@ mod checks {
         assert!(!sample.has_locale("PT-BR"));
         locked(&sample.installed).clear();
         assert!(!sample.has_locale(tag));
+    }
+
+    #[test]
+    fn catalog_keeps_remote_snapshot_and_consumes_automatic_refresh_once() {
+        let _guard = locked(&crate::custom_dict::DICT_TEST_LOCK);
+        let local: Arc<[Pack]> = Arc::from([]);
+        let remote: Arc<[Pack]> = Arc::from([]);
+        let mut catalog = CatalogState::default();
+        assert!(catalog.snapshot.items().is_none());
+        assert!(catalog.claim_automatic_refresh());
+        assert!(!catalog.claim_automatic_refresh());
+        assert!(Arc::ptr_eq(&catalog.publish_local(Arc::clone(&local)), &local));
+        assert!(!catalog.refreshed());
+        catalog.publish_remote(Arc::clone(&remote));
+        assert!(catalog.refreshed());
+        assert!(Arc::ptr_eq(&catalog.publish_local(local), &remote));
+        assert!(!catalog.claim_automatic_refresh());
     }
 
     #[test]

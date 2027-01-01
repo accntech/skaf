@@ -31,22 +31,24 @@ impl WordTab {
         let page = self.viewport.view.page;
         let previous = self.viewport.stack.thumbnail.replace(page);
         let changed = previous != Some(page);
-        let mut scroll = self
-            .viewport
-            .stack
-            .thumbnail_scroll
-            .take()
-            .filter(|(_, last)| *last == offset && !cx.has_active_drag());
+        let mut scroll = match std::mem::take(&mut self.viewport.stack.thumbnail_motion) {
+            stack::ThumbnailMotion::Jumping { jump, last_offset }
+                if last_offset == offset && !cx.has_active_drag() =>
+            {
+                Some(jump)
+            }
+            _ => None,
+        };
         if changed {
             let jump = if previous.is_some() && !cx.has_active_drag() {
                 PageJump::animated(offset, cx)
             } else {
                 PageJump::Instant
             };
-            scroll = Some((jump, offset));
+            scroll = Some(jump);
         }
 
-        let top = if let Some((jump, _)) = scroll {
+        let top = if let Some(jump) = scroll {
             let row = page as f32 * PAGE_ROW;
             let reveal = (-f32::from(offset.y))
                 .min(row)
@@ -57,7 +59,10 @@ impl WordTab {
             next.y = next.y.clamp(px(-limit), px(0.));
             self.nav_scroll.set_offset(next);
             if next != target {
-                self.viewport.stack.thumbnail_scroll = Some((jump, next));
+                self.viewport.stack.thumbnail_motion = stack::ThumbnailMotion::Jumping {
+                    jump,
+                    last_offset: next,
+                };
             }
             -f32::from(next.y)
         } else {
@@ -117,16 +122,86 @@ fn select_heading_section<Editor: crate::Host>(
     }
 }
 
+pub(super) enum HeadingDetection {
+    Undetected,
+    Empty {
+        revision: u64,
+    },
+    Review {
+        revision: u64,
+        items: Vec<(skaf_docs::outline::SuggestedHeading, bool)>,
+    },
+}
+
+impl HeadingDetection {
+    fn detected(revision: u64, suggestions: Vec<skaf_docs::outline::SuggestedHeading>) -> Self {
+        if suggestions.is_empty() {
+            Self::Empty { revision }
+        } else {
+            Self::Review {
+                revision,
+                items: suggestions
+                    .into_iter()
+                    .map(|heading| (heading, true))
+                    .collect(),
+            }
+        }
+    }
+
+    fn review(&self, requested: u64) -> Option<&[(skaf_docs::outline::SuggestedHeading, bool)]> {
+        match self {
+            Self::Review { revision, items } if *revision == requested => Some(items),
+            _ => None,
+        }
+    }
+
+    fn toggle(&mut self, requested: u64, index: usize) -> bool {
+        if let Self::Review { revision, items } = self
+            && *revision == requested
+            && let Some((_, enabled)) = items.get_mut(index)
+        {
+            *enabled = !*enabled;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+#[cfg(test)]
+mod heading_detection_tests {
+    use super::HeadingDetection;
+    use skaf_docs::outline::SuggestedHeading;
+
+    #[test]
+    fn heading_review_rejects_edits_from_an_old_revision() {
+        let mut state = HeadingDetection::detected(1, Vec::new());
+        assert!(matches!(state, HeadingDetection::Empty { revision: 1 }));
+        assert!(state.review(1).is_none());
+
+        state = HeadingDetection::detected(
+            2,
+            vec![SuggestedHeading {
+                block: 3,
+                level: 1,
+                title: "Heading".to_owned(),
+            }],
+        );
+        assert!(!state.toggle(1, 0));
+        assert!(state.review(3).is_none());
+        assert!(state.review(2).unwrap()[0].1);
+        assert!(state.toggle(2, 0));
+        assert!(!state.review(2).unwrap()[0].1);
+    }
+}
+
 fn suggested_outline_ui<Editor: crate::Host>(
     tab: &WordTab,
     rev: u64,
     c: Colors,
     cx: &Context<Editor>,
 ) -> Option<(Div, Div)> {
-    let (saved_rev, items) = tab.suggested_headings.as_ref()?;
-    if *saved_rev != rev {
-        return None;
-    }
+    let items = tab.heading_detection.review(rev)?;
     let checked_count = items.iter().filter(|(_, on)| *on).count();
     let summary = row()
         .w_full()
@@ -139,7 +214,7 @@ fn suggested_outline_ui<Editor: crate::Host>(
                 "Cancel heading detection",
                 cx.listener(|editor, _, _, cx| {
                     if let Some(tab) = editor.word_mut() {
-                        tab.suggested_headings = None;
+                        tab.heading_detection = HeadingDetection::Undetected;
                         cx.notify();
                     }
                 }),
@@ -174,10 +249,7 @@ fn suggested_outline_ui<Editor: crate::Host>(
                             "Apply heading styles",
                             cx.listener(|editor, _, w, cx| {
                                 let payload = editor.word().and_then(|tab| {
-                                    let (saved_rev, items) = tab.suggested_headings.as_ref()?;
-                                    if *saved_rev != tab.session.rev() {
-                                        return None;
-                                    }
+                                    let items = tab.heading_detection.review(tab.session.rev())?;
                                     let selected: Vec<_> = items
                                         .iter()
                                         .filter(|(_, on)| *on)
@@ -187,7 +259,7 @@ fn suggested_outline_ui<Editor: crate::Host>(
                                 });
                                 if let Some(headings) = payload {
                                     if let Some(tab) = editor.word_mut() {
-                                        tab.suggested_headings = None;
+                                        tab.heading_detection = HeadingDetection::Undetected;
                                     }
                                     editor.run_word(
                                         "outline.applySuggested",
@@ -211,7 +283,7 @@ fn suggested_outline_ui<Editor: crate::Host>(
                             "Cancel",
                             cx.listener(|editor, _, _, cx| {
                                 if let Some(tab) = editor.word_mut() {
-                                    tab.suggested_headings = None;
+                                    tab.heading_detection = HeadingDetection::Undetected;
                                     cx.notify();
                                 }
                             }),
@@ -236,11 +308,8 @@ fn suggested_outline_ui<Editor: crate::Host>(
                 item.title.clone(),
                 cx.listener(move |editor, _, _, cx| {
                     if let Some(tab) = editor.word_mut()
-                        && let Some((saved_rev, items)) = &mut tab.suggested_headings
-                        && *saved_rev == tab.session.rev()
-                        && let Some((_, on)) = items.get_mut(i)
+                        && tab.heading_detection.toggle(tab.session.rev(), i)
                     {
-                        *on = !*on;
                         cx.notify();
                     }
                 }),
@@ -308,7 +377,7 @@ fn outline<Editor: crate::Host>(
     let page = tab.viewport.view.page;
     let read_only = tab.storage.read_only();
     let outline_view = tab.session.view.mode == ViewMode::Outline;
-    let no_visual_found = tab.suggested_none_rev == Some(rev);
+    let no_visual_found = matches!(tab.heading_detection, HeadingDetection::Empty { revision } if revision == rev);
     let headings = tab.headings.headings(&tab.session, layout);
     let count = headings.len();
     let has_branches = headings
@@ -346,16 +415,7 @@ fn outline<Editor: crate::Host>(
                                 let rev = tab.session.rev();
                                 let detected =
                                     skaf_docs::outline::suggest_headings(&tab.session.doc);
-                                if detected.is_empty() {
-                                    tab.suggested_headings = None;
-                                    tab.suggested_none_rev = Some(rev);
-                                } else {
-                                    tab.suggested_none_rev = None;
-                                    tab.suggested_headings = Some((
-                                        rev,
-                                        detected.into_iter().map(|h| (h, true)).collect(),
-                                    ));
-                                }
+                                tab.heading_detection = HeadingDetection::detected(rev, detected);
                                 cx.notify();
                             }
                         }),
@@ -874,7 +934,8 @@ pub(super) fn rail<Editor: crate::Host>(
                     ::ui::smooth_scroll_with(viewport, &tab.nav_scroll).on_input(cx.listener(
                         move |editor, _, _, _| {
                             if let Some(tab) = editor.words_mut().tabs.get_mut(&id) {
-                                tab.viewport.stack.thumbnail_scroll = None;
+                                tab.viewport.stack.thumbnail_motion =
+                                    stack::ThumbnailMotion::Settled;
                             }
                         },
                     )),
@@ -1236,7 +1297,7 @@ pub(super) fn page_controls<Editor: crate::Host>(
     });
     let status = if preview {
         Some("Preview")
-    } else if tab.live.is_some() {
+    } else if tab.live.current().is_some() {
         Some(if tab.session.dirty { "Syncing" } else { "Live" })
     } else if tab.storage.read_only() {
         Some("Read only")

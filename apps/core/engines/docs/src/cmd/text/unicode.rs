@@ -59,7 +59,7 @@ pub(super) fn toggle_unicode(session: &mut Session, _: &Value) -> CmdResult {
     let paragraph = session.doc.para_at(&end).ok_or_else(|| CmdError::Failed("Place the caret in a paragraph.".into()))?;
     let (off, insert) = toggle_range(&paragraph.text, start.off, end.off)?;
     session.sel = Selection::new(Pos { off, ..start }, end);
-    session.pending = None;
+    session.clear_pending_formatting();
     type_text(session, &insert)?;
     sel_result(session)
 }

@@ -111,18 +111,17 @@ pub(crate) fn select_range(s: &mut Session, story: StoryRef, table: &Path, rows:
     let focus = last_direct.map_or(&last.1, |index| &segments[index].1);
     let sel = Selection::new(first.0.clone(), focus.clone());
     s.sel = sel.clone();
-    s.column = Some(ColumnBlock { sel, axes: Some(crate::doc_state::ColumnAxes(0.0, 0.0)), segments, cells: Some(range) });
-    s.column_mode = false;
+    s.column_selection = crate::session::ColumnSelectionState::Selected(ColumnBlock { sel, axes: Some(crate::doc_state::ColumnAxes(0.0, 0.0)), segments, cells: Some(range) });
     s.widened = None;
     s.goal_x = None;
-    s.pending = None;
+    s.clear_pending_formatting();
     sel_result(s)
 }
 
 /// Extend a selection and retain its unwidened endpoints for the next movement.
 pub(crate) fn extend_selection(s: &mut Session, to: Pos) {
     s.sel.drag.end = to;
-    s.column = None;
+    s.clear_column_block();
     s.widened = None;
     // A plain paragraph has no enclosing row. Keep the anchor in place on
     // the common shift-arrow path without allocating copies of both paths.

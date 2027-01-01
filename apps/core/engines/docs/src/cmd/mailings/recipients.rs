@@ -71,20 +71,26 @@ fn first_record(input: &str) -> &str {
     &input[discarded..]
 }
 
+enum CsvQuote {
+    Unquoted,
+    Quoted,
+}
+
 fn delimiter(input: &str) -> u8 {
     let mut counts = [0usize; 3];
-    let mut quoted = false;
+    let mut quote = CsvQuote::Unquoted;
     for byte in first_record(input).bytes() {
-        if byte == b'"' {
-            quoted = !quoted;
-        } else if !quoted {
-            match byte {
+        match (&quote, byte) {
+            (CsvQuote::Unquoted, b'"') => quote = CsvQuote::Quoted,
+            (CsvQuote::Quoted, b'"') => quote = CsvQuote::Unquoted,
+            (CsvQuote::Quoted, _) => {}
+            (CsvQuote::Unquoted, byte) => match byte {
                 b',' => counts[0] += 1,
                 b';' => counts[1] += 1,
                 b'\t' => counts[2] += 1,
                 b'\r' | b'\n' => break,
                 _ => {}
-            }
+            },
         }
     }
     // Equal counts prefer tabs, then semicolons, including the single-column case.
@@ -159,20 +165,21 @@ pub fn parse_csv(input: &str, limits: &CsvLimits) -> Result<Vec<Vec<String>>, Cm
     let separator = char::from(delimiter(input));
     let mut reader = CsvReader::new(*limits);
     let mut input = input.chars().peekable();
-    let mut quoted = false;
+    let mut quote = CsvQuote::Unquoted;
     while let Some(scalar) = input.next() {
-        match scalar {
-            '"' if quoted && input.next_if_eq(&'"').is_some() => reader.character('"')?,
-            '"' => quoted = !quoted,
-            _ if quoted => reader.character(scalar)?,
-            '\r' | '\n' => {
+        match (&quote, scalar) {
+            (CsvQuote::Quoted, '"') if input.next_if_eq(&'"').is_some() => reader.character('"')?,
+            (CsvQuote::Quoted, '"') => quote = CsvQuote::Unquoted,
+            (CsvQuote::Quoted, scalar) => reader.character(scalar)?,
+            (CsvQuote::Unquoted, '"') => quote = CsvQuote::Quoted,
+            (CsvQuote::Unquoted, '\r' | '\n') => {
                 if scalar == '\r' {
                     input.next_if_eq(&'\n');
                 }
                 reader.record()?;
             }
-            scalar if scalar == separator => reader.column()?,
-            scalar => reader.character(scalar)?,
+            (CsvQuote::Unquoted, scalar) if scalar == separator => reader.column()?,
+            (CsvQuote::Unquoted, scalar) => reader.character(scalar)?,
         }
     }
     reader.record()?;

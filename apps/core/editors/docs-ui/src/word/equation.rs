@@ -22,6 +22,52 @@ pub(crate) mod grip;
 use fraction::{FractionDraft, MAX_OPERAND_UNITS};
 pub(super) use grip::{EquationDrag, track};
 
+pub(super) enum DraftState {
+    Closed,
+    Editing(EquationEditor),
+}
+
+impl DraftState {
+    pub(super) fn active(&self) -> bool {
+        matches!(self, Self::Editing(_))
+    }
+
+    pub(super) fn draft(&self) -> Option<&EquationEditor> {
+        match self {
+            Self::Closed => None,
+            Self::Editing(draft) => Some(draft),
+        }
+    }
+
+    fn draft_mut(&mut self) -> Option<&mut EquationEditor> {
+        match self {
+            Self::Closed => None,
+            Self::Editing(draft) => Some(draft),
+        }
+    }
+
+    fn close(&mut self) -> Option<EquationEditor> {
+        match std::mem::replace(self, Self::Closed) {
+            Self::Closed => None,
+            Self::Editing(draft) => Some(draft),
+        }
+    }
+}
+
+enum Validation {
+    Unchecked,
+    Rejected(String),
+}
+
+impl Validation {
+    fn message(&self) -> Option<&str> {
+        match self {
+            Self::Unchecked => None,
+            Self::Rejected(error) => Some(error),
+        }
+    }
+}
+
 pub(super) struct EquationEditor {
     input: Entity<InputState>,
     target: Option<Pos>,
@@ -30,7 +76,7 @@ pub(super) struct EquationEditor {
     revision: u64,
     page: usize,
     previous_panel: (DocsPanel, bool, ScrollHandle),
-    error: Option<String>,
+    validation: Validation,
     changed: bool,
     preview: Option<EquationPreview>,
     fraction: Option<FractionDraft>,
@@ -40,7 +86,7 @@ impl EquationEditor {
     fn refresh_fraction<Editor: crate::Host>(&mut self, cx: &mut Context<Editor>) {
         if let Some(fraction) = &self.fraction {
             self.changed = fraction.changed(&self.input.read(cx).content());
-            self.error = None;
+            self.validation = Validation::Unchecked;
             cx.notify();
         }
     }
@@ -364,7 +410,7 @@ pub(in crate::word) trait WordEquationOps: crate::Host {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(draft) = self.word_mut().and_then(|tab| tab.equation.as_mut()) else {
+        let Some(draft) = self.word_mut().and_then(|tab| tab.equation.draft_mut()) else {
             return false;
         };
         let Some(fraction) = &mut draft.fraction else {
@@ -383,7 +429,7 @@ pub(in crate::word) trait WordEquationOps: crate::Host {
     fn move_word_fraction_slot(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(fraction) = self
             .word()
-            .and_then(|tab| tab.equation.as_ref())
+            .and_then(|tab| tab.equation.draft())
             .and_then(|draft| draft.fraction.as_ref())
         {
             self.select_word_fraction_slot(fraction.slot.other_operand(), true, w, cx);
@@ -394,7 +440,7 @@ pub(in crate::word) trait WordEquationOps: crate::Host {
         let Some(tab) = self.word_mut() else {
             return false;
         };
-        let Some(draft) = tab.equation.take() else {
+        let Some(draft) = tab.equation.close() else {
             return false;
         };
         if tab.panel == DocsPanel::Equation {
@@ -414,7 +460,7 @@ pub(in crate::word) trait WordEquationOps: crate::Host {
         let Some(tab) = self.word_mut() else {
             return true;
         };
-        let Some(draft) = tab.equation.as_ref() else {
+        let Some(draft) = tab.equation.draft() else {
             return true;
         };
         let input = draft.input.clone();
@@ -472,8 +518,8 @@ pub(in crate::word) trait WordEquationOps: crate::Host {
         })();
 
         if let Err(error) = saved {
-            if let Some(draft) = tab.equation.as_mut() {
-                draft.error = Some(error);
+            if let Some(draft) = tab.equation.draft_mut() {
+                draft.validation = Validation::Rejected(error);
             }
             w.focus(&input.focus_handle(cx), cx);
             cx.notify();
@@ -550,7 +596,7 @@ trait WordEquationLocal: crate::Host {
         let input = cx.new(|cx| InputState::new(w, cx).default_value(initial.clone()));
         let initial = input.read(cx).value().to_string();
         cx.subscribe_in(&input, w, |editor, input, event, w, cx| {
-            let Some(draft) = editor.word_mut().and_then(|t| t.equation.as_mut()) else {
+            let Some(draft) = editor.word_mut().and_then(|t| t.equation.draft_mut()) else {
                 return;
             };
             if &draft.input != input {
@@ -563,7 +609,7 @@ trait WordEquationLocal: crate::Host {
                         draft.refresh_fraction(cx);
                     } else {
                         draft.changed = input.read(cx).value().trim() != draft.initial.trim();
-                        draft.error = None;
+                        draft.validation = Validation::Unchecked;
                     }
                 }
                 InputEvent::PressEnter { .. } => {
@@ -577,7 +623,7 @@ trait WordEquationLocal: crate::Host {
         let structured = fraction.is_some();
         if structured {
             cx.observe(&input, |editor, input, cx| {
-                if let Some(draft) = editor.word_mut().and_then(|tab| tab.equation.as_mut())
+                if let Some(draft) = editor.word_mut().and_then(|tab| tab.equation.draft_mut())
                     && draft.input == input
                     && let Some(fraction) = &mut draft.fraction
                 {
@@ -594,7 +640,7 @@ trait WordEquationLocal: crate::Host {
         tab.inspector_scroll = ScrollHandle::new();
         tab.session.math = None;
         tab.session.also_selected.clear();
-        tab.equation = Some(EquationEditor {
+        tab.equation = DraftState::Editing(EquationEditor {
             input: input.clone(),
             target: pos,
             selection: tab.session.sel.clone(),
@@ -602,7 +648,7 @@ trait WordEquationLocal: crate::Host {
             revision: tab.session.rev(),
             page: tab.session.page_hint,
             previous_panel,
-            error: None,
+            validation: Validation::Unchecked,
             changed: false,
             preview: None,
             fraction,
@@ -610,7 +656,7 @@ trait WordEquationLocal: crate::Host {
         w.focus(&input.focus_handle(cx), cx);
         if let Some(fraction) = tab
             .equation
-            .as_ref()
+            .draft()
             .and_then(|draft| draft.fraction.as_ref())
         {
             fraction.sync_input(&input, w, cx);
@@ -627,7 +673,7 @@ trait WordEquationLocal: crate::Host {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(draft) = self.word().and_then(|t| t.equation.as_ref()) else {
+        let Some(draft) = self.word().and_then(|t| t.equation.draft()) else {
             return;
         };
         let input = draft.input.clone();
@@ -769,7 +815,7 @@ impl WordTab {
     pub(super) fn history_available(&self, redo: bool) -> bool {
         if let Some(fraction) = self
             .equation
-            .as_ref()
+            .draft()
             .and_then(|draft| draft.fraction.as_ref())
         {
             fraction.can_restore_history(redo)
@@ -781,7 +827,7 @@ impl WordTab {
     }
 
     pub(super) fn shown_equation(&self) -> Option<EquationPreview> {
-        self.equation.as_ref()?.preview.clone()
+        self.equation.draft()?.preview.clone()
     }
 
     pub(super) fn sync_equation_after_checkbox(
@@ -793,7 +839,7 @@ impl WordTab {
     ) {
         let Some(draft) = self
             .equation
-            .as_mut()
+            .draft_mut()
             .filter(|draft| draft.revision == old_revision)
         else {
             return;
@@ -815,7 +861,7 @@ impl WordTab {
         viewport: Size<Pixels>,
         cx: &App,
     ) -> Option<EquationPreview> {
-        let draft = self.equation.as_mut()?;
+        let draft = self.equation.draft_mut()?;
         if let Some(fraction) = &draft.fraction {
             let content = draft.input.read(cx).content();
             if let Some(preview) = &draft.preview
@@ -857,7 +903,7 @@ impl WordTab {
             self.viewport.rulers,
             continuous_sheet,
         );
-        let invalid = draft.error.is_some();
+        let invalid = draft.validation.message().is_some();
         if let Some(preview) = &draft.preview
             && let EquationSurface::Linear { field, .. } = preview.surface
             && field.scale == scale
@@ -1008,7 +1054,7 @@ impl WordTab {
         let controls = crate::ui::section_list().text_size(px(13.));
         if let Some(fraction) = self
             .equation
-            .as_ref()
+            .draft()
             .and_then(|draft| draft.fraction.as_ref())
         {
             return controls.child(self.property_group(
@@ -1054,7 +1100,7 @@ impl WordTab {
         c: Colors,
         cx: &Context<Editor>,
     ) -> Option<Div> {
-        let draft = self.equation.as_ref()?;
+        let draft = self.equation.draft()?;
         draft.fraction.as_ref()?;
         Some(
             col()
@@ -1063,9 +1109,12 @@ impl WordTab {
                 .py(px(10.))
                 .gap(px(6.))
                 .text_size(px(13.))
-                .when_some(draft.error.clone(), |footer, error| {
-                    footer.child(div().text_size(px(12.)).text_color(c.danger).child(error))
-                })
+                .when_some(
+                    draft.validation.message().map(str::to_owned),
+                    |footer, error| {
+                        footer.child(div().text_size(px(12.)).text_color(c.danger).child(error))
+                    },
+                )
                 .child(
                     row()
                         .justify_end()
@@ -1103,7 +1152,7 @@ impl WordTab {
         w: &Window,
         cx: &Context<Editor>,
     ) -> Option<Stateful<Div>> {
-        let draft = self.equation.as_ref()?;
+        let draft = self.equation.draft()?;
         let (slot, field) = match &preview.surface {
             EquationSurface::Linear { slot, field } => (slot, *field),
             EquationSurface::Fraction { equation, .. } => {
@@ -1124,7 +1173,7 @@ impl WordTab {
         let paper = Colors::new(false);
         let accent = FileFormat::Docs.color(paper);
         let focused = w.is_window_active() && draft.input.read(cx).has_selection_focus(w, cx);
-        let edge = if draft.error.is_some() {
+        let edge = if draft.validation.message().is_some() {
             paper.danger
         } else if focused {
             accent
@@ -1252,16 +1301,19 @@ impl WordTab {
                                 .child(actions),
                         )
                         .child(field.shortcuts(unit, paper, cx))
-                        .when_some(draft.error.clone(), |form, error| {
-                            form.child(
-                                div()
-                                    .debug_selector(|| "word-equation-error".into())
-                                    .line_height(px(16. * unit))
-                                    .text_size(px(11. * unit))
-                                    .text_color(paper.danger)
-                                    .child(error),
-                            )
-                        }),
+                        .when_some(
+                            draft.validation.message().map(str::to_owned),
+                            |form, error| {
+                                form.child(
+                                    div()
+                                        .debug_selector(|| "word-equation-error".into())
+                                        .line_height(px(16. * unit))
+                                        .text_size(px(11. * unit))
+                                        .text_color(paper.danger)
+                                        .child(error),
+                                )
+                            },
+                        ),
                 ),
         )
     }

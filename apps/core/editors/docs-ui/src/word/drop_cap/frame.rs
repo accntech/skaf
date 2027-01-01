@@ -78,12 +78,24 @@ pub(in crate::word) struct DropCapDrag {
     revision: u64,
     selection: Selection,
     start: Point<Pixels>,
-    moved: bool,
-    pending: Option<PendingEdit>,
+    phase: DragPhase,
+}
+
+enum DragPhase {
+    Pressed,
+    Dragging(Option<DropCapUpdate>),
+}
+
+struct DropCapUpdate {
+    edit: PendingEdit,
     preview: Option<Rc<WordPreview>>,
 }
 
 impl DropCapDrag {
+    fn moved(&self) -> bool {
+        matches!(self.phase, DragPhase::Dragging(_))
+    }
+
     pub(in crate::word) fn cursor(&self) -> CursorStyle {
         match self.mode {
             DragMode::Move => CursorStyle::ClosedHand,
@@ -106,7 +118,7 @@ impl DropCapDrag {
         dx: f32,
         dy: f32,
     ) -> Option<(usize, Pos)> {
-        if self.mode != DragMode::Move || !self.moved || !self.current(tab) {
+        if self.mode != DragMode::Move || !self.moved() || !self.current(tab) {
             return None;
         }
         let cursor = point - tab.bounds.get().origin;
@@ -143,7 +155,7 @@ impl DropCapDrag {
         layout: &DocLayout,
         at: Point<Pixels>,
     ) -> Option<PendingEdit> {
-        if !self.moved || !self.current(tab) {
+        if !self.moved() || !self.current(tab) {
             return None;
         }
         let scale = tab.viewport.stack.scale;
@@ -321,18 +333,20 @@ impl WordTab {
             return None;
         }
         let drag = self.drags.drop_cap_drag.as_mut()?;
-        let pending = drag.pending.as_ref()?;
-        if drag.preview.is_none() {
+        let DragPhase::Dragging(Some(update)) = &mut drag.phase else {
+            return None;
+        };
+        if update.preview.is_none() {
             let (doc, selection, layout) = self
                 .session
-                .preview_layout(pending.command, &pending.params)?;
-            drag.preview = Some(Rc::new(WordPreview {
+                .preview_layout(update.edit.command, &update.edit.params)?;
+            update.preview = Some(Rc::new(WordPreview {
                 doc,
                 selection,
                 layout,
             }));
         }
-        drag.preview.clone()
+        update.preview.clone()
     }
 
     pub(in crate::word) fn drop_cap_overlay<Editor: crate::Host>(
@@ -510,9 +524,7 @@ trait WordDropCapFrameExt: crate::Host {
             revision,
             selection: tab.session.sel.clone(),
             start,
-            moved: false,
-            pending: None,
-            preview: None,
+            phase: DragPhase::Pressed,
         });
         w.focus(self.focus(), cx);
         cx.notify();
@@ -533,13 +545,16 @@ trait WordDropCapFrameExt: crate::Host {
         };
         cx.notify();
         cx.stop_propagation();
-        if !drag.moved || !drag.current(tab) {
+        if !drag.moved() || !drag.current(tab) {
             return;
         }
         let layout = tab.session.layout();
         let Some(pending) = drag
             .compute_edit(tab, &layout, event.position)
-            .or(drag.pending)
+            .or_else(|| match drag.phase {
+                DragPhase::Dragging(update) => update.map(|update| update.edit),
+                DragPhase::Pressed => None,
+            })
         else {
             return;
         };
@@ -561,12 +576,18 @@ pub(in crate::word) fn track<Editor: crate::Host>(body: Div, cx: &Context<Editor
             };
             if event.pressed_button == Some(MouseButton::Left) {
                 let delta = event.position - drag.start;
-                drag.moved |= delta.x.abs().max(delta.y.abs()) >= px(MOVE_THRESHOLD as f32);
+                if !drag.moved() && delta.x.abs().max(delta.y.abs()) >= px(MOVE_THRESHOLD as f32) {
+                    drag.phase = DragPhase::Dragging(None);
+                }
                 let layout = tab.session.layout();
                 let next = drag.compute_edit(tab, &layout, event.position);
-                if next != drag.pending {
-                    drag.pending = next;
-                    drag.preview = None;
+                if let DragPhase::Dragging(update) = &mut drag.phase
+                    && next.as_ref() != update.as_ref().map(|update| &update.edit)
+                {
+                    *update = next.map(|edit| DropCapUpdate {
+                        edit,
+                        preview: None,
+                    });
                     cx.notify();
                 }
                 tab.drags.drop_cap_drag = Some(drag);

@@ -638,7 +638,7 @@ fn preview_and_coordinate_navigation_use_the_section_of_a_linked_footer() {
     let mut file = two_sections();
     edit_ornament(&mut file, true, 0);
     command(&mut file, "insert.pageNumber", json!({"position":"bottom"}));
-    assert_eq!(file.hf_section, Some(0));
+    assert_eq!(file.header_footer.position.section(), Some(0));
     let focus = file.sel.drag.end.clone();
     let layout = file.layout();
     let point = layout.caret_on(&focus, 1).expect("shared footer has a caret on page two");
@@ -647,7 +647,7 @@ fn preview_and_coordinate_navigation_use_the_section_of_a_linked_footer() {
         StoryRef::Body => panic!("expected footer"),
     };
     command(&mut file, "caret.set", json!({"page":1,"x":point.x,"y":point.top+point.height/2.,"story":story}));
-    assert_eq!(file.hf_section, Some(1));
+    assert_eq!(file.header_footer.position.section(), Some(1));
     assert_eq!(section_index_of_focus(&file), 1);
     let saved = numbering(&file.doc);
     let (preview, _, display) = file.preview_layout("layout.pageNumberFormat", &json!({"format":"lowerRoman","start":8})).unwrap();
@@ -725,7 +725,7 @@ fn footer_repagination_preserves_the_edit_target_and_live_window_state() {
     layout_break(&mut file, "nextPage");
     command(&mut file, "text.insert", json!({"text":"Third section"}));
     file.put_view(state);
-    assert_eq!(file.hf_section, None);
+    assert_eq!(file.header_footer.position.section(), None);
     let _ = file.layout();
     assert_eq!(section_index_of_focus(&file), 0);
 }
@@ -748,7 +748,7 @@ fn removing_a_section_clears_the_stored_footer_section_without_clamping() {
     layout_break(&mut file, "nextPage");
     command(&mut file, "text.insert", json!({"text":"Second section"}));
     file.put_view(saved);
-    assert_eq!(file.hf_section, None);
+    assert_eq!(file.header_footer.position.section(), None);
     assert_eq!(section_index_of_focus(&file), 0);
     let _ = file.layout();
     assert_eq!(section_index_of_focus(&file), 0);

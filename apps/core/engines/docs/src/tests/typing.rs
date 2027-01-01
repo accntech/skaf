@@ -1757,7 +1757,7 @@ mod backspace_context {
         typ(&mut edit, "\u{8}");
         run(&mut edit, "edit.undo", json!({}));
         assert_eq!(edit.sel.drag.end, Pos::body(0, 4));
-        assert_eq!(edit.pending, None);
+        assert_eq!(edit.pending_props().cloned(), None);
         let mut edit = with_bold("Top end", 0, 3, 4);
         typ(&mut edit, "\u{8}");
         for command in ["caret.right", "caret.left"] {
@@ -1887,7 +1887,7 @@ mod backspace_context {
         for restore_manually in [false, true] {
             if restore_manually {
                 go(&mut edit, 0, marker + 1);
-                edit.pending = Some(document::CharProps { bold: Some(true), ..Default::default() });
+                edit.set_pending_props(document::CharProps { bold: Some(true), ..Default::default() });
             }
             let doc = edit.doc.clone();
             let selection = edit.sel.clone();
@@ -3965,7 +3965,7 @@ mod highlight_format {
         run(&mut edit, "caret.docEnd", json!({}));
         for value in [Highlight::Blue, Highlight::None] {
             toggle(&mut edit);
-            assert_eq!(edit.pending.as_ref().unwrap().highlight, Some(value));
+            assert_eq!(edit.pending_props().unwrap().highlight, Some(value));
         }
         run(&mut edit, "text.insert", json!({"text":"X"}));
         select(&mut edit, "X");
@@ -3978,7 +3978,7 @@ mod highlight_format {
         caret(&mut edit);
         apply(&mut edit, "yellow");
         assert!(para(&edit, 0).runs.iter().all(|r| r.props.highlight.is_none()));
-        assert_eq!(edit.pending.as_ref().unwrap().highlight, Some(Highlight::Yellow));
+        assert_eq!(edit.pending_props().unwrap().highlight, Some(Highlight::Yellow));
         typ(&mut edit, "X");
         select(&mut edit, "X");
         assert_eq!(color(&mut edit), "FFFF00");
@@ -3987,7 +3987,7 @@ mod highlight_format {
         caret(&mut edit);
         for value in [Highlight::Yellow, Highlight::None, Highlight::Yellow] {
             toggle(&mut edit);
-            assert_eq!(edit.pending.as_ref().unwrap().highlight, Some(value));
+            assert_eq!(edit.pending_props().unwrap().highlight, Some(value));
         }
         run(&mut edit, "format.bold", json!({}));
         typ(&mut edit, "Y");
@@ -4331,7 +4331,7 @@ mod selection_and_boundaries {
         let old = edit.sel.drag.end.clone();
         run(&mut edit, "format.font", json!({"name":"DejaVu Sans Mono"}));
         run(&mut edit, "format.size", json!({"size":19}));
-        let pending = |edit: &Session| edit.pending.as_ref().map(|props| (props.font.clone(), props.size));
+        let pending = |edit: &Session| edit.pending_props().map(|props| (props.font.clone(), props.size));
         let want = Some((Some("DejaVu Sans Mono".into()), Some(19.0)));
         for extend in [false, true] {
             assert_eq!(pending(&edit), want);
@@ -4354,14 +4354,14 @@ mod selection_and_boundaries {
             } else {
                 go(&mut edit, Pos::body(0, 0));
             }
-            assert!(edit.pending.is_none());
+            assert!(edit.pending_props().is_none());
         }
         go(&mut edit, Pos::body(0, 0));
         run(&mut edit, "format.font", json!({"name":"Courier New"}));
         for extend in [false, true] {
             run(&mut edit, "caret.left", json!({"extend":extend}));
             assert_eq!(edit.sel.drag.end, Pos::body(0, 0));
-            assert_eq!(edit.pending.as_ref().unwrap().font.as_deref(), Some("Courier New"));
+            assert_eq!(edit.pending_props().unwrap().font.as_deref(), Some("Courier New"));
         }
     }
 

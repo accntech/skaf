@@ -52,15 +52,17 @@ impl PageSetup {
             self.papers = Paper::catalog(Vec::new());
         }
         let request = cx.background_spawn(async { Paper::catalog(Editor::printer_papers()) });
-        self.discovery = Some(cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let papers = request.await;
             _ = this.update(cx, |editor, cx| {
                 if let Some(tab) = editor.words_mut().tabs.get_mut(&id) {
                     tab.fields.page_setup.papers = papers;
+                    tab.fields.page_setup.discovery = Discovery::Ready;
                     cx.notify();
                 }
             });
-        }));
+        });
+        self.discovery = Discovery::Querying { _task: task };
     }
 }
 
@@ -108,7 +110,7 @@ pub(in crate::word) trait WordInspectorPageSetupPaperExt: crate::Host {
                                     && let Some(tab) = editor.word_mut()
                                 {
                                     tab.fields.page_setup.scope = target;
-                                    tab.fields.page_setup.custom = None;
+                                    tab.fields.page_setup.custom = Draft::Closed;
                                     cx.notify();
                                 }
                             });
@@ -139,7 +141,7 @@ pub(in crate::word) trait WordInspectorPageSetupPaperExt: crate::Host {
             .papers
             .iter()
             .position(|p| Paper::matches(p.size, size));
-        let title = if setup.custom.is_some() {
+        let title = if setup.custom.current().is_some() {
             "Custom"
         } else if fields.mixed_size {
             "Mixed"
@@ -187,12 +189,9 @@ pub(in crate::word) trait WordInspectorPageSetupPaperExt: crate::Host {
                                             && let Some(tab) = editor.word_mut()
                                             && let Some(fields) = &tab.fields.page_setup.fields
                                         {
-                                            tab.fields.page_setup.custom = Some(CustomSize::new(
-                                                fields.page,
-                                                &tab.session,
-                                                w,
-                                                cx,
-                                            ));
+                                            tab.fields.page_setup.custom = Draft::Editing(
+                                                CustomSize::new(fields.page, &tab.session, w, cx),
+                                            );
                                             cx.notify();
                                         }
                                     });
@@ -233,7 +232,7 @@ pub(in crate::word) trait WordInspectorPageSetupPaperExt: crate::Host {
                             if editor.active_word() == id
                                 && let Some(tab) = editor.word_mut()
                             {
-                                tab.fields.page_setup.custom = None;
+                                tab.fields.page_setup.custom = Draft::Closed;
                                 editor.run_word("layout.size", params.clone(), w, cx);
                             }
                         });
@@ -251,7 +250,7 @@ impl<T: crate::Host> WordInspectorPageSetupPaperExt for T {}
 trait WordInspectorPageSetupPaperLocal: crate::Host {
     fn apply_custom_size(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.word_mut() else { return };
-        let Some(draft) = &tab.fields.page_setup.custom else {
+        let Draft::Editing(draft) = &tab.fields.page_setup.custom else {
             return;
         };
         if !tab.inspector || tab.panel != Layout || !tab.command_enabled("layout.size") {
@@ -264,7 +263,7 @@ trait WordInspectorPageSetupPaperLocal: crate::Host {
             tab.viewport.view.page,
             json!({"width":width,"height":height,"landscape":width > height}),
         );
-        tab.fields.page_setup.custom = None;
+        tab.fields.page_setup.custom = Draft::Closed;
         self.run_word("layout.size", params, w, cx);
     }
 }
@@ -290,7 +289,7 @@ impl CustomSize {
                 if matches!(event, InputEvent::PressEnter { .. })
                     && editor
                         .word()
-                        .and_then(|t| t.fields.page_setup.custom.as_ref())
+                        .and_then(|t| t.fields.page_setup.custom.current())
                         .is_some_and(|d| d.inputs.contains(input))
                 {
                     editor.apply_custom_size(w, cx);
@@ -393,7 +392,7 @@ impl CustomSize {
             "Cancel",
             cx.listener(|editor, _, _, cx| {
                 if let Some(tab) = editor.word_mut() {
-                    tab.fields.page_setup.custom = None;
+                    tab.fields.page_setup.custom = Draft::Closed;
                 }
                 cx.notify();
             }),

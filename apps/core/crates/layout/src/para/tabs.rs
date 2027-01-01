@@ -43,8 +43,7 @@ pub(super) fn pl_text_at(c: &Cluster) -> bool {
     c.dot
 }
 
-pub(super) fn resolve_tab(pl: &mut ParaLayout, pending: &mut Option<(usize, TabStop, f32)>, xs: &mut [f32], c0: usize, x: f32, xo: &mut f32) {
-    let Some((index, stop, origin)) = pending.take() else { return };
+pub(super) fn resolve_tab(pl: &mut ParaLayout, (index, stop, origin): (usize, TabStop, f32), xs: &mut [f32], c0: usize, x: f32, xo: &mut f32) {
     let ratio = match stop.appearance.align {
         TabAlign::Center => 0.5,
         TabAlign::Right | TabAlign::Decimal => 1.0,

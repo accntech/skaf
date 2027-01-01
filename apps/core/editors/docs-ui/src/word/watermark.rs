@@ -31,6 +31,100 @@ pub(super) struct State {
     collapsed: std::collections::HashSet<&'static str>,
 }
 
+#[derive(Clone, Copy)]
+enum ExistingPicture {
+    Missing,
+    Present,
+}
+
+enum PictureSource {
+    Existing(ExistingPicture),
+    Replacement {
+        previous: ExistingPicture,
+        path: PathBuf,
+    },
+}
+
+impl PictureSource {
+    fn existing(&self) -> ExistingPicture {
+        match self {
+            Self::Existing(existing)
+            | Self::Replacement {
+                previous: existing, ..
+            } => *existing,
+        }
+    }
+
+    fn has_current(&self) -> bool {
+        matches!(self.existing(), ExistingPicture::Present)
+    }
+
+    fn path(&self) -> Option<&PathBuf> {
+        match self {
+            Self::Replacement { path, .. } => Some(path),
+            Self::Existing(_) => None,
+        }
+    }
+
+    fn available(&self) -> bool {
+        self.has_current() || self.path().is_some()
+    }
+}
+
+enum PictureChoice {
+    Ready(PictureSource),
+    Choosing {
+        source: PictureSource,
+        request: Rc<()>,
+    },
+}
+
+impl PictureChoice {
+    fn source(&self) -> &PictureSource {
+        match self {
+            Self::Ready(source) | Self::Choosing { source, .. } => source,
+        }
+    }
+
+    fn begin(&mut self) -> Rc<()> {
+        let source = self.take_source();
+        let request = Rc::new(());
+        *self = Self::Choosing {
+            source,
+            request: request.clone(),
+        };
+        request
+    }
+
+    fn take_source(&mut self) -> PictureSource {
+        match std::mem::replace(
+            self,
+            Self::Ready(PictureSource::Existing(ExistingPicture::Missing)),
+        ) {
+            Self::Ready(source) | Self::Choosing { source, .. } => source,
+        }
+    }
+
+    fn finish(&mut self, expected: &Rc<()>, replacement: Option<PathBuf>) -> bool {
+        if !matches!(self, Self::Choosing { request, .. } if Rc::ptr_eq(request, expected)) {
+            return false;
+        }
+        let source = self.take_source();
+        *self = Self::Ready(match replacement {
+            Some(path) => PictureSource::Replacement {
+                previous: source.existing(),
+                path,
+            },
+            None => source,
+        });
+        true
+    }
+
+    fn cancel(&mut self) {
+        *self = Self::Ready(self.take_source());
+    }
+}
+
 struct Form {
     picker: Option<fonts::Picker>,
     palette: bool,
@@ -42,8 +136,7 @@ struct Form {
     color: Entity<InputState>,
     diagonal: bool,
     semitransparent: bool,
-    path: Option<PathBuf>,
-    picture_present: bool,
+    picture: PictureChoice,
     scale: Entity<InputState>,
     washout: bool,
     transparency: Entity<InputState>,
@@ -55,6 +148,7 @@ pub(in crate::word) trait WordWatermarkExt: crate::Host {
         if tab.panel != DocsPanel::Watermark {
             if let Some(form) = &mut tab.watermark.form {
                 form.picker = None;
+                form.picture.cancel();
             }
             return;
         }
@@ -103,8 +197,11 @@ pub(in crate::word) trait WordWatermarkExt: crate::Host {
             color: input(format!("#{}", text.ink.color.hex())),
             diagonal: text.placement.diagonal,
             semitransparent: text.ink.semitransparent,
-            path: None,
-            picture_present: picture.is_some(),
+            picture: PictureChoice::Ready(PictureSource::Existing(if picture.is_some() {
+                ExistingPicture::Present
+            } else {
+                ExistingPicture::Missing
+            })),
             scale: input(
                 picture
                     .as_ref()
@@ -279,18 +376,16 @@ pub(in crate::word) trait WordWatermarkExt: crate::Host {
             }
             Mode::Picture => {
                 let enabled = tab.command_enabled(PICTURE);
-                let name = form
-                    .path
-                    .as_ref()
+                let name = form.picture.source().path()
                     .map(|path| Self::name(path))
                     .unwrap_or_else(|| {
-                        if form.picture_present {
+                        if form.picture.source().has_current() {
                             "Current picture".into()
                         } else {
                             "No picture selected".into()
                         }
                     });
-                let label = if form.picture_present || form.path.is_some() {
+                let label = if form.picture.source().available() {
                     "Replace picture"
                 } else {
                     "Choose picture"
@@ -366,11 +461,11 @@ pub(in crate::word) trait WordWatermarkExt: crate::Host {
         let ready = match form.mode {
             Mode::Text => tab.command_enabled(TEXT),
             Mode::Picture => {
-                tab.command_enabled(PICTURE) && (form.picture_present || form.path.is_some())
+                tab.command_enabled(PICTURE) && (form.picture.source().available())
             }
         };
         let remove = tab.command_enabled(REMOVE)
-            && (tab.session.doc.settings.watermark.is_some() || form.picture_present);
+            && (tab.session.doc.settings.watermark.is_some() || form.picture.source().has_current());
         col()
             .flex_none()
             .px(px(15.))
@@ -591,6 +686,7 @@ trait WordWatermarkLocal: crate::Host {
             return;
         };
         let revision = form.revision;
+        let request = form.picture.begin();
         let answer = Self::choose(
             w,
             cx,
@@ -619,15 +715,15 @@ trait WordWatermarkLocal: crate::Host {
                     if form.mode != Mode::Picture {
                         return;
                     }
-                    match result {
-                        Ok(Some(paths)) => {
-                            if let Some(path) = paths.into_iter().next() {
-                                form.path = Some(path);
-                                cx.notify();
-                            }
+                    let (path, error) = match result {
+                        Ok(paths) => (paths.and_then(|paths| paths.into_iter().next()), None),
+                        Err(error) => (None, Some(error)),
+                    };
+                    if form.picture.finish(&request, path) {
+                        if let Some(error) = error {
+                            editor.error(error, w, cx);
                         }
-                        Ok(None) => (),
-                        Err(error) => editor.error(error, w, cx),
+                        cx.notify();
                     }
                 })
             });
@@ -702,6 +798,9 @@ impl State {
                         && let Some(form) = &mut tab.watermark.form
                     {
                         form.mode = mode;
+                        if mode != Mode::Picture {
+                            form.picture.cancel();
+                        }
                         form.picker = None;
                         tab.inspector_scroll.set_offset(point(px(0.), px(0.)));
                         w.focus(editor.focus(), cx);
@@ -777,9 +876,7 @@ impl Form {
                     .ok()
                     .filter(|n| (0.0..=100.0).contains(n))
                     .ok_or("Enter a transparency from 0 to 100 percent.")?;
-                let path = self
-                    .path
-                    .as_ref()
+                let path = self.picture.source().path()
                     .map(|path| {
                         path.to_str()
                             .ok_or("The picture path contains text Skaf cannot read.")
@@ -878,6 +975,31 @@ fn toggle<Editor: crate::Host>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn watermark_picture_selection_ignores_a_replaced_chooser() {
+        use super::{ExistingPicture, PictureChoice, PictureSource};
+        use std::path::{Path, PathBuf};
+
+        let mut choice = PictureChoice::Ready(PictureSource::Existing(ExistingPicture::Present));
+        let old = choice.begin();
+        let current = choice.begin();
+        assert!(!choice.finish(&old, Some(PathBuf::from("old.png"))));
+        assert!(choice.source().has_current());
+        assert!(choice.finish(&current, Some(PathBuf::from("new.png"))));
+        assert_eq!(
+            choice.source().path().map(PathBuf::as_path),
+            Some(Path::new("new.png"))
+        );
+
+        let dismissed = choice.begin();
+        choice.cancel();
+        assert!(!choice.finish(&dismissed, Some(PathBuf::from("dismissed.png"))));
+        assert_eq!(
+            choice.source().path().map(PathBuf::as_path),
+            Some(Path::new("new.png"))
+        );
+    }
+
     #[test]
     fn watermark_scale_hides_width_conversion_noise() {
         assert_eq!(super::scale_label(34.999996), "35");

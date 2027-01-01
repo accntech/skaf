@@ -20,25 +20,33 @@ use super::{
 };
 
 #[derive(Default)]
-struct NumberState {
-    previous: Option<(usize, Option<usize>, u32)>,
-    visited: u32,
+enum NumberState {
+    #[default]
+    BeforeFirst,
+    Numbered {
+        section: usize,
+        page: Option<usize>,
+        number: u32,
+        ordinal: u32,
+    },
 }
 
 impl NumberState {
     fn visit(&mut self, options: &NoteOptions, section: usize, page: Option<usize>) -> NoteNum {
-        let continuation = self.previous.and_then(|(prior_section, prior_page, number)| {
-            let same_scope = match options.num_restart {
-                NoteRestart::Continuous => true,
-                NoteRestart::EachSect => section == prior_section,
-                NoteRestart::EachPage => page.is_none() || page == prior_page,
-            };
-            same_scope.then(|| number.saturating_add(1))
-        });
-        let number = continuation.unwrap_or(options.num_start);
-        self.visited = self.visited.saturating_add(1);
-        self.previous = Some((section, page, number));
-        NoteNum { label: (number, options.num_fmt), location: NoteLocation { section, ordinal: self.visited } }
+        let (number, ordinal) = match *self {
+            Self::BeforeFirst => (options.num_start, 1),
+            Self::Numbered { section: prior_section, page: prior_page, number, ordinal } => {
+                let same_scope = match options.num_restart {
+                    NoteRestart::Continuous => true,
+                    NoteRestart::EachSect => section == prior_section,
+                    NoteRestart::EachPage => page.is_none() || page == prior_page,
+                };
+                let next = if same_scope { number.saturating_add(1) } else { options.num_start };
+                (next, ordinal.saturating_add(1))
+            }
+        };
+        *self = Self::Numbered { section, page, number, ordinal };
+        NoteNum { label: (number, options.num_fmt), location: NoteLocation { section, ordinal } }
     }
 }
 

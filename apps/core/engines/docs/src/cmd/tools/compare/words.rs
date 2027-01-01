@@ -124,36 +124,46 @@ pub(super) fn same_objects(stories: &Stories, opts: &CompareOptions, left: &Para
     !notes || left.text == right.text || positions(left, opts) == positions(right, opts)
 }
 
+#[derive(Clone, Copy)]
+enum TokenAssembly {
+    Closed,
+    Borrowing { begin: usize },
+    Owning,
+}
+
 struct Splitter<'a> {
     input: &'a str,
     units: Vec<Token<'a>>,
-    // Beginning in the source of the current borrowed word.
-    begin: usize,
-    closed: bool,
+    assembly: TokenAssembly,
     characters: bool,
 }
 impl<'a> Splitter<'a> {
     fn add(&mut self, at: usize, text: &'a str, source: bool, props: &'a CharProps) {
-        if let Some(last) = self.units.last_mut().filter(|_| !self.closed) {
+        let assembly = if let Some(last) = self.units.last_mut().filter(|_| !matches!(self.assembly, TokenAssembly::Closed)) {
             let previous = last.switches.last().map_or(last.first, |change| change.1);
             if !std::ptr::eq(previous, props) && previous != props {
                 last.switches.push((last.text.len(), props));
             }
-            if source && matches!(last.text, Cow::Borrowed(_)) && self.begin + last.text.len() == at {
-                last.text = Cow::Borrowed(&self.input[self.begin..at + text.len()]);
-            } else {
-                last.text.to_mut().push_str(text);
+            match self.assembly {
+                TokenAssembly::Borrowing { begin } if source && begin + last.text.len() == at => {
+                    last.text = Cow::Borrowed(&self.input[begin..at + text.len()]);
+                    TokenAssembly::Borrowing { begin }
+                }
+                _ => {
+                    last.text.to_mut().push_str(text);
+                    TokenAssembly::Owning
+                }
             }
         } else {
-            self.begin = at;
             self.units.push(Token {
                 text: if source { Cow::Borrowed(text) } else { Cow::Owned(text.into()) },
                 first: props,
                 switches: vec![],
                 object: None,
             });
-        }
-        self.closed = self.characters || text.ends_with(' ');
+            if source { TokenAssembly::Borrowing { begin: at } } else { TokenAssembly::Owning }
+        };
+        self.assembly = if self.characters || text.ends_with(' ') { TokenAssembly::Closed } else { assembly };
     }
     fn consume(&mut self, origin: usize, span: &'a str, source: bool, props: &'a CharProps) {
         if self.characters {
@@ -171,7 +181,7 @@ impl<'a> Splitter<'a> {
 }
 
 fn split(p: &Paragraph, characters: bool, fields: FieldMode) -> Vec<Token<'_>> {
-    let mut result = Splitter { input: &p.text, units: vec![], begin: 0, closed: true, characters };
+    let mut result = Splitter { input: &p.text, units: vec![], assembly: TokenAssembly::Closed, characters };
     let mut objects = p.objects.iter();
     let mut ranges = p.run_ranges().peekable();
     let mut at = 0;
@@ -192,7 +202,7 @@ fn split(p: &Paragraph, characters: bool, fields: FieldMode) -> Vec<Token<'_>> {
             match objects.next() {
                 Some(object) if object.plain_text().is_empty() || fields != FieldMode::Default && matches!(object, InlineObject::Field { .. }) => {
                     result.units.push(Token { text: Cow::Borrowed(""), object: Some(object), first: style, switches: vec![] });
-                    result.closed = true;
+                    result.assembly = TokenAssembly::Closed;
                 }
                 Some(object) => result.consume(at, object.plain_text(), false, style),
                 None => result.consume(at, "\u{fffd}", false, style),

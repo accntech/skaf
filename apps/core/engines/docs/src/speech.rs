@@ -90,6 +90,22 @@ impl Default for Backend {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default, PartialEq, Eq)]
+enum Worker {
+    #[default]
+    Idle,
+    Serving,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+enum PlaybackStep<'a> {
+    Retire,
+    EndOfQueue,
+    CompleteInstantly,
+    Speak(&'a Utterance),
+}
+
 #[derive(Default)]
 struct Shared {
     state: State,
@@ -99,7 +115,7 @@ struct Shared {
     queue: Vec<Utterance>,
     error: Option<String>,
     #[cfg(not(target_arch = "wasm32"))]
-    active: bool,
+    worker: Worker,
     backend: Backend,
 }
 
@@ -124,6 +140,18 @@ impl Shared {
     fn fail(&mut self, reason: String) {
         self.state = State::Stopped;
         self.error = Some(reason);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn next_step(&self) -> PlaybackStep<'_> {
+        match (self.state, self.backend) {
+            (State::Stopped | State::Paused, _) | (_, Backend::Hold) => PlaybackStep::Retire,
+            (State::Playing, backend) => match self.sentence() {
+                None => PlaybackStep::EndOfQueue,
+                Some(_) if backend == Backend::Instant => PlaybackStep::CompleteInstantly,
+                Some(item) => PlaybackStep::Speak(item),
+            },
+        }
     }
 }
 
@@ -187,10 +215,10 @@ impl ReadAloud {
             s.fail("Open the desktop app to use Read Aloud".into());
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if !s.active {
+        if s.worker == Worker::Idle {
             let session = self.shared.clone();
             match std::thread::Builder::new().name("docs-speech".into()).spawn(move || playback(&session)) {
-                Ok(_) => s.active = true,
+                Ok(_) => s.worker = Worker::Serving,
                 Err(e) => s.fail(format!("Cannot start Read Aloud ({e})")),
             }
         }
@@ -289,16 +317,20 @@ fn playback(session: &Session) {
     let mut driver = process::Driver::default();
     let mut reading = None;
     let mut data = session.write();
-    while data.state == State::Playing && data.backend != Backend::Hold {
-        let Some(item) = data.sentence() else {
-            data.state = State::Stopped;
-            break;
+    loop {
+        let item = match data.next_step() {
+            PlaybackStep::Retire => break,
+            PlaybackStep::EndOfQueue => {
+                data.state = State::Stopped;
+                break;
+            }
+            PlaybackStep::CompleteInstantly => {
+                data.index = data.queue.len();
+                data.state = State::Stopped;
+                break;
+            }
+            PlaybackStep::Speak(item) => item,
         };
-        if data.backend == Backend::Instant {
-            data.index = data.queue.len();
-            data.state = State::Stopped;
-            break;
-        }
         let (text, lang, rate) = (item.text.clone(), item.lang.clone(), data.rate);
         let reset = reading.replace(data.readings) != Some(data.readings);
         let revision = session.revision();
@@ -326,5 +358,5 @@ fn playback(session: &Session) {
     }
     // Retire under the same lock used when starting. A racing Play either
     // reuses this worker or observes it retired and starts a new one.
-    data.active = false;
+    data.worker = Worker::Idle;
 }

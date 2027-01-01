@@ -8,12 +8,28 @@ use super::{EPSILON, FrameColumn, PageBuilder, Placed, item_bottom};
 
 #[derive(Clone, Default)]
 pub(crate) struct ColumnFlow<'a> {
-    source: Option<&'a SectionProps>,
-    // A balance checkpoint shares geometry. Only the active index can change
-    // during a trial.
+    position: Position<'a>,
+}
+
+#[derive(Clone, Default)]
+enum Position<'a> {
+    #[default]
+    BeforeFirstPage,
+    Section(SectionColumns<'a>),
+}
+
+#[derive(Clone)]
+struct SectionColumns<'a> {
+    source: &'a SectionProps,
+    // Balance checkpoints share geometry. Only the active index changes during a trial.
     tracks: Arc<[(f32, f32)]>,
     active: usize,
     rules: Option<Rules>,
+}
+
+enum Advance {
+    NextColumn,
+    NextPage,
 }
 
 #[derive(Clone, Copy)]
@@ -26,30 +42,64 @@ struct Rules {
 
 impl<'a> ColumnFlow<'a> {
     pub(super) fn start(&mut self, section: &'a SectionProps, sheets: usize, block: usize, top: f32, web: bool) {
-        if self.source.is_none_or(|source| !std::ptr::eq(source, section)) {
-            self.tracks = section.column_boxes().into();
-            self.source = Some(section);
+        match &mut self.position {
+            Position::Section(columns) if std::ptr::eq(columns.source, section) => columns.active = 0,
+            Position::BeforeFirstPage | Position::Section(_) => {
+                self.position = Position::Section(SectionColumns { source: section, tracks: section.column_boxes().into(), active: 0, rules: None });
+            }
         }
-        self.active = 0;
         self.set_rules(section, sheets, block, top, web);
     }
 
     fn set_rules(&mut self, section: &SectionProps, sheets: usize, block: usize, top: f32, web: bool) {
-        self.rules = (section.columns.separator && self.tracks.len() > 1 && !web && sheets != 0).then_some(Rules {
-            sheet_count: sheets,
-            block,
-            top,
-            origin: section.margin_left + section.gutter,
-        });
+        if let Position::Section(columns) = &mut self.position {
+            columns.rules = (section.columns.separator && columns.tracks.len() > 1 && !web && sheets != 0).then_some(Rules {
+                sheet_count: sheets,
+                block,
+                top,
+                origin: section.margin_left + section.gutter,
+            });
+        }
+    }
+
+    fn take_rules(&mut self) -> Option<Rules> {
+        match &mut self.position {
+            Position::BeforeFirstPage => None,
+            Position::Section(columns) => columns.rules.take(),
+        }
     }
 
     pub(super) fn next(&self) -> Option<usize> {
-        let next = self.active + 1;
-        (next < self.tracks.len()).then_some(next)
+        let next = self.active() + 1;
+        (next < self.tracks().len()).then_some(next)
+    }
+
+    fn advance(&mut self) -> Advance {
+        match &mut self.position {
+            Position::Section(columns) if columns.active + 1 < columns.tracks.len() => {
+                columns.active += 1;
+                Advance::NextColumn
+            }
+            Position::BeforeFirstPage | Position::Section(_) => Advance::NextPage,
+        }
+    }
+
+    fn active(&self) -> usize {
+        match &self.position {
+            Position::BeforeFirstPage => 0,
+            Position::Section(columns) => columns.active,
+        }
+    }
+
+    fn tracks(&self) -> &[(f32, f32)] {
+        match &self.position {
+            Position::BeforeFirstPage => &[],
+            Position::Section(columns) => &columns.tracks,
+        }
     }
 
     fn track(&self, section: &SectionProps) -> (f32, f32) {
-        self.tracks.get(self.active).copied().unwrap_or_else(|| (0.0, section.text_width()))
+        self.tracks().get(self.active()).copied().unwrap_or_else(|| (0.0, section.text_width()))
     }
 }
 
@@ -71,7 +121,7 @@ impl PageBuilder<'_> {
     }
 
     pub(super) fn close_column_lines(&mut self) {
-        let Some(rules) = self.columns.rules.take() else { return };
+        let Some(rules) = self.columns.take_rules() else { return };
         if rules.sheet_count != self.pages.len() {
             return;
         }
@@ -97,7 +147,7 @@ impl PageBuilder<'_> {
         if y1 <= y0 + 0.5 {
             return;
         }
-        sheet.items.extend(self.columns.tracks.windows(2).map(|pair| {
+        sheet.items.extend(self.columns.tracks().windows(2).map(|pair| {
             let [(a, wa), (b, wb)] = [pair[0], pair[1]];
             let (end, beginning) = if a <= b { (a + wa, b) } else { (b + wb, a) };
             let x = rules.origin + (end + beginning) * 0.5;
@@ -106,11 +156,11 @@ impl PageBuilder<'_> {
     }
 
     pub(crate) fn column_index(&self) -> usize {
-        self.columns.active
+        self.columns.active()
     }
 
     pub(crate) fn column_count(&self) -> usize {
-        self.columns.tracks.len()
+        self.columns.tracks().len()
     }
 
     pub(crate) fn last_column(&self) -> bool {
@@ -155,12 +205,12 @@ impl PageBuilder<'_> {
     }
 
     pub(crate) fn advance(&mut self, block: usize, body_top: f32) {
-        let Some(next) = self.columns.next() else {
-            self.new_page(block, body_top);
-            return;
-        };
-        self.columns.active = next;
-        self.max_y = self.text_bottom();
-        self.y = self.top;
+        match self.columns.advance() {
+            Advance::NextPage => self.new_page(block, body_top),
+            Advance::NextColumn => {
+                self.max_y = self.text_bottom();
+                self.y = self.top;
+            }
+        }
     }
 }

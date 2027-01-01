@@ -42,13 +42,53 @@ type BorderSegment = [(f32, f32); 2];
 #[derive(Default)]
 pub(super) struct PenState {
     hover: Option<(usize, Point<f32>)>,
-    stroke: Option<BorderStroke>,
+    contact: PenContact,
+}
+
+#[derive(Default)]
+enum PenContact {
+    #[default]
+    Ready,
+    Drawing(BorderStroke),
+}
+
+impl PenContact {
+    fn stroke(&self) -> Option<&BorderStroke> {
+        match self {
+            Self::Ready => None,
+            Self::Drawing(stroke) => Some(stroke),
+        }
+    }
+
+    fn finish(&mut self) -> Option<BorderStroke> {
+        match std::mem::take(self) {
+            Self::Ready => None,
+            Self::Drawing(stroke) => Some(stroke),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum StrokeAxis {
+    Undecided,
+    Horizontal,
+    Vertical,
+}
+
+impl StrokeAxis {
+    fn horizontal(self) -> Option<bool> {
+        match self {
+            Self::Undecided => None,
+            Self::Horizontal => Some(true),
+            Self::Vertical => Some(false),
+        }
+    }
 }
 
 struct BorderStroke {
     revision: u64,
     last: (usize, Point<f32>),
-    horizontal: Option<bool>,
+    axis: StrokeAxis,
     edges: BTreeMap<usize, Vec<(Point<f32>, BorderSegment)>>,
 }
 
@@ -57,7 +97,7 @@ impl BorderStroke {
         Self {
             revision,
             last: (page, start),
-            horizontal: None,
+            axis: StrokeAxis::Undecided,
             edges: BTreeMap::new(),
         }
     }
@@ -79,13 +119,17 @@ impl BorderStroke {
         if pen == Pen::Paint {
             if distance >= 2. {
                 // Keep the previous axis through diagonal jitter, but follow a clear turn.
-                self.horizontal = Some(if dx >= dy * 1.5 {
-                    true
+                self.axis = if dx >= dy * 1.5 {
+                    StrokeAxis::Horizontal
                 } else if dy >= dx * 1.5 {
-                    false
+                    StrokeAxis::Vertical
                 } else {
-                    self.horizontal.unwrap_or(dx >= dy)
-                });
+                    match self.axis {
+                        StrokeAxis::Undecided if dx >= dy => StrokeAxis::Horizontal,
+                        StrokeAxis::Undecided => StrokeAxis::Vertical,
+                        axis => axis,
+                    }
+                };
             } else if !release {
                 if previous_page != page {
                     self.last = (page, end);
@@ -94,7 +138,7 @@ impl BorderStroke {
             }
         }
         self.last = (page, end);
-        let delta = if pen == Pen::Paint && self.horizontal.is_none() {
+        let delta = if pen == Pen::Paint && matches!(self.axis, StrokeAxis::Undecided) {
             // A click with slight pointer movement still paints just the pressed edge.
             point(0., 0.)
         } else {
@@ -105,7 +149,7 @@ impl BorderStroke {
         let edges = self.edges.entry(page).or_default();
         for step in 0..=steps {
             let p = start + delta * (step as f32 / steps as f32);
-            if let Some(segment) = pen.segment(layout, page, p, self.horizontal)
+            if let Some(segment) = pen.segment(layout, page, p, self.axis.horizontal())
                 && !edges.iter().any(|(_, edge)| *edge == segment)
             {
                 edges.push((p, segment));
@@ -134,7 +178,7 @@ trait WordTableControlsExt: crate::Host {
             return;
         };
         let pen = *pen;
-        let Some(mut stroke) = state.stroke.take() else {
+        let Some(mut stroke) = state.contact.finish() else {
             return;
         };
         state.hover = None;
@@ -241,7 +285,7 @@ impl WordTab {
 
     fn toggle_table_tool(&mut self, tool: TableTool, compact: bool) {
         let mode = match tool {
-            TableTool::Draw => Mode::Draw(None),
+            TableTool::Draw => Mode::Draw(DrawCapture::Ready),
             TableTool::Erase => Mode::Pen(Pen::Erase, PenState::default()),
             TableTool::Paint => Mode::Pen(Pen::Paint, PenState::default()),
             TableTool::FormatPainter => return,
@@ -372,17 +416,17 @@ impl WordTab {
         };
         let pen = *pen;
         let touched = state
-            .stroke
-            .as_ref()
+            .contact
+            .stroke()
             .and_then(|stroke| stroke.edges.get(&page));
         let segment = state
             .hover
             .filter(|(i, _)| *i == page)
             .filter(|_| {
                 state
-                    .stroke
-                    .as_ref()
-                    .is_none_or(|stroke| stroke.horizontal.is_none())
+                    .contact
+                    .stroke()
+                    .is_none_or(|stroke| matches!(stroke.axis, StrokeAxis::Undecided))
             })
             .and_then(|(_, p)| pen.segment(layout, page, p, None));
         let scale = self.viewport.stack.scale;
@@ -416,13 +460,13 @@ impl WordTab {
                 let p = tab.table_point(page, e.position);
                 if let Mode::Pen(pen, state) = &mut tab.table.mode {
                     state.hover = Some((page, p));
-                    if let Some(stroke) = &mut state.stroke {
+                    if let PenContact::Drawing(stroke) = &mut state.contact {
                         if e.pressed_button == Some(MouseButton::Left)
                             && stroke.revision == tab.session.rev()
                         {
                             stroke.extend(*pen, &tab.session.layout(), page, p, false);
                         } else {
-                            state.stroke = None;
+                            state.contact = PenContact::Ready;
                         }
                     }
                     cx.notify();
@@ -446,7 +490,7 @@ impl WordTab {
                             stroke.extend(pen, &tab.session.layout(), page, p, false);
                         }
                         state.hover = Some((page, p));
-                        state.stroke = Some(stroke);
+                        state.contact = PenContact::Drawing(stroke);
                         w.focus(editor.focus(), cx);
                         cx.notify();
                     }

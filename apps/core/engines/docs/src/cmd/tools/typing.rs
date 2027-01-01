@@ -269,8 +269,7 @@ pub fn plain_autocorrect(prefix: &str) -> Option<(usize, String)> {
     }
     let start = prefix.len() - word.len();
     let prefs = AutoCorrectPrefs::default();
-    phrase_substitution(&prefs, prefix, start)
-        .or_else(|| substitution(&prefs, word, true, false).map(|(offset, value)| (start + offset, value)))
+    phrase_substitution(&prefs, prefix, start).or_else(|| substitution(&prefs, word, true, false).map(|(offset, value)| (start + offset, value)))
 }
 
 fn ordinal(word: &str) -> bool {
@@ -378,10 +377,7 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
         phrase_substitution(prefs, prefix, start).filter(|(begin, _)| {
             let style = para.props_of_char(*begin);
             !prefix[*begin..].contains(OBJ)
-                && para
-                    .run_ranges()
-                    .take_while(|(range, _)| range.start < prefix.len())
-                    .all(|(range, props)| range.end <= *begin || props == style)
+                && para.run_ranges().take_while(|(range, _)| range.start < prefix.len()).all(|(range, props)| range.end <= *begin || props == style)
         })
     } else {
         None
@@ -421,7 +417,7 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
             style.style = Some("Hyperlink".into());
             style.link = Some(uri.clone());
         })?;
-        s.pending = Some(next);
+        s.set_pending_props(next);
         return Ok(());
     }
     let previous = &para.text[..boundary];

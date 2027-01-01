@@ -4,16 +4,17 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, PoisonError};
 
-use serde_json::{Value, json};
 use document::eq::{self, EncloseShape, EncloseStyle, Enclosure};
 use document::para::OBJ;
 use document::props::{Border, CharProps, EmphasisMark, Highlight, Rgb, TextColor, Underline, VertAlign};
 use document::resolve::ResolvedChar;
 use document::{Document, InlineObject, Paragraph, PartKind, Pos, RevisionKind, StoryRef};
+use serde_json::{Value, json};
 
 use super::sel_result;
 use super::tools::{is_turkic, lower_char, upper_char};
 use crate::doc_state::{ColumnBlock, MathEdit, Selection};
+use crate::session::PendingFormatting;
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
 
 pub const SIZES: [f32; 17] = [8., 9., 10., 10.5, 11., 12., 14., 16., 18., 20., 22., 24., 26., 28., 36., 48., 72.];
@@ -238,12 +239,14 @@ fn format_text(editor: &mut Session, scope: TextScope, transform: &dyn Fn(&mut C
     } else if let Some((start, end)) = stream_range(editor, scope) {
         editor.doc.format_range(&start, &end, transform)?;
         if editor.sel.is_collapsed() {
-            editor.pending.iter_mut().for_each(transform);
+            if let Some(pending) = editor.pending_props_mut() {
+                transform(pending);
+            }
         }
     } else {
         let mut pending = editor.typing_props();
         transform(&mut pending);
-        editor.pending = Some(pending);
+        editor.set_pending_props(pending);
         let at = &editor.sel.drag.end;
         if editor.doc.para_at(at).is_some_and(Paragraph::is_empty)
             && let Ok(paragraph) = editor.doc.para_mut(at.story, &at.path)
@@ -786,7 +789,7 @@ fn clear(editor: &mut Session, _: &Value) -> CmdResult {
         editor.doc.format_range(&start, &end, &|props| *props = props.cleared())?;
         (start, end)
     } else {
-        editor.pending = Some(CharProps::default());
+        editor.set_pending_props(CharProps::default());
         let caret = editor.sel.drag.end.clone();
         (caret.clone(), caret)
     };
@@ -802,7 +805,7 @@ fn reset_char(editor: &mut Session, _: &Value) -> CmdResult {
             props.style = previous;
         })?;
     } else {
-        editor.pending = Some(CharProps::default());
+        editor.set_pending_props(CharProps::default());
     }
     sel_result(editor)
 }
@@ -832,8 +835,7 @@ pub(crate) struct StateCache {
     revision: u64,
     font_generation: u64,
     selection: Selection,
-    pending: Option<CharProps>,
-    pending_at: Option<Pos>,
+    formatting: PendingFormatting,
     columns: Option<ColumnBlock>,
     math: Option<MathEdit>,
     response: Arc<Value>,
@@ -849,9 +851,8 @@ impl StateCache {
             && self.revision == editor.rev()
             && self.font_generation == font_generation
             && self.selection == editor.sel
-            && self.pending == editor.pending
-            && self.pending_at == editor.pending_at
-            && self.columns == editor.column
+            && editor.pending_formatting_matches(&self.formatting)
+            && self.columns.as_ref() == editor.column_selection.block()
             && self.math == editor.math
     }
 }
@@ -878,9 +879,8 @@ pub fn cached_state(editor: &Session) -> Arc<Value> {
         revision: editor.rev(),
         font_generation: generation,
         selection: editor.sel.clone(),
-        pending: editor.pending.clone(),
-        pending_at: editor.pending_at.clone(),
-        columns: editor.column.clone(),
+        formatting: editor.pending_formatting(),
+        columns: editor.column_selection.block().cloned(),
         math: editor.math.clone(),
         response: Arc::clone(&response),
     });

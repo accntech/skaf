@@ -267,7 +267,30 @@ pub enum Quotes {
 struct Template {
     tokens: Vec<Piece>,
     text: String,
-    no_more_braces: bool,
+    braces: BraceScan,
+}
+
+#[derive(Default)]
+enum BraceScan {
+    #[default]
+    Allowed,
+    Exhausted,
+}
+
+impl BraceScan {
+    fn name<'a>(&mut self, tail: &'a str) -> Option<(&'a str, &'a str)> {
+        if matches!(self, Self::Allowed)
+            && let Some(braced) = tail.strip_prefix('{')
+        {
+            let parts = braced.split_once('}');
+            if parts.is_none() {
+                *self = Self::Exhausted;
+            }
+            return parts;
+        }
+        let width = tail.bytes().take_while(|c| c.is_ascii_alphanumeric() || *c == b'_').count();
+        Some(tail.split_at(width))
+    }
 }
 impl Template {
     fn finish_text(&mut self) {
@@ -286,18 +309,9 @@ impl Template {
             self.text.push('$');
             return;
         }
-        let (name, rest) = if !self.no_more_braces
-            && let Some(braced) = tail.strip_prefix('{')
-        {
-            let Some(parts) = braced.split_once('}') else {
-                self.no_more_braces = true;
-                self.text.push('$');
-                return;
-            };
-            parts
-        } else {
-            let width = tail.bytes().take_while(|c| c.is_ascii_alphanumeric() || *c == b'_').count();
-            tail.split_at(width)
+        let Some((name, rest)) = self.braces.name(tail) else {
+            self.text.push('$');
+            return;
         };
         if name.is_empty() {
             self.text.push('$');

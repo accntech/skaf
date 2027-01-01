@@ -7,8 +7,15 @@ const CLOSE_PIXELS: f32 = 8.;
 pub(super) struct Draft {
     page: usize,
     points: Vec<[f32; 2]>,
-    stroke: Option<Vec<[f32; 2]>>,
+    stroke: Stroke,
     tip: Option<[f32; 2]>,
+}
+
+#[derive(Default)]
+enum Stroke {
+    #[default]
+    Idle,
+    Recording(Vec<[f32; 2]>),
 }
 
 impl Draft {
@@ -16,19 +23,19 @@ impl Draft {
         Self {
             page,
             points: Vec::new(),
-            stroke: None,
+            stroke: Stroke::Idle,
             tip: None,
         }
     }
 
     fn begin(&mut self, at: [f32; 2]) {
         self.tip = Some(at);
-        self.stroke = Some(vec![at]);
+        self.stroke = Stroke::Recording(vec![at]);
     }
 
     fn sample(&mut self, at: [f32; 2], scale: f32, pressed: bool) {
         self.tip = Some(at);
-        if let Some(stroke) = &mut self.stroke
+        if let Stroke::Recording(stroke) = &mut self.stroke
             && pressed
             && stroke
                 .last()
@@ -39,7 +46,9 @@ impl Draft {
     }
 
     fn end(&mut self, at: [f32; 2], scale: f32, scribble: bool) -> Option<bool> {
-        let stroke = self.stroke.take()?;
+        let Stroke::Recording(stroke) = std::mem::take(&mut self.stroke) else {
+            return None;
+        };
         self.tip = Some(at);
         let start = stroke[0];
         if stroke.len() == 1 && distance(start, at) * scale < SAMPLE_PIXELS {
@@ -81,7 +90,7 @@ impl Draft {
 
     fn preview_points(&self, scale: f32) -> Vec<[f32; 2]> {
         let mut points = self.points.clone();
-        if let Some(stroke) = &self.stroke {
+        if let Stroke::Recording(stroke) = &self.stroke {
             for &sample in stroke {
                 append_point(&mut points, sample);
             }
@@ -134,7 +143,10 @@ impl WordTab {
         cx: &Context<Editor>,
     ) -> Stateful<Div> {
         let scale = self.viewport.stack.scale;
-        let draft = self.shapes.path.as_ref().filter(|d| d.page == page);
+        let draft = match &self.shapes.mode {
+            Mode::Freeform { draft, .. } => draft.as_ref().filter(|d| d.page == page),
+            _ => None,
+        };
         let preview = draft.map(|draft| draft.preview_points(scale));
         let start = draft.and_then(|d| d.points.first().copied());
         overlay
@@ -182,7 +194,10 @@ impl WordTab {
                 cx.listener(move |editor, event: &MouseDownEvent, w, cx| {
                     let Some(tab) = editor.word_mut() else { return };
                     let at = tab.drawing_point(page, event.position);
-                    let draft = tab.shapes.path.get_or_insert_with(|| Draft::new(page));
+                    let Some(slot) = tab.shapes.path_slot() else {
+                        return;
+                    };
+                    let draft = slot.get_or_insert_with(|| Draft::new(page));
                     if draft.points.is_empty() {
                         draft.page = page;
                     }
@@ -198,7 +213,7 @@ impl WordTab {
                 let Some(tab) = editor.word_mut() else { return };
                 let at = tab.drawing_point(page, event.position);
                 let scale = tab.viewport.stack.scale;
-                if let Some(draft) = &mut tab.shapes.path
+                if let Some(draft) = tab.shapes.path_slot().and_then(Option::as_mut)
                     && draft.page == page
                 {
                     draft.sample(at, scale, event.pressed_button == Some(MouseButton::Left));
@@ -209,10 +224,12 @@ impl WordTab {
                 MouseButton::Left,
                 cx.listener(move |editor, event: &MouseUpEvent, w, cx| {
                     let Some(tab) = editor.word_mut() else { return };
-                    let Some(tool) = tab.shapes.tool else { return };
+                    let Some(tool) = tab.shapes.tool() else {
+                        return;
+                    };
                     let at = tab.drawing_point(page, event.position);
                     let scale = tab.viewport.stack.scale;
-                    if let Some(draft) = &mut tab.shapes.path
+                    if let Some(draft) = tab.shapes.path_slot().and_then(Option::as_mut)
                         && draft.page == page
                         && let Some(close) = draft.end(at, scale, tool.scribble)
                         && (close || tool.scribble || event.click_count > 1)
@@ -225,10 +242,12 @@ impl WordTab {
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(move |editor, _, _, cx| {
-                    if let Some(draft) = editor.word_mut().and_then(|tab| tab.shapes.path.as_mut())
+                    if let Some(draft) = editor
+                        .word_mut()
+                        .and_then(|tab| tab.shapes.path_slot().and_then(Option::as_mut))
                         && draft.page == page
                     {
-                        draft.stroke = None;
+                        draft.stroke = Stroke::Idle;
                         draft.tip = None;
                         cx.notify();
                     }
@@ -239,10 +258,13 @@ impl WordTab {
 
 pub(in crate::word) trait WordShapesFreeformExt: crate::Host {
     fn finish_freeform(&mut self, closed: bool, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(draft) = self.word_mut().and_then(|tab| tab.shapes.path.as_mut()) else {
+        let Some(draft) = self
+            .word_mut()
+            .and_then(|tab| tab.shapes.path_slot().and_then(Option::as_mut))
+        else {
             return;
         };
-        if draft.stroke.is_some() || !usable_path(&draft.points, closed) {
+        if matches!(draft.stroke, Stroke::Recording(_)) || !usable_path(&draft.points, closed) {
             return;
         }
         let page = draft.page;

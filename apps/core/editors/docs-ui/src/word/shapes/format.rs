@@ -169,7 +169,7 @@ impl WordTab {
         if !self.command_enabled(skaf_docs::placement::points::MOVE) {
             return None;
         }
-        let label = if self.shapes.edit.is_some() {
+        let label = if matches!(self.shapes.mode, Mode::Points(_)) {
             "Done editing points"
         } else {
             "Edit points"

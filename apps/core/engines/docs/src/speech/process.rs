@@ -103,8 +103,41 @@ fn dispatch(text: &str, lang: Option<&str>, rate: f32, cancel: &dyn Fn() -> bool
     }
 }
 
-pub(super) fn retry_without_voice(selected: bool, success: Option<bool>) -> bool {
-    matches!((selected, success), (true, Some(false)))
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PlaybackExit {
+    Interrupted,
+    Completed,
+    Unsuccessful,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum VoiceChoice {
+    Default,
+    Requested,
+}
+
+impl VoiceChoice {
+    fn selected(selected: bool) -> Self {
+        if selected { Self::Requested } else { Self::Default }
+    }
+
+    pub(super) fn retry(self, exit: PlaybackExit) -> bool {
+        matches!((self, exit), (Self::Requested, PlaybackExit::Unsuccessful))
+    }
+}
+
+enum UtteranceVoice<'a> {
+    Requested(&'a str),
+    Default,
+}
+
+impl<'a> UtteranceVoice<'a> {
+    fn language(&self) -> Option<&'a str> {
+        match self {
+            Self::Requested(language) => Some(language),
+            Self::Default => None,
+        }
+    }
 }
 
 struct Playback(Child);
@@ -117,7 +150,7 @@ impl Drop for Playback {
     }
 }
 
-fn run(mut child: Playback, text: &str, cancel: &dyn Fn() -> bool, timeout: Duration) -> io::Result<Option<bool>> {
+fn run(mut child: Playback, text: &str, cancel: &dyn Fn() -> bool, timeout: Duration) -> io::Result<PlaybackExit> {
     let start = Instant::now();
     let mut input = child.0.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
     // A short sentence fits in a fresh POSIX pipe. Larger writes must
@@ -139,16 +172,17 @@ fn watch(
     start: Instant,
     timeout: Duration,
     sent: impl FnOnce() -> io::Result<()>,
-) -> io::Result<Option<bool>> {
+) -> io::Result<PlaybackExit> {
     loop {
         if cancel() {
-            return Ok(None);
+            return Ok(PlaybackExit::Interrupted);
         }
         if let Some(exit) = job.0.try_wait()? {
             if exit.success() {
                 sent()?;
+                return Ok(PlaybackExit::Completed);
             }
-            return Ok(Some(exit.success()));
+            return Ok(PlaybackExit::Unsuccessful);
         }
         if start.elapsed() >= timeout {
             return Err(io::ErrorKind::TimedOut.into());
@@ -157,19 +191,27 @@ fn watch(
     }
 }
 
-fn launch(command: &mut Command, selected: bool) -> io::Result<(Playback, bool)> {
+fn launch(command: &mut Command, voice: VoiceChoice) -> io::Result<(Playback, VoiceChoice)> {
     let child = command.stdin(Stdio::piped()).stderr(Stdio::null()).stdout(Stdio::null()).spawn()?;
-    Ok((Playback(child), selected))
+    Ok((Playback(child), voice))
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+#[derive(Default)]
+enum Transport {
+    #[default]
+    Native,
+    Dispatcher,
 }
 
 #[derive(Default)]
 pub(super) struct Driver {
     #[cfg(all(unix, not(target_os = "macos")))]
-    dispatcher_only: bool,
+    transport: Transport,
 }
 
 impl Driver {
-    fn open(&self, rate: f32, language: Option<&str>) -> io::Result<(Playback, bool)> {
+    fn open(rate: f32, language: Option<&str>) -> io::Result<(Playback, VoiceChoice)> {
         #[cfg(unix)]
         let wpm = (rate * 180.).round().to_string();
         #[cfg(target_os = "macos")]
@@ -180,7 +222,7 @@ impl Driver {
             if let Some(ref name) = voice {
                 program.arg("-v").arg(name);
             }
-            launch(&mut program, voice.is_some())
+            launch(&mut program, VoiceChoice::selected(voice.is_some()))
         }
         #[cfg(windows)]
         {
@@ -188,17 +230,14 @@ impl Driver {
             let shell = windows_speech(std::env::var_os("SystemRoot"), rate, language);
             let command = &mut Command::new(shell.program);
             command.args(shell.args).creation_flags(shell.creation_flags);
-            launch(command, language.and_then(primary_tag).is_some())
+            launch(command, VoiceChoice::selected(language.and_then(primary_tag).is_some()))
         }
         #[cfg(all(unix, not(target_os = "macos")))]
         {
-            if self.dispatcher_only {
-                return Err(io::ErrorKind::NotFound.into());
-            }
             let args = espeak_args(&wpm, language);
             let mut reason = io::Error::from(io::ErrorKind::NotFound);
             for path in ["espeak-ng", "espeak"] {
-                match launch(Command::new(path).args(&args), args.iter().any(|s| s == "-v")) {
+                match launch(Command::new(path).args(&args), VoiceChoice::selected(args.iter().any(|s| s == "-v"))) {
                     Ok(job) => return Ok(job),
                     Err(error) if error.kind() != io::ErrorKind::NotFound => reason = error,
                     _ => {}
@@ -213,14 +252,20 @@ impl Driver {
         }
     }
 
-    pub(super) fn say(&mut self, text: &str, mut lang: Option<&str>, rate: f32, cancel: &dyn Fn() -> bool) -> Spoken {
+    pub(super) fn say(&mut self, text: &str, language: Option<&str>, rate: f32, cancel: &dyn Fn() -> bool) -> Spoken {
         let limit = Duration::from_secs(30) + Duration::from_millis(400) * text.chars().take(1200).count() as u32;
+        let mut voice = language.map_or(UtteranceVoice::Default, UtteranceVoice::Requested);
         while !cancel() {
-            let (job, selected) = match self.open(rate, lang) {
+            let lang = voice.language();
+            #[cfg(all(unix, not(target_os = "macos")))]
+            if matches!(self.transport, Transport::Dispatcher) {
+                return dispatch(text, lang, rate, cancel);
+            }
+            let (job, selected) = match Self::open(rate, lang) {
                 Ok(pair) => pair,
                 #[cfg(all(unix, not(target_os = "macos")))]
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    self.dispatcher_only = true;
+                    self.transport = Transport::Dispatcher;
                     return dispatch(text, lang, rate, cancel);
                 }
                 Err(error) => return Spoken::Failed(format!("Cannot start the speech program ({error})")),
@@ -229,9 +274,9 @@ impl Driver {
                 break;
             }
             match run(job, text, cancel, limit) {
-                Ok(result) if retry_without_voice(selected, result) => lang = None,
-                Ok(None) => break,
-                Ok(Some(_)) => return Spoken::Done,
+                Ok(exit) if selected.retry(exit) => voice = UtteranceVoice::Default,
+                Ok(PlaybackExit::Interrupted) => break,
+                Ok(PlaybackExit::Completed | PlaybackExit::Unsuccessful) => return Spoken::Done,
                 Err(error) => return Spoken::Failed(format!("Cannot read this sentence ({error})")),
             }
         }
@@ -244,15 +289,15 @@ mod tests {
     use super::*;
     #[test]
     fn a_blocked_writer_does_not_prevent_stopping() {
-        let (job, _) = launch(Command::new("/bin/sleep").arg("10"), false).unwrap();
+        let (job, _) = launch(Command::new("/bin/sleep").arg("10"), VoiceChoice::Default).unwrap();
         let now = Instant::now();
         let status = run(job, &"x".repeat(1 << 20), &|| now.elapsed() >= Duration::from_millis(50), Duration::from_secs(3)).unwrap();
-        assert_eq!(status, None);
+        assert_eq!(status, PlaybackExit::Interrupted);
         assert!(now.elapsed() < Duration::from_secs(3));
     }
     #[test]
     fn nonresponsive_child_expires() {
-        let (job, _) = launch(Command::new("/bin/sleep").arg("10"), false).unwrap();
+        let (job, _) = launch(Command::new("/bin/sleep").arg("10"), VoiceChoice::Default).unwrap();
         let err = run(job, "example", &|| false, Duration::from_millis(50)).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
     }

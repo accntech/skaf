@@ -62,8 +62,9 @@ fn select_column(session: &mut Session, params: &Value) -> CmdResult {
             install(session, ends, (from.x, to.x));
         }
         _ => {
-            session.column_mode = p::bool(params, "on").unwrap_or(!session.column_mode);
-            if session.column_mode {
+            let extending = p::bool(params, "on").unwrap_or(!session.column_mode());
+            session.column_selection.set_extending(extending);
+            if extending {
                 let pos = session.sel.drag.end.clone();
                 let x = session.layout().caret_on(&pos, session.page_hint).map_or(0., |caret| caret.x);
                 install(session, Selection::caret(pos), (x, x));
@@ -82,8 +83,8 @@ fn install(session: &mut Session, ends: Selection, (anchor_x, focus_x): (f32, f3
     let selection = ColumnSelection::new([&ends.drag.start, &ends.drag.end], [anchor_x, focus_x], session.page_hint, LINE_LIMIT);
     let segments = session.layout().column_segments(&session.doc, selection);
     session.sel = ends.clone();
-    session.column = Some(ColumnBlock { sel: ends, axes: Some(crate::doc_state::ColumnAxes(anchor_x, focus_x)), segments, cells: None });
-    session.pending = None;
+    session.column_selection.replace_block(Some(ColumnBlock { sel: ends, axes: Some(crate::doc_state::ColumnAxes(anchor_x, focus_x)), segments, cells: None }));
+    session.clear_pending_formatting();
 }
 
 fn same_paragraph(a: &Pos, b: &Pos) -> bool {
@@ -94,7 +95,7 @@ fn selection_json(session: &Session) -> Value {
     let mut result = json!({
         "anchor": super::pos_json(&session.sel.drag.start),
         "focus": super::pos_json(&session.sel.drag.end),
-        "columnMode": session.column_mode,
+        "columnMode": session.column_mode(),
     });
     let rows = session.column_segments().unwrap_or_default().iter().map(|(a, b)| {
         let start = session.doc.clamp(a);
@@ -118,6 +119,27 @@ enum BlockAction {
     FormatRows,
     Replace { paste: bool },
     Collapse,
+}
+
+enum Navigation {
+    ExtendRectangle,
+    ExtendStream,
+    Ordinary,
+}
+
+impl Navigation {
+    fn for_command(session: &Session, id: &str, params: &Value) -> Self {
+        if !id.starts_with("caret.") {
+            return Self::Ordinary;
+        }
+        if session.column_mode() && id != "caret.set" {
+            Self::ExtendRectangle
+        } else if p::bool(params, "extend") == Some(true) {
+            Self::ExtendStream
+        } else {
+            Self::Ordinary
+        }
+    }
 }
 
 impl BlockAction {
@@ -155,16 +177,15 @@ pub(crate) fn dispatch(
     mut run: impl FnMut(&mut Session, &Value) -> CmdResult,
     params: &Value,
 ) -> CmdResult {
-    if session.column.as_ref().is_some_and(|block| block.sel != session.sel) {
-        session.column = None;
-        session.column_mode = false;
+    if session.column_selection.block().is_some_and(|block| block.sel != session.sel) {
+        session.clear_rectangular_selection();
     }
     let places_caret = matches!(id, "caret.set" | "select.collapse");
-    let moves_caret = id.starts_with("caret.");
     if places_caret || (session.has_style_selection() && id.starts_with("select.") && id != "select.style") {
-        session.column = None;
+        session.clear_column_block();
     }
-    if session.column_mode && moves_caret && !places_caret {
+    let navigation = Navigation::for_command(session, id, params);
+    if matches!(navigation, Navigation::ExtendRectangle) {
         let mut arguments = params.clone();
         if let Some(map) = arguments.as_object_mut() {
             map.insert("extend".into(), Value::Bool(true));
@@ -176,9 +197,9 @@ pub(crate) fn dispatch(
         return Ok(selection_json(session));
     }
     if places_caret || mutates && !is_formatting(id) {
-        session.column_mode = false;
+        session.column_selection.set_extending(false);
     }
-    if moves_caret && p::bool(params, "extend") == Some(true) {
+    if matches!(navigation, Navigation::ExtendStream) {
         return extend_stream(session, id, run, params);
     }
     if id == "text.backspace"
@@ -223,14 +244,14 @@ pub(crate) fn dispatch(
         }
         BlockAction::Collapse => {
             session.sel = Selection::caret(first_corner(session, rows));
-            session.column = None;
+            session.clear_column_block();
             run(session, params)
         }
     }
 }
 
 fn extend_rectangle(session: &mut Session) {
-    let Some(block) = &session.column else { return };
+    let Some(block) = session.column_selection.block() else { return };
     let focus = session.sel.drag.end.clone();
     let ends = Selection::new(block.sel.drag.start.clone(), focus);
     let Some(crate::doc_state::ColumnAxes(anchor_x, fallback_x)) = block.axes else { return };
@@ -293,7 +314,7 @@ pub(super) fn delete_cell_segments(session: &mut Session) -> Result<(), CmdError
 
 /// Consume the row vector while editing. Re-clamp after each deletion since offsets change.
 fn erase_block(session: &mut Session) -> Result<(), CmdError> {
-    let Some(block) = session.column.take() else { return Ok(()) };
+    let Some(block) = session.column_selection.replace_block(None) else { return Ok(()) };
     for (a, b) in block.segments.iter().rev() {
         let (start, end) = (session.doc.clamp(a), session.doc.clamp(b));
         if start == end || !same_paragraph(&start, &end) {
@@ -305,19 +326,19 @@ fn erase_block(session: &mut Session) -> Result<(), CmdError> {
             session.doc.delete_range(&start, &end).map(|_| ()).map_err(Into::into)
         };
         if let Err(error) = removed {
-            session.column = Some(block);
+            session.column_selection.replace_block(Some(block));
             return Err(error);
         }
     }
     session.sel = Selection::caret(first_corner(session, &block.segments));
-    session.column_mode = false;
+    session.column_selection.set_extending(false);
     session.goal_x = None;
-    session.pending = None;
+    session.clear_pending_formatting();
     Ok(())
 }
 
 fn format_rows(session: &mut Session, mut run: impl FnMut(&mut Session, &Value) -> CmdResult, params: &Value) -> CmdResult {
-    if let Some(block) = session.column.take() {
+    if let Some(block) = session.column_selection.replace_block(None) {
         let mut outcome = Ok(());
         for (a, b) in block.segments.iter().rev() {
             let (anchor, focus) = (session.doc.clamp(a), session.doc.clamp(b));
@@ -330,7 +351,7 @@ fn format_rows(session: &mut Session, mut run: impl FnMut(&mut Session, &Value) 
             }
         }
         session.sel = block.sel.clone();
-        session.column = Some(block);
+        session.column_selection.replace_block(Some(block));
         outcome?;
     }
     Ok(selection_json(session))

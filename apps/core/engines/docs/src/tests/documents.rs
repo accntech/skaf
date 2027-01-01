@@ -315,7 +315,7 @@ fn a_window_reenters_a_live_header_or_returns_to_the_saved_body_position() {
             }
             let selected = app.sel.clone();
             assert!(app.in_header_footer());
-            assert_eq!(app.hf_section, Some(0));
+            assert_eq!(app.header_footer.position.section(), Some(0));
             let peer = app.copy_view();
             let held = app.take_view();
             app.put_view(peer);
@@ -333,10 +333,10 @@ fn a_window_reenters_a_live_header_or_returns_to_the_saved_body_position() {
             if close.is_none() {
                 assert_eq!(app.sel, selected);
                 assert!(app.in_header_footer());
-                assert_eq!(app.hf_section, Some(0));
+                assert_eq!(app.header_footer.position.section(), Some(0));
                 invoke(&mut app, "insert.closeHeader");
             } else {
-                assert!(app.hf_return.is_none() && app.hf_section.is_none());
+                assert!(app.header_footer.position.return_to().is_none() && app.header_footer.position.section().is_none());
                 assert_eq!(body(&app), "Page\nContents");
             }
             assert_eq!(app.sel, body_pos);

@@ -94,7 +94,7 @@ fn equation_limits_round_trip_without_losing_a_leaf() {
         assert!(app.run("equation.insertStructure", &structure).is_err());
         flush(&mut app);
         assert_eq!(app.recovery_error(), None);
-        let folder = home.root().join(app.recovery_slot.id.as_ref().unwrap());
+        let folder = home.root().join(app.recovery_slot.record_id().unwrap());
         let paths = Store::files(&folder).unwrap();
         assert_eq!(paths.len(), 1);
         assert_eq!(read_snapshot(&paths[0]).unwrap().document, expected);
@@ -120,7 +120,7 @@ fn native_depth_is_checked_after_the_snapshot_envelope() {
     app.dirty = true;
     flush(&mut app);
     assert_eq!(app.recovery_error(), None);
-    let key = app.recovery_slot.id.clone().unwrap();
+    let key = app.recovery_slot.record_id().unwrap().to_owned();
     drop(app);
     assert_eq!(home.expect_record(&key).load(&key).unwrap().document, imported);
     let malformed = home.root().join("bad");

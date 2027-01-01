@@ -126,77 +126,323 @@ impl Key {
     }
 }
 
+struct BandRequest {
+    key: Key,
+    identity: Arc<()>,
+    _task: Task<()>,
+}
+
+struct SettledBand {
+    key: Key,
+    result: BandResult,
+}
+
+enum BandSlot {
+    Settled(SettledBand),
+    Rendering {
+        request: BandRequest,
+        previous: Option<SettledBand>,
+    },
+}
+
+impl BandSlot {
+    fn displayed(&self) -> Option<&SettledBand> {
+        match self {
+            Self::Settled(band) => Some(band),
+            Self::Rendering { previous, .. } => previous.as_ref(),
+        }
+    }
+
+    fn into_displayed(self) -> Option<SettledBand> {
+        match self {
+            Self::Settled(band) => Some(band),
+            Self::Rendering { previous, .. } => previous,
+        }
+    }
+
+    fn requests(&self, key: Key) -> bool {
+        matches!(self, Self::Rendering { request, .. } if request.key == key)
+    }
+
+    fn owns(&self, identity: &Arc<()>) -> bool {
+        matches!(self, Self::Rendering { request, .. } if Arc::ptr_eq(&request.identity, identity))
+    }
+
+    fn cancel_request(&mut self) -> bool {
+        match self {
+            Self::Settled(_) => true,
+            Self::Rendering { previous, .. } => {
+                let Some(band) = previous.take() else {
+                    return false;
+                };
+                *self = Self::Settled(band);
+                true
+            }
+        }
+    }
+
+    fn discard(&mut self, cx: &mut App) {
+        let band = match self {
+            Self::Settled(band) => Some(band),
+            Self::Rendering { previous, .. } => previous.as_mut(),
+        };
+        if let Some(band) = band {
+            std::mem::replace(&mut band.result, BandResult::Unavailable).discard(cx);
+        }
+    }
+}
+
+#[derive(Default)]
+enum RasterAppearance {
+    #[default]
+    Current,
+    Refreshing {
+        revision: u64,
+    },
+}
+
+enum BandResult {
+    Unavailable,
+    Rendered(RasterBand),
+}
+
+impl BandResult {
+    fn band(&self) -> Option<&RasterBand> {
+        match self {
+            Self::Unavailable => None,
+            Self::Rendered(band) => Some(band),
+        }
+    }
+
+    fn discard(self, cx: &mut App) {
+        if let Self::Rendered(band) = self {
+            cx.defer(move |cx| cx.drop_image(band.image, None));
+        }
+    }
+}
+
+#[derive(Default)]
+enum ThumbnailWork {
+    #[default]
+    Idle,
+    Scheduled {
+        request: ThumbRequest,
+        _task: Task<()>,
+    },
+    Finished(ThumbRequest),
+}
+
+impl ThumbnailWork {
+    fn matches(&self, request: &ThumbRequest) -> bool {
+        match self {
+            Self::Idle => false,
+            Self::Scheduled {
+                request: active, ..
+            }
+            | Self::Finished(active) => active == request,
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+enum RasterSource {
+    #[default]
+    Document,
+    Preview(Weak<DocLayout>),
+}
+
+impl RasterSource {
+    fn for_layout(layout: &Arc<DocLayout>, preview: bool) -> Self {
+        if preview {
+            Self::Preview(Arc::downgrade(layout))
+        } else {
+            Self::Document
+        }
+    }
+
+    fn same_as(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Document, Self::Document) => true,
+            (Self::Preview(left), Self::Preview(right)) => left.ptr_eq(right),
+            _ => false,
+        }
+    }
+}
+
+enum ParkedBands {
+    Retained,
+    Evicted,
+}
+
+enum RasterResidency {
+    Active(RasterSource),
+    Parked {
+        source: RasterSource,
+        since: Instant,
+        bands: ParkedBands,
+    },
+}
+
+impl Default for RasterResidency {
+    fn default() -> Self {
+        Self::Active(RasterSource::Document)
+    }
+}
+
+impl RasterResidency {
+    fn source(&self) -> &RasterSource {
+        match self {
+            Self::Active(source) | Self::Parked { source, .. } => source,
+        }
+    }
+
+    fn park(&mut self, has_bands: bool) {
+        let source = self.source().clone();
+        let bands = if has_bands {
+            ParkedBands::Retained
+        } else {
+            ParkedBands::Evicted
+        };
+        *self = Self::Parked {
+            source,
+            since: Instant::now(),
+            bands,
+        };
+    }
+
+    fn activate(&mut self, source: RasterSource) -> bool {
+        let changed = !self.source().same_as(&source);
+        *self = Self::Active(source);
+        changed
+    }
+
+    fn parked_since(&self) -> Option<Instant> {
+        match self {
+            Self::Parked {
+                since,
+                bands: ParkedBands::Retained,
+                ..
+            } => Some(*since),
+            _ => None,
+        }
+    }
+
+    fn evict(&mut self) {
+        if let Self::Parked { bands, .. } = self {
+            *bands = ParkedBands::Evicted;
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Rasters {
-    preview: Weak<DocLayout>,
-    thumbnail_preview: Weak<DocLayout>,
+    residency: RasterResidency,
+    thumbnail_source: RasterSource,
     preview_thumbnails: BTreeMap<usize, page::CachedPage>,
-    parked: Option<Instant>,
-    thumbnails: Option<(ThumbRequest, Task<()>)>,
-    ready: BTreeMap<(usize, usize), (Key, Option<RasterBand>)>,
-    pending: BTreeMap<(usize, usize), (Key, Task<()>)>,
+    thumbnails: ThumbnailWork,
+    bands: BTreeMap<(usize, usize), BandSlot>,
+    appearance: RasterAppearance,
 }
 
 impl Rasters {
     pub fn image(&self, page: usize) -> Option<&Arc<RenderImage>> {
-        let (key, band) = self.ready.get(&(page, 0))?;
-        (key.area == BandArea::Full).then_some(&band.as_ref()?.image)
+        let settled = self.bands.get(&(page, 0))?.displayed()?;
+        (settled.key.area == BandArea::Full).then_some(&settled.result.band()?.image)
     }
 
     pub fn bands(&self, page: usize) -> Vec<&RasterBand> {
-        self.ready
-            .range((page, 0)..(page + 1, 0))
-            .filter_map(|(_, (_, band))| band.as_ref())
+        self.displayed_on(page)
+            .filter_map(|settled| settled.result.band())
             .collect()
+    }
+
+    fn displayed_on(&self, page: usize) -> impl Iterator<Item = &SettledBand> {
+        self.bands
+            .range((page, 0)..(page + 1, 0))
+            .filter_map(|(_, slot)| slot.displayed())
+    }
+
+    pub(super) fn refresh_appearance(&mut self, revision: u64) {
+        self.appearance = RasterAppearance::Refreshing { revision };
+    }
+
+    pub(super) fn refreshing_appearance(&self, revision: u64) -> bool {
+        matches!(self.appearance, RasterAppearance::Refreshing { revision: expected } if revision == expected)
+    }
+
+    fn finish_appearance_if_visible(&mut self, revision: u64, mut visible: Range<usize>) {
+        if self.refreshing_appearance(revision)
+            && visible.all(|page| {
+                self.displayed_on(page)
+                    .any(|band| band.key.revision == revision)
+            })
+        {
+            self.appearance = RasterAppearance::Current;
+        }
     }
 
     pub fn retain(&mut self, keep: Range<usize>, cx: &mut App) {
         if keep.is_empty() {
-            self.thumbnails = None;
+            self.thumbnails = ThumbnailWork::Idle;
         }
-        self.pending.retain(|&(page, _), _| keep.contains(&page));
-        self.ready.retain(|&(page, _), (_, band)| {
-            if keep.contains(&page) {
-                return true;
-            }
-            if let Some(band) = band.take() {
-                let image = band.image;
-                cx.defer(move |cx| cx.drop_image(image, None));
-            }
-            false
-        });
+        self.retain_slots(|(page, _)| keep.contains(&page), cx);
+        if self.bands.is_empty() {
+            self.residency.evict();
+        }
     }
 
     fn retain_bands(&mut self, page: usize, keep: Range<usize>, cx: &mut App) {
-        self.pending
-            .retain(|&(p, b), _| p != page || keep.contains(&b));
-        self.ready.retain(|&(p, b), (_, band)| {
-            if p != page || keep.contains(&b) {
+        self.retain_slots(|(p, b)| p != page || keep.contains(&b), cx);
+    }
+
+    fn retain_slots(&mut self, keep: impl Fn((usize, usize)) -> bool, cx: &mut App) {
+        self.bands.retain(|&coord, slot| {
+            if keep(coord) {
                 return true;
             }
-            if let Some(band) = band.take() {
-                let image = band.image;
-                cx.defer(move |cx| cx.drop_image(image, None));
-            }
+            slot.discard(cx);
             false
         });
     }
 
     fn has_page_for_resize(&self, page: usize, key: Key) -> bool {
-        self.ready
-            .range((page, 0)..(page + 1, 0))
-            .any(|(_, (old, band))| band.is_some() && old.same_content(key))
+        self.displayed_on(page).any(|settled| {
+            settled.key.same_content(key) && matches!(settled.result, BandResult::Rendered(_))
+        })
     }
 
-    fn clear_pending_page(&mut self, page: usize) {
-        self.pending.retain(|&(p, _), _| p != page);
+    fn cancel_requests(&mut self, cancel: impl Fn((usize, usize)) -> bool) {
+        self.bands
+            .retain(|&coord, slot| !cancel(coord) || slot.cancel_request());
+    }
+
+    fn cancel_request(&mut self, coord: (usize, usize)) {
+        if let std::collections::btree_map::Entry::Occupied(mut entry) = self.bands.entry(coord)
+            && !entry.get_mut().cancel_request()
+        {
+            entry.remove();
+        }
+    }
+
+    fn begin(&mut self, slot: (usize, usize), request: BandRequest) {
+        let previous = self.bands.remove(&slot).and_then(BandSlot::into_displayed);
+        self.bands
+            .insert(slot, BandSlot::Rendering { request, previous });
+    }
+
+    fn owns(&self, slot: (usize, usize), identity: &Arc<()>) -> bool {
+        self.bands
+            .get(&slot)
+            .is_some_and(|band| band.owns(identity))
     }
 
     fn replace(&mut self, slot: (usize, usize), key: Key, band: Option<RasterBand>, cx: &mut App) {
-        self.pending.remove(&slot);
-        if let Some((_, Some(old))) = self.ready.insert(slot, (key, band)) {
-            let image = old.image;
-            cx.defer(move |cx| cx.drop_image(image, None));
+        let result = band.map_or(BandResult::Unavailable, BandResult::Rendered);
+        if let Some(mut old) = self
+            .bands
+            .insert(slot, BandSlot::Settled(SettledBand { key, result }))
+        {
+            old.discard(cx);
         }
     }
 }
@@ -210,16 +456,16 @@ impl Words {
         let Some(tab) = self.tabs.get_mut(&id) else {
             return;
         };
-        tab.rasters.pending.clear();
+        tab.rasters.cancel_requests(|_| true);
         tab.clear_thumbnails(cx);
         let page = tab.viewport.view.page;
-        let keep = if tab.rasters.preview.ptr_eq(&Weak::new()) {
+        let keep = if matches!(tab.rasters.residency.source(), RasterSource::Document) {
             page..page + 1
         } else {
             0..0
         };
         tab.rasters.retain(keep, cx);
-        tab.rasters.parked = Some(Instant::now());
+        tab.rasters.residency.park(!tab.rasters.bands.is_empty());
         self.trim_parked(PARKED_BYTES, cx);
     }
 
@@ -227,15 +473,20 @@ impl Words {
         let mut tabs: Vec<_> = self
             .tabs
             .values_mut()
-            .filter(|t| !t.rasters.ready.is_empty())
+            .filter(|t| {
+                t.rasters
+                    .bands
+                    .values()
+                    .any(|slot| slot.displayed().is_some())
+            })
             .collect();
-        tabs.sort_unstable_by_key(|t| std::cmp::Reverse(t.rasters.parked));
+        tabs.sort_unstable_by_key(|t| std::cmp::Reverse(t.rasters.residency.parked_since()));
         for tab in tabs {
             let cost = tab
                 .rasters
-                .ready
+                .bands
                 .values()
-                .filter_map(|(_, band)| band.as_ref()?.image.as_bytes(0))
+                .filter_map(|slot| slot.displayed()?.result.band()?.image.as_bytes(0))
                 .map(<[u8]>::len)
                 .sum::<usize>();
             if let Some(left) = remaining.checked_sub(cost) {
@@ -286,8 +537,8 @@ impl WordTab {
     }
 
     pub(super) fn clear_thumbnails(&mut self, cx: &mut App) {
-        self.rasters.thumbnails = None;
-        self.rasters.thumbnail_preview = Weak::new();
+        self.rasters.thumbnails = ThumbnailWork::Idle;
+        self.rasters.thumbnail_source = RasterSource::Document;
         retain_thumbnail_rows(&mut self.rasters.preview_thumbnails, 0..0, cx);
         retain_thumbnail_rows(&mut self.thumbnails, 0..0, cx);
     }
@@ -302,14 +553,10 @@ impl WordTab {
         autofill_preview: bool,
         cx: &mut Context<Editor>,
     ) {
-        let preview = if autofill_preview {
-            Arc::downgrade(layout)
-        } else {
-            Weak::new()
-        };
-        if !self.rasters.thumbnail_preview.ptr_eq(&preview) {
-            self.rasters.thumbnail_preview = preview.clone();
-            self.rasters.thumbnails = None;
+        let source = RasterSource::for_layout(layout, autofill_preview);
+        if !self.rasters.thumbnail_source.same_as(&source) {
+            self.rasters.thumbnail_source = source.clone();
+            self.rasters.thumbnails = ThumbnailWork::Idle;
             retain_thumbnail_rows(&mut self.rasters.preview_thumbnails, 0..0, cx);
         }
         let thumbnails = if autofill_preview {
@@ -326,15 +573,10 @@ impl WordTab {
             comment_accent: comment_accent(cx),
             rows,
         };
-        if self
-            .rasters
-            .thumbnails
-            .as_ref()
-            .is_some_and(|(old, _)| old == &request)
-        {
+        if self.rasters.thumbnails.matches(&request) {
             return;
         }
-        self.rasters.thumbnails = None;
+        self.rasters.thumbnails = ThumbnailWork::Idle;
         let pending: Vec<_> = request
             .rows
             .clone()
@@ -369,12 +611,8 @@ impl WordTab {
                     && spelling_display_generation(&tab.session) == job.spelling_generation
                     && tab.session.view.show_markup == job.markup
                     && tab.session.view.marks == job.marks
-                    && tab.rasters.thumbnail_preview.ptr_eq(&preview)
-                    && tab
-                        .rasters
-                        .thumbnails
-                        .as_ref()
-                        .is_some_and(|(key, _)| key == &job)
+                    && tab.rasters.thumbnail_source.same_as(&source)
+                    && tab.rasters.thumbnails.matches(&job)
             };
             let Some(layout) = layout.upgrade() else {
                 let _ = editor.update(cx, |editor, cx| {
@@ -384,7 +622,7 @@ impl WordTab {
                         .get_mut(&id)
                         .filter(|tab| current(tab))
                     {
-                        tab.rasters.thumbnails = None;
+                        tab.rasters.thumbnails = ThumbnailWork::Idle;
                         cx.notify();
                     }
                 });
@@ -465,10 +703,14 @@ impl WordTab {
                         cx.defer(move |cx| cx.drop_image(old.image, None));
                     }
                 }
+                tab.rasters.thumbnails = ThumbnailWork::Finished(job.clone());
                 cx.notify();
             });
         });
-        self.rasters.thumbnails = Some((request, task));
+        self.rasters.thumbnails = ThumbnailWork::Scheduled {
+            request,
+            _task: task,
+        };
     }
 
     pub(super) fn prepare_pages<Editor: crate::Host>(
@@ -480,24 +722,23 @@ impl WordTab {
         (autofill_fields, active_autofill_field): (bool, Option<u64>),
         cx: &mut Context<Editor>,
     ) {
-        self.rasters.parked = None;
         let resizing = matches!(mode, PaintMode::Resizing);
         let background = matches!(mode, PaintMode::Scrolling | PaintMode::AppearanceChanged);
         let visible = self.viewport.stack.visible();
-        let (preview, keep) = if matches!(mode, PaintMode::Preview(_)) {
+        let preview = matches!(mode, PaintMode::Preview(_));
+        let source = RasterSource::for_layout(layout, preview);
+        let keep = if preview {
             // Skip speculative adjacent pages while a new value can arrive every frame.
-            (Arc::downgrade(layout), visible.clone())
+            visible.clone()
         } else {
-            let keep = visible.start.saturating_sub(1)..(visible.end + 1).min(layout.pages.len());
-            (Weak::new(), keep)
+            visible.start.saturating_sub(1)..(visible.end + 1).min(layout.pages.len())
         };
         // Preview frames share the saved revision. Invalidate on each new layout
         // and when returning to the committed document, including after Escape.
-        if !self.rasters.preview.ptr_eq(&preview) {
-            self.rasters.preview = preview;
+        if self.rasters.residency.activate(source) {
             self.rasters.retain(0..0, cx);
-            if !self.rasters.thumbnail_preview.ptr_eq(&Weak::new()) {
-                self.rasters.thumbnail_preview = Weak::new();
+            if !matches!(self.rasters.thumbnail_source, RasterSource::Document) {
+                self.rasters.thumbnail_source = RasterSource::Document;
                 retain_thumbnail_rows(&mut self.rasters.preview_thumbnails, 0..0, cx);
             }
         }
@@ -527,7 +768,7 @@ impl WordTab {
             };
             // Rescale the cached bitmap during zoom and sidebar motion, then sharpen it at rest.
             if resizing && self.rasters.has_page_for_resize(i, base_key) {
-                self.rasters.clear_pending_page(i);
+                self.rasters.cancel_requests(|(page, _)| page == i);
                 continue;
             }
             let page_on_screen = visible.contains(&i);
@@ -568,20 +809,23 @@ impl WordTab {
                 let slot = (i, b);
                 if self
                     .rasters
-                    .ready
+                    .bands
                     .get(&slot)
-                    .is_some_and(|(old, _)| *old == key || (resizing && old.same_content(key)))
+                    .and_then(BandSlot::displayed)
+                    .is_some_and(|settled| {
+                        settled.key == key || (resizing && settled.key.same_content(key))
+                    })
                 {
-                    self.rasters.pending.remove(&slot);
+                    self.rasters.cancel_request(slot);
                     continue;
                 }
                 let on_screen = on_screen_bands.contains(&b);
                 if (resizing && !on_screen)
                     || self
                         .rasters
-                        .pending
+                        .bands
                         .get(&slot)
-                        .is_some_and(|(old, _)| *old == key)
+                        .is_some_and(|band| band.requests(key))
                 {
                     continue;
                 }
@@ -595,6 +839,8 @@ impl WordTab {
                     continue;
                 }
                 let layout = Arc::downgrade(layout);
+                let identity = Arc::new(());
+                let expected = Arc::clone(&identity);
                 let task = cx.spawn(async move |editor, cx| {
                     // Don't start speculative work for each intermediate keystroke.
                     if !on_screen {
@@ -605,13 +851,9 @@ impl WordTab {
                     let Some(layout) = layout.upgrade() else {
                         let _ = editor.update(cx, |editor, cx| {
                             if let Some(tab) = editor.words_mut().tabs.get_mut(&id)
-                                && tab
-                                    .rasters
-                                    .pending
-                                    .get(&slot)
-                                    .is_some_and(|(old, _)| *old == key)
+                                && tab.rasters.owns(slot, &expected)
                             {
-                                tab.rasters.pending.remove(&slot);
+                                tab.rasters.cancel_request(slot);
                                 cx.notify();
                             }
                         });
@@ -633,33 +875,100 @@ impl WordTab {
                         let Some(tab) = editor.words_mut().tabs.get_mut(&id) else {
                             return;
                         };
-                        if key.current(&tab.session)
-                            && tab
-                                .rasters
-                                .pending
-                                .get(&slot)
-                                .is_some_and(|(requested, _)| *requested == key)
-                        {
+                        if key.current(&tab.session) && tab.rasters.owns(slot, &expected) {
                             tab.rasters.replace(slot, key, band, cx);
-                            if tab.picture.raster_revision == Some(key.revision)
-                                && tab.viewport.stack.visible().all(|page| {
-                                    tab.rasters
-                                        .ready
-                                        .range((page, 0)..(page + 1, 0))
-                                        .any(|(_, (ready, _))| ready.revision == key.revision)
-                                })
-                            {
-                                tab.picture.raster_revision = None;
-                            }
+                            tab.rasters.finish_appearance_if_visible(
+                                key.revision,
+                                tab.viewport.stack.visible(),
+                            );
                             if is_active && tab.viewport.stack.visible().contains(&i) {
                                 cx.notify();
                             }
                         }
                     });
                 });
-                self.rasters.pending.insert(slot, (key, task));
+                self.rasters.begin(
+                    slot,
+                    BandRequest {
+                        key,
+                        identity,
+                        _task: task,
+                    },
+                );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod band_tests {
+    use super::{
+        BandArea, BandRequest, BandResult, BandSlot, Key, RasterResidency, RasterSource, Rasters,
+        SettledBand, WordDocument, WordSession,
+    };
+    use gpui::Task;
+    use skaf_docs::{doc::props::Rgb, proofing::spelling_display_generation};
+    use std::sync::{Arc, Weak};
+
+    #[test]
+    fn parked_raster_keeps_its_source_across_eviction() {
+        let mut residence = RasterResidency::default();
+        residence.park(true);
+        assert!(residence.parked_since().is_some());
+        residence.evict();
+        assert!(residence.parked_since().is_none());
+        assert!(!residence.activate(RasterSource::Document));
+
+        assert!(residence.activate(RasterSource::Preview(Weak::new())));
+        residence.park(false);
+        assert!(matches!(residence.source(), RasterSource::Preview(_)));
+        assert!(residence.activate(RasterSource::Document));
+    }
+
+    #[test]
+    fn replacing_a_band_request_keeps_the_displayed_band_and_rejects_the_old_request() {
+        let session = WordSession::new(WordDocument::default());
+        let key = Key {
+            revision: session.rev(),
+            spelling_generation: spelling_display_generation(&session),
+            density: 1.0f32.to_bits(),
+            header: false,
+            show_page_numbers: false,
+            autofill_fields: false,
+            active_autofill_field: None,
+            markup: false,
+            marks: false,
+            comment_accent: Rgb(0, 0, 0),
+            area: BandArea::Full,
+        };
+        let slot = (0, 0);
+        let mut rasters = Rasters::default();
+        rasters.bands.insert(
+            slot,
+            BandSlot::Settled(SettledBand {
+                key,
+                result: BandResult::Unavailable,
+            }),
+        );
+        let old = Arc::new(());
+        let current = Arc::new(());
+        for identity in [&old, &current] {
+            rasters.begin(
+                slot,
+                BandRequest {
+                    key,
+                    identity: Arc::clone(identity),
+                    _task: Task::ready(()),
+                },
+            );
+        }
+        assert!(!rasters.owns(slot, &old));
+        assert!(rasters.owns(slot, &current));
+        assert!(rasters.bands[&slot].displayed().is_some());
+
+        rasters.cancel_request(slot);
+        assert!(!rasters.owns(slot, &current));
+        assert!(matches!(rasters.bands[&slot], BandSlot::Settled(_)));
     }
 }
 
@@ -713,9 +1022,15 @@ pub mod tests {
                 e.add_word(Default::default(), WordDocument::from_text("Second"), w, cx);
                 let parked = &e.words().tabs[&id];
                 assert!(parked.thumbnails.is_empty());
-                assert!(parked.rasters.pending.is_empty());
-                assert!(parked.rasters.thumbnails.is_none());
-                assert_eq!(parked.rasters.ready.len(), 1);
+                assert!(
+                    parked
+                        .rasters
+                        .bands
+                        .values()
+                        .all(|slot| matches!(slot, BandSlot::Settled(_)))
+                );
+                assert!(matches!(parked.rasters.thumbnails, ThumbnailWork::Idle));
+                assert_eq!(parked.rasters.bands.len(), 1);
                 id
             })
         });
@@ -732,10 +1047,10 @@ pub mod tests {
                     .unwrap()
                     .len();
                 e.words_mut().trim_parked(bytes, cx);
-                assert!(e.words().tabs[&first].rasters.ready.is_empty());
+                assert!(e.words().tabs[&first].rasters.bands.is_empty());
                 assert!(e.words().tabs[&second].rasters.image(0).is_some());
                 e.words_mut().trim_parked(bytes - 1, cx);
-                assert!(e.words().tabs[&second].rasters.ready.is_empty());
+                assert!(e.words().tabs[&second].rasters.bands.is_empty());
             })
         });
     }

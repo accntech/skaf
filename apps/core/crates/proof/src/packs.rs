@@ -73,11 +73,34 @@ impl Inventory {
 }
 
 #[derive(Default)]
+enum InventoryState {
+    #[default]
+    Unscanned,
+    Scanning,
+    Ready(Arc<Inventory>),
+}
+
+#[derive(Clone)]
+enum PatternState {
+    Ready(Arc<Patterns>),
+    Unavailable,
+}
+
+impl PatternState {
+    fn patterns(self) -> Option<Arc<Patterns>> {
+        match self {
+            Self::Ready(patterns) => Some(patterns),
+            Self::Unavailable => None,
+        }
+    }
+}
+
+#[derive(Default)]
 struct PackState {
     root: Option<PathBuf>,
     epoch: u64,
-    inventory: Option<Arc<Inventory>>,
-    patterns: BTreeMap<ProofLang, Option<Arc<Patterns>>>,
+    inventory: InventoryState,
+    patterns: BTreeMap<ProofLang, PatternState>,
     pattern_order: VecDeque<ProofLang>,
     pattern_bytes: usize,
     pattern_errors: BTreeMap<String, String>,
@@ -166,7 +189,7 @@ pub fn licence_texts() -> Vec<(String, String)> {
 fn inventory() -> (Arc<Inventory>, u64) {
     {
         let state = PACKS.read().unwrap_or_else(PoisonError::into_inner);
-        if let Some(scan) = &state.inventory {
+        if let InventoryState::Ready(scan) = &state.inventory {
             return (Arc::clone(scan), state.epoch);
         }
     }
@@ -175,16 +198,18 @@ fn inventory() -> (Arc<Inventory>, u64) {
     let _scanning = SCAN_PACKS.lock().unwrap_or_else(PoisonError::into_inner);
     loop {
         let (root, epoch) = {
-            let state = PACKS.read().unwrap_or_else(PoisonError::into_inner);
-            if let Some(scan) = &state.inventory {
+            let mut state = PACKS.write().unwrap_or_else(PoisonError::into_inner);
+            if let InventoryState::Ready(scan) = &state.inventory {
                 return (Arc::clone(scan), state.epoch);
             }
+            state.inventory = InventoryState::Scanning;
             (state.root.clone(), state.epoch)
         };
         let scan = Arc::new(root.as_deref().map(scan_root).unwrap_or_default());
         let mut current = PACKS.write().unwrap_or_else(PoisonError::into_inner);
         if current.epoch == epoch {
-            return (Arc::clone(current.inventory.get_or_insert(scan)), epoch);
+            current.inventory = InventoryState::Ready(Arc::clone(&scan));
+            return (scan, epoch);
         }
     }
 }
@@ -393,7 +418,7 @@ pub(crate) fn hyphenation(lang: ProofLang) -> Option<Arc<Patterns>> {
         let state = PACKS.read().unwrap_or_else(PoisonError::into_inner);
         state.root.as_ref()?;
         if let Some(cached) = state.patterns.get(&lang) {
-            return cached.clone();
+            return cached.clone().patterns();
         }
     }
     let options = pattern_locales(lang);
@@ -404,7 +429,7 @@ pub(crate) fn hyphenation(lang: ProofLang) -> Option<Arc<Patterns>> {
     // using the shared state lock, and never hold the state lock across file I/O.
     let _loading = LOAD_PATTERNS.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(cached) = PACKS.read().unwrap_or_else(PoisonError::into_inner).patterns.get(&lang) {
-        return cached.clone();
+        return cached.clone().patterns();
     }
     let (scan, epoch) = inventory();
     let mut failures = Vec::new();
@@ -435,18 +460,18 @@ pub(crate) fn hyphenation(lang: ProofLang) -> Option<Arc<Patterns>> {
         return None;
     }
     if let Some(existing) = state.patterns.get(&lang) {
-        return existing.clone();
+        return existing.clone().patterns();
     }
     state.pattern_errors.extend(failures);
     let bytes = result.as_ref().map_or(0, |patterns| patterns.estimated_bytes());
     while state.patterns.len() >= MAX_PATTERN_CACHE || bytes.saturating_add(state.pattern_bytes) > MAX_PATTERN_MEMORY {
         let Some(oldest) = state.pattern_order.pop_front() else { break };
-        let evicted = state.patterns.remove(&oldest).flatten();
+        let evicted = state.patterns.remove(&oldest).and_then(PatternState::patterns);
         state.pattern_bytes = state.pattern_bytes.saturating_sub(evicted.as_ref().map_or(0, |patterns| patterns.estimated_bytes()));
         retired.extend(evicted);
     }
     state.pattern_order.push_back(lang);
-    state.patterns.insert(lang, result.clone());
+    state.patterns.insert(lang, result.clone().map_or(PatternState::Unavailable, PatternState::Ready));
     state.pattern_bytes += bytes;
     result
 }

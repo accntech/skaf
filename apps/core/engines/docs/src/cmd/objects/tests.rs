@@ -266,7 +266,7 @@ mod chain {
                 "column" => {
                     let sel = crate::Selection::new(first.clone(), last.clone());
                     ed.sel = sel.clone();
-                    ed.column = Some(crate::ColumnBlock {
+                    ed.column_selection = crate::session::ColumnSelectionState::Selected(crate::ColumnBlock {
                         sel,
                         axes: Some(crate::doc_state::ColumnAxes(0.0, 1.0)),
                         segments: vec![(first, last)],

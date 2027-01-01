@@ -116,7 +116,7 @@ pub fn specs() -> Vec<Spec> {
             s.goal_x=None;s.sel=Selection::caret(pos);sel_result(s)
         }).pure().key("Shift+F5 / Mod+Alt+Z"),
         Spec::new("edit.formatPainter","Paint formatting",clipboard,painter).pure().params(r#"{"sticky"?: bool}"#),
-        Spec::new("edit.copyFormat","Copy text styling",clipboard,|s,_|{pick(s,None);sel_result(s)}).pure().key(if cfg!(target_arch="wasm32"){WEB_KEYS}else{FORMAT_KEYS}),
+        Spec::new("edit.copyFormat","Copy text styling",clipboard,|s,_|{pick(s,BrushMode::Clipboard);sel_result(s)}).pure().key(if cfg!(target_arch="wasm32"){WEB_KEYS}else{FORMAT_KEYS}),
         Spec::new("edit.pasteFormat","Apply copied styling",clipboard,apply_format).key("Mod+Shift+V")
     ]
 }
@@ -676,28 +676,39 @@ fn includes_paragraph(s: &Session, a: &Pos, b: &Pos) -> bool {
     a.path != b.path || a == b || (a.off == 0 && s.doc.para_at(b).is_some_and(|para| para.len() == b.off))
 }
 
-fn pick(s: &mut Session, brush: Option<bool>) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BrushMode {
+    Clipboard,
+    OneShot,
+    Sticky,
+}
+
+fn pick(s: &mut Session, brush: BrushMode) {
     let (from, to) = s.sel.ordered();
     let source = s.doc.para_at(&from);
     let chars = source.map_or_else(CharProps::default, |para| para.props_of_char(from.off).clone().without_symbol().formatting());
     let block = includes_paragraph(s, &from, &to).then(|| source.map_or_else(ParaProps::default, |para| para.props.formatting()));
-    s.painter = brush.map(|sticky| (chars.clone(), block.clone(), sticky));
+    s.painter = match brush {
+        BrushMode::Clipboard => None,
+        BrushMode::OneShot | BrushMode::Sticky => Some((chars.clone(), block.clone(), brush == BrushMode::Sticky)),
+    };
     s.copied_format = Some((chars, block));
 }
 
 fn painter(s: &mut Session, args: &Value) -> CmdResult {
     let active = s.painter.take().is_none();
     if active {
-        pick(s, Some(p::bool(args, "sticky") == Some(true)))
+        let mode = if p::bool(args, "sticky") == Some(true) { BrushMode::Sticky } else { BrushMode::OneShot };
+        pick(s, mode);
     }
     Ok(json!({"active":active}))
 }
 
 fn apply_format(s: &mut Session, _: &Value) -> CmdResult {
-    let (chars, paragraph, armed, sticky) = if let Some((c, p, sticky)) = &s.painter {
-        (c, p, true, *sticky)
+    let (chars, paragraph, mode) = if let Some((c, p, sticky)) = &s.painter {
+        (c, p, if *sticky { BrushMode::Sticky } else { BrushMode::OneShot })
     } else if let Some((c, p)) = &s.copied_format {
-        (c, p, false, true)
+        (c, p, BrushMode::Clipboard)
     } else {
         return Err(CmdError::Failed("Copy formatting before applying it.".into()));
     };
@@ -715,11 +726,11 @@ fn apply_format(s: &mut Session, _: &Value) -> CmdResult {
         s.doc.format_range(&first, &last, &apply)?;
     }
     if let Some(style) = paragraph
-        && (armed || includes_paragraph(s, &start, &end))
+        && (mode != BrushMode::Clipboard || includes_paragraph(s, &start, &end))
     {
         s.doc.format_paragraphs(&start, &end, &|target| target.clone_from(style))?;
     }
-    if !sticky {
+    if mode == BrushMode::OneShot {
         s.painter = None
     }
     sel_result(s)

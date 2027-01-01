@@ -10,7 +10,74 @@ pub(super) const RATIOS: [(&str, Option<f32>); 4] = [
     ("16:9", Some(16. / 9.)),
 ];
 
+#[derive(Default)]
+pub(super) enum CropState {
+    #[default]
+    Idle,
+    Draft(CropSession),
+    Dragging {
+        draft: CropSession,
+        drag: picture::canvas::CropDrag,
+    },
+}
+
+impl CropState {
+    pub(super) fn draft(&self) -> Option<&CropSession> {
+        match self {
+            Self::Idle => None,
+            Self::Draft(draft) | Self::Dragging { draft, .. } => Some(draft),
+        }
+    }
+
+    pub(super) fn draft_mut(&mut self) -> Option<&mut CropSession> {
+        match self {
+            Self::Idle => None,
+            Self::Draft(draft) | Self::Dragging { draft, .. } => Some(draft),
+        }
+    }
+
+    pub(super) fn drag(&self) -> Option<&picture::canvas::CropDrag> {
+        match self {
+            Self::Dragging { drag, .. } => Some(drag),
+            _ => None,
+        }
+    }
+    pub(super) fn start_drag(&mut self, drag: picture::canvas::CropDrag) {
+        if let Some(draft) = self.finish() {
+            *self = Self::Dragging { draft, drag };
+        }
+    }
+    pub(super) fn end_drag(&mut self) {
+        if matches!(self, Self::Dragging { .. })
+            && let Some(draft) = self.finish()
+        {
+            *self = Self::Draft(draft);
+        }
+    }
+    pub(super) fn reveal_source(&mut self) -> bool {
+        let Some(draft) = self.draft_mut() else {
+            return false;
+        };
+        match std::mem::replace(&mut draft.canvas, SourceCanvas::Revealed) {
+            SourceCanvas::Unrevealed => true,
+            SourceCanvas::Revealed => false,
+        }
+    }
+    fn finish(&mut self) -> Option<CropSession> {
+        match std::mem::take(self) {
+            Self::Idle => None,
+            Self::Draft(draft) | Self::Dragging { draft, .. } => Some(draft),
+        }
+    }
+}
+
+enum SourceCanvas {
+    Unrevealed,
+    Revealed,
+}
+
 pub(super) struct CropSession {
+    canvas: SourceCanvas,
     revision: u64,
     selection: skaf_docs::Selection,
     original: [f32; 4],
@@ -117,11 +184,11 @@ impl CropSession {
 
 impl WordTab {
     pub(super) fn crop_active(&self) -> bool {
-        self.picture.crop.is_some()
+        self.picture.crop.draft().is_some()
     }
 
     pub(super) fn crop_offsets(&self) -> Option<[f32; 4]> {
-        self.picture.crop.as_ref().map(|draft| draft.offsets)
+        self.picture.crop.draft().map(|draft| draft.offsets)
     }
 
     pub(super) fn update_crop_drag(
@@ -130,7 +197,7 @@ impl WordTab {
         grip: [i8; 2],
         delta: [f32; 2],
     ) -> bool {
-        let Some(draft) = self.picture.crop.as_mut() else {
+        let Some(draft) = self.picture.crop.draft_mut() else {
             return false;
         };
         let next = draft.drag(start, grip, delta);
@@ -140,7 +207,7 @@ impl WordTab {
     }
 
     pub(super) fn crop_source_preview(&self) -> Option<Rc<WordPreview>> {
-        self.picture.crop.as_ref()?.source.clone()
+        self.picture.crop.draft()?.source.clone()
     }
 
     // A page raster ends at the paper edge. Rasterize just the selected source
@@ -151,7 +218,7 @@ impl WordTab {
         layout: &skaf_docs::layout::DocLayout,
         backing: f32,
     ) -> Option<Arc<RenderImage>> {
-        let draft = self.picture.crop.as_mut()?;
+        let draft = self.picture.crop.draft_mut()?;
         let page = layout.pages.get(hit.page)?;
         let area = hit.bounds();
         if area.x >= 0. && area.y >= 0. && area.right() <= page.w && area.bottom() <= page.h {
@@ -185,15 +252,14 @@ impl WordTab {
     }
 
     pub(super) fn cancel_crop(&mut self) -> bool {
-        self.picture.crop_drag = None;
-        self.picture.crop.take().is_some()
+        self.picture.crop.finish().is_some()
     }
 
     pub(super) fn check_crop(&mut self) {
         if self
             .picture
             .crop
-            .as_ref()
+            .draft()
             .is_some_and(|draft| !draft.valid(self))
         {
             self.cancel_crop();
@@ -226,6 +292,7 @@ impl WordTab {
             .object(&pos, self.session.page_hint)
             .map_or(fallback, |hit| (hit.rect.w, hit.rect.h));
         let mut draft = CropSession {
+            canvas: SourceCanvas::Unrevealed,
             revision: self.session.rev(),
             selection: self.session.sel.clone(),
             original,
@@ -251,9 +318,8 @@ impl WordTab {
                 layout,
             }));
         }
-        self.picture.drag = None;
-        self.picture.crop_drag = None;
-        self.picture.crop = Some(draft);
+        self.picture.drag = picture::DragCapture::Idle;
+        self.picture.crop = CropState::Draft(draft);
         self.inspector_scroll.set_offset(point(px(0.), px(0.)));
         true
     }
@@ -265,11 +331,11 @@ pub(in crate::word) trait WordCropExt: crate::Host {
             && tab
                 .picture
                 .look
-                .as_ref()
+                .pending()
                 .is_some_and(|pending| pending.current(tab))
-            && let Some(pending) = tab.picture.look.as_mut()
+            && let Some(pending) = tab.picture.look.pending_mut()
         {
-            pending.crop = true;
+            pending.defer_crop();
             return;
         }
         if self.word_mut().is_some_and(WordTab::start_crop) {
@@ -280,10 +346,9 @@ pub(in crate::word) trait WordCropExt: crate::Host {
 
     fn finish_crop(&mut self, apply: bool, w: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.word_mut() else { return };
-        let Some(draft) = tab.picture.crop.take() else {
+        let Some(draft) = tab.picture.crop.finish() else {
             return;
         };
-        tab.picture.crop_drag = None;
         if apply && draft.valid(tab) && draft.original != draft.offsets {
             self.run_word("picture.crop", draft.params(draft.offsets), w, cx);
         } else {
@@ -299,18 +364,23 @@ impl WordTab {
     #[expect(clippy::unwrap_used, reason = "The crop test requires an active crop")]
     pub fn preview_crop(&mut self) {
         assert!(self.start_crop());
-        self.picture.crop.as_mut().unwrap().preset(Some(16. / 9.));
+        self.picture
+            .crop
+            .draft_mut()
+            .unwrap()
+            .preset(Some(16. / 9.));
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{CropSession, Pos};
+    use super::{CropSession, Pos, SourceCanvas};
     use skaf_docs::Selection;
 
     #[test]
     fn crop_ratio_resize_and_move_keep_the_frame_on_the_source() {
         let mut draft = CropSession {
+            canvas: SourceCanvas::Unrevealed,
             revision: 0,
             selection: Selection::caret(Pos::body(0, 0)),
             original: [0.; 4],

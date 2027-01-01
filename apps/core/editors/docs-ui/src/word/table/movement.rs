@@ -38,6 +38,52 @@ impl Grip {
     }
 }
 
+pub(super) enum Capture {
+    Idle,
+    Dragging(Transform),
+}
+
+impl Capture {
+    fn drag(&self) -> Option<&Transform> {
+        match self {
+            Self::Idle => None,
+            Self::Dragging(drag) => Some(drag),
+        }
+    }
+
+    fn drag_mut(&mut self) -> Option<&mut Transform> {
+        match self {
+            Self::Idle => None,
+            Self::Dragging(drag) => Some(drag),
+        }
+    }
+
+    pub(super) fn finish(&mut self) -> Option<Transform> {
+        match std::mem::replace(self, Self::Idle) {
+            Self::Idle => None,
+            Self::Dragging(drag) => Some(drag),
+        }
+    }
+}
+
+enum Preview {
+    Inactive,
+    Pending(Value),
+    Ready {
+        params: Value,
+        frame: Rc<WordPreview>,
+    },
+}
+
+impl Preview {
+    fn params(&self) -> Option<&Value> {
+        match self {
+            Self::Inactive => None,
+            Self::Pending(params) | Self::Ready { params, .. } => Some(params),
+        }
+    }
+}
+
 pub(super) struct Transform {
     grip: Grip,
     page: usize,
@@ -46,8 +92,7 @@ pub(super) struct Transform {
     scale: f32,
     revision: u64,
     selection: Selection,
-    params: Option<Value>,
-    preview: Option<Rc<WordPreview>>,
+    preview: Preview,
 }
 
 fn reach(scale: f32) -> f32 {
@@ -116,7 +161,7 @@ fn grip_target<Editor: crate::Host>(
             }
             tab.session.close_typing();
             tab.viewport.reveal = None;
-            tab.table.transform = Some(Transform {
+            tab.table.transform = Capture::Dragging(Transform {
                 grip,
                 page,
                 start,
@@ -124,8 +169,7 @@ fn grip_target<Editor: crate::Host>(
                 scale,
                 revision: tab.session.rev(),
                 selection: tab.session.sel.clone(),
-                params: None,
-                preview: None,
+                preview: Preview::Inactive,
             });
             w.focus(editor.focus(), cx);
             cx.notify();
@@ -160,26 +204,31 @@ impl RulerColumn {
 
 impl WordTab {
     pub(in crate::word) fn transforming_table(&self) -> bool {
-        self.table.transform.is_some()
+        matches!(self.table.transform, Capture::Dragging(_))
     }
 
     pub(in crate::word) fn table_preview(&mut self) -> Option<Rc<WordPreview>> {
-        if !self.table.transform.as_ref()?.current(self) {
-            self.table.transform = None;
+        if !self.table.transform.drag()?.current(self) {
+            self.table.transform = Capture::Idle;
             return None;
         }
-        let drag = self.table.transform.as_mut()?;
-        let params = drag.params.as_ref()?;
-        if drag.preview.is_none() {
+        let drag = self.table.transform.drag_mut()?;
+        if let Preview::Pending(params) = &drag.preview {
             let (doc, selection, layout) =
                 self.session.preview_layout(drag.grip.command(), params)?;
-            drag.preview = Some(Rc::new(WordPreview {
-                doc,
-                selection,
-                layout,
-            }));
+            drag.preview = Preview::Ready {
+                params: params.clone(),
+                frame: Rc::new(WordPreview {
+                    doc,
+                    selection,
+                    layout,
+                }),
+            };
         }
-        drag.preview.clone()
+        match &drag.preview {
+            Preview::Ready { frame, .. } => Some(frame.clone()),
+            _ => None,
+        }
     }
 
     pub(in crate::word) fn table_grips<Editor: crate::Host>(
@@ -190,14 +239,14 @@ impl WordTab {
         columns: &mut Vec<RulerColumn>,
         cx: &Context<Editor>,
     ) -> Vec<Div> {
-        if !self.command_enabled("table.resizeDrag") || self.picture.drag.is_some() {
+        if !self.command_enabled("table.resizeDrag") || self.picture.drag.active() {
             return Vec::new();
         }
         let mut grips = Vec::new();
         let scale = self.viewport.stack.scale;
         let story = self.session.story();
         let selected = self.session.sel.drag.end.path.cell();
-        let active = self.table.transform.as_ref().map(|drag| drag.grip);
+        let active = self.table.transform.drag().map(|drag| drag.grip);
         let target = |grip, rtl, center| grip_target(grip, rtl, center, page, cx);
         for (area, t) in table_resize::borders(layout, doc, page, reach(scale)) {
             if t.story != story {
@@ -302,18 +351,17 @@ pub(in crate::word) fn track<Editor: crate::Host>(body: Div, cx: &Context<Editor
 pub(in crate::word) trait WordTableMovementExt: crate::Host {
     fn move_table_transform(&mut self, e: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.word_mut() else { return };
-        let Some(drag) = &mut tab.table.transform else {
+        let Some(drag) = tab.table.transform.drag_mut() else {
             return;
         };
         if e.pressed_button != Some(MouseButton::Left) {
-            tab.table.transform = None;
+            tab.table.transform = Capture::Idle;
             cx.notify();
             return;
         }
         let params = drag.params(e.position, e.modifiers);
-        if params != drag.params {
-            drag.params = params;
-            drag.preview = None;
+        if params.as_ref() != drag.preview.params() {
+            drag.preview = params.map_or(Preview::Inactive, Preview::Pending);
             cx.notify();
         }
     }
@@ -326,7 +374,7 @@ trait WordTableMovementLocal: crate::Host {
             return;
         }
         let Some(tab) = self.word_mut() else { return };
-        let Some(drag) = tab.table.transform.take() else {
+        let Some(drag) = tab.table.transform.finish() else {
             return;
         };
         cx.notify();

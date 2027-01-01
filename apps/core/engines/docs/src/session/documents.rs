@@ -4,13 +4,13 @@ use std::collections::HashMap;
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use document::props::CharProps;
+use super::PendingFormatting;
 use document::{Document, Pos, StoryRef};
 use layout::LayoutCache;
 use serde::Serialize;
 use serde_json::json;
 
-use super::{ColumnBlock, FindState, LayoutSlots, MathEdit, Selection, Session, TypedWord, ViewState, Widened, doc_bib_style};
+use super::{ColumnSelectionState, FindState, LayoutSlots, MathEdit, Selection, Session, TypedWord, ViewState, Widened, doc_bib_style};
 use crate::CmdError;
 
 /// ID allocation and dispatch marks read the same process-local sequence.
@@ -66,17 +66,13 @@ pub struct DocState {
     pub(super) doc: Document,
     pub(super) view: ViewState,
     pub(super) sel: Selection,
-    pub(super) pending: Option<CharProps>,
-    pub(super) pending_at: Option<Pos>,
+    pub(super) formatting: PendingFormatting,
     pub(super) goal_x: Option<f32>,
     pub(super) page_hint: usize,
     pub(super) also_selected: Vec<Pos>,
-    pub(super) column: Option<ColumnBlock>,
-    pub(super) column_mode: bool,
+    pub(super) column_selection: ColumnSelectionState,
     pub(super) widened: Option<Widened>,
-    pub(super) hf_return: Option<Selection>,
-    pub(super) hf_section: Option<usize>,
-    pub(super) new_header_parts: Vec<u32>,
+    pub(super) header_footer: super::HeaderFooterEditing,
     pub(super) recent_places: super::query::RecentPlaces,
     pub(super) math: Option<MathEdit>,
     // Undo and command state.
@@ -125,17 +121,13 @@ impl DocState {
             doc,
             view,
             sel: selection,
-            pending: Default::default(),
-            pending_at: Default::default(),
+            formatting: Default::default(),
             goal_x: Default::default(),
             page_hint: Default::default(),
             also_selected: Default::default(),
-            column: Default::default(),
-            column_mode: Default::default(),
+            column_selection: Default::default(),
             widened: Default::default(),
-            hf_return: Default::default(),
-            hf_section: Default::default(),
-            new_header_parts: Default::default(),
+            header_footer: Default::default(),
             recent_places: Default::default(),
             math: Default::default(),
             edits: Default::default(),
@@ -177,6 +169,16 @@ pub(super) struct ParkedTabs {
     by_id: HashMap<u64, usize>,
 }
 
+enum DocumentLocation<'a> {
+    Active,
+    Parked(&'a DocState),
+    Closed,
+}
+
+fn no_open_document(id: u64) -> CmdError {
+    CmdError::Params(format!("No open document matches {id}"))
+}
+
 impl ParkedTabs {
     fn get(&self, id: u64) -> Option<&DocState> {
         self.rows.get(*self.by_id.get(&id)?)
@@ -187,7 +189,7 @@ impl ParkedTabs {
     }
 
     fn take(&mut self, id: u64) -> Result<DocState, CmdError> {
-        let index = self.by_id.remove(&id).ok_or_else(|| CmdError::Params(format!("No open document matches {id}")))?;
+        let index = self.by_id.remove(&id).ok_or_else(|| no_open_document(id))?;
         let item = self.rows.swap_remove(index);
         if let Some(moved) = self.rows.get(index) {
             self.by_id.insert(moved.id(), index);
@@ -247,14 +249,15 @@ impl<'a> DocInfo<std::borrow::Cow<'a, str>, &'a FsPath> {
 // names each field once, then expands into both the binding and the transfer.
 macro_rules! exchange {
     ($live:ident, $parked:ident; [$($(#[$saved_attr:meta])* $saved:ident,)*]; [$($(#[$live_attr:meta])* $local:ident,)*]) => {{
-        let Session { $($(#[$saved_attr])* $saved,)* $($(#[$live_attr])* $local: _,)* } = $live;
-        let DocState { $($(#[$saved_attr])* $saved: _,)* } = $parked;
+        let Session { formatting: _, $($(#[$saved_attr])* $saved,)* $($(#[$live_attr])* $local: _,)* } = $live;
+        let DocState { formatting: _, $($(#[$saved_attr])* $saved: _,)* } = $parked;
         $($(#[$saved_attr])* std::mem::swap($saved, &mut $parked.$saved);)*
     }};
 }
 
 impl Session {
     fn exchange_document(&mut self, parked: &mut DocState) {
+        parked.formatting = self.replace_pending_formatting(std::mem::take(&mut parked.formatting));
         exchange!(self, parked; [
             document_id,
             proof_review,
@@ -274,17 +277,12 @@ impl Session {
             doc,
             view,
             sel,
-            pending,
-            pending_at,
             goal_x,
             page_hint,
             also_selected,
-            column,
-            column_mode,
+            column_selection,
             widened,
-            hf_return,
-            hf_section,
-            new_header_parts,
+            header_footer,
             recent_places,
             math,
             edits,
@@ -336,7 +334,7 @@ impl Session {
             findings,
             ribbon,
             editing_lang,
-            math_left,
+            equation_exit,
             math_latex,
             math_normal_text,
             last_highlight,
@@ -344,11 +342,8 @@ impl Session {
             format_state,
             text_box_anchor_reads,
             text_box_anchor_epoch,
-            ime_state_revision,
-            ime_state_seen,
+            ime_receipt,
             input_report,
-            #[cfg(any(test, feature = "test-support"))]
-            ime_state_exhausted,
             ime_origin,
             member,
             edit_after,
@@ -363,15 +358,22 @@ impl Session {
         self.member = None;
     }
 
+    fn locate_document(&self, id: u64) -> DocumentLocation<'_> {
+        if id == self.document_id { DocumentLocation::Active } else { self.others.get(id).map_or(DocumentLocation::Closed, DocumentLocation::Parked) }
+    }
+
     /// Restore a parked document and keep Read Aloud attached to its owner.
     pub fn switch_document(&mut self, id: u64) -> Result<(), CmdError> {
-        if id != self.document_id {
-            let mut incoming = self.others.take(id)?;
-            crate::cmd::md_source::apply(self);
-            self.exchange_document(&mut incoming);
-            self.others.park(incoming);
-            self.view.follow_prefs(&self.prefs);
+        match self.locate_document(id) {
+            DocumentLocation::Active => return Ok(()),
+            DocumentLocation::Closed => return Err(no_open_document(id)),
+            DocumentLocation::Parked(_) => {}
         }
+        let mut incoming = self.others.take(id)?;
+        crate::cmd::md_source::apply(self);
+        self.exchange_document(&mut incoming);
+        self.others.park(incoming);
+        self.view.follow_prefs(&self.prefs);
         Ok(())
     }
 
@@ -383,13 +385,14 @@ impl Session {
     }
 
     pub fn is_open(&self, id: u64) -> bool {
-        id == self.document_id || self.others.get(id).is_some()
+        !matches!(self.locate_document(id), DocumentLocation::Closed)
     }
 
     pub fn document_dirty(&self, id: u64) -> bool {
-        match id == self.document_id {
-            true => self.dirty,
-            false => self.others.get(id).is_some_and(|document| document.dirty),
+        match self.locate_document(id) {
+            DocumentLocation::Active => self.dirty,
+            DocumentLocation::Parked(document) => document.dirty,
+            DocumentLocation::Closed => false,
         }
     }
 
@@ -398,12 +401,12 @@ impl Session {
     }
 
     pub(crate) fn document_tabs(&self) -> impl Iterator<Item = DocInfo<std::borrow::Cow<'_, str>, &FsPath>> {
-        self.order.iter().filter_map(move |&id| {
-            if id == self.document_id {
+        self.order.iter().filter_map(move |&id| match self.locate_document(id) {
+            DocumentLocation::Active => {
                 Some(DocInfo::tab(id, &self.doc, self.path.as_deref(), self.file_name.as_deref(), self.untitled, self.dirty, true))
-            } else {
-                self.others.get(id).map(|document| document.info())
             }
+            DocumentLocation::Parked(document) => Some(document.info()),
+            DocumentLocation::Closed => None,
         })
     }
 
@@ -449,7 +452,7 @@ impl Session {
 
     fn forget_recovery_copy(&mut self, closed: DocState) {
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(id) = closed.recovery_slot.id
+        if let Some(id) = closed.recovery_slot.into_record_id()
             && let Some(store) = self.recovery.as_mut()
         {
             store.close(id);
@@ -489,8 +492,10 @@ impl Session {
 
     /// Close a document after the caller has resolved any unsaved work.
     pub fn close_document(&mut self, id: u64) -> Result<(), CmdError> {
-        if self.document_id != id {
-            return self.remove_parked(id);
+        match self.locate_document(id) {
+            DocumentLocation::Active => {}
+            DocumentLocation::Parked(_) => return self.remove_parked(id),
+            DocumentLocation::Closed => return Err(no_open_document(id)),
         }
         let neighbor = self.order.windows(2).find_map(|pair| match (pair[0], pair[1]) {
             (previous, current) if current == id => Some(previous),
@@ -599,14 +604,15 @@ impl Session {
             if self.doc == doc {
                 self.sel = selection;
                 self.edits = edits;
-                self.column = column;
+                self.column_selection.replace_block(column);
             }
             return;
         }
         if let Some(editing) = self.others.get_mut(id)
             && editing.doc == doc
         {
-            (editing.sel, editing.edits, editing.column) = (selection, edits, column);
+            (editing.sel, editing.edits) = (selection, edits);
+            editing.column_selection.replace_block(column);
         }
     }
 }

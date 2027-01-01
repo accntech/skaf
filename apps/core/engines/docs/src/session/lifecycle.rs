@@ -15,9 +15,10 @@ impl Session {
 
     pub(super) fn with_registry(document: Document, registry: Arc<Registry>) -> Self {
         let first = DocState::new(document, 1, Default::default());
+        let first_id = first.id();
         Self {
             registry,
-            order: vec![first.id()],
+            order: vec![first_id],
             others: Default::default(),
             untitled_count: first.untitled,
             document_id: first.document_id,
@@ -51,28 +52,21 @@ impl Session {
             autocap: first.autocap,
             typing: first.typing,
             ime_body_epoch: first.ime_body_epoch,
-            ime_state_revision: None,
-            ime_state_seen: None,
+            ime_receipt: Default::default(),
             ime_origin: false,
             input_report: Default::default(),
-            #[cfg(any(test, feature = "test-support"))]
-            ime_state_exhausted: false,
 
             // Navigation, selection and view caches.
             sel: first.sel,
             also_selected: first.also_selected,
-            pending: first.pending,
-            pending_at: first.pending_at,
+            formatting: first.formatting,
             pending_move: first.pending_move,
             goal_x: first.goal_x,
-            column: first.column,
-            column_mode: first.column_mode,
+            column_selection: first.column_selection,
             recent_places: first.recent_places,
             widened: first.widened,
             find: first.find,
-            hf_section: first.hf_section,
-            hf_return: first.hf_return,
-            new_header_parts: first.new_header_parts,
+            header_footer: first.header_footer,
             view: first.view,
             page_hint: first.page_hint,
             layout: first.layout,
@@ -91,7 +85,7 @@ impl Session {
             merge: first.merge,
             picture_looks: first.picture_looks,
             math: first.math,
-            math_left: false,
+            equation_exit: Default::default(),
             math_normal_text: false,
             math_latex: false,
 

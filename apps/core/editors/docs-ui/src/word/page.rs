@@ -16,7 +16,7 @@ impl WordTab {
     pub(super) fn inspector_below_page(&self, w: &Window) -> bool {
         desktop_shell::sidebar::below_page(w)
             && (matches!(self.panel, DocsPanel::Tools | DocsPanel::Review)
-                || self.panel == DocsPanel::Find && self.find_ui.fuzzy_before_replace.is_none())
+                || self.panel == DocsPanel::Find && !self.find_ui.replacing())
     }
 }
 
@@ -27,9 +27,11 @@ pub(super) struct CachedPage {
 
 impl WordTab {
     pub(super) fn autofill_frame(&self) -> Option<&Rc<WordPreview>> {
-        let (revision, frame) = self.autofill_preview.as_ref()?;
-        (self.inspector && self.panel == DocsPanel::Mail && *revision == self.session.rev())
-            .then_some(frame)
+        if self.inspector && self.panel == DocsPanel::Mail {
+            self.autofill.preview.frame(self.session.rev())
+        } else {
+            None
+        }
     }
 
     pub(super) fn showing_autofill_preview(&self) -> bool {
@@ -38,8 +40,9 @@ impl WordTab {
 
     pub(super) fn autofill_page_rail(&self, compact: bool) -> Option<bool> {
         self.autofill_frame().map(|frame| {
-            self.autofill_pages
-                .unwrap_or(!compact && frame.layout.pages.len() > 1)
+            self.autofill
+                .preview
+                .rail_visible(!compact && frame.layout.pages.len() > 1)
         })
     }
 
@@ -71,21 +74,21 @@ impl WordTab {
             draft.view.autofill_fields = false;
             Ok(serde_json::Value::Null)
         });
-        self.autofill_preview = frame.map(|(doc, selection, layout)| {
-            (
-                self.session.rev(),
-                Rc::new(WordPreview {
-                    doc,
-                    selection,
-                    layout,
-                }),
-            )
-        });
-        if self.autofill_preview.is_some() {
-            self.viewport.view.page = 0;
-            self.viewport.reveal = Some(stack::Reveal::Page(motion::PageJump::Instant));
-        }
-        self.autofill_preview.is_some()
+        let Some((doc, selection, layout)) = frame else {
+            self.autofill.preview.show_template();
+            return false;
+        };
+        self.autofill.preview.install(
+            self.session.rev(),
+            Rc::new(WordPreview {
+                doc,
+                selection,
+                layout,
+            }),
+        );
+        self.viewport.view.page = 0;
+        self.viewport.reveal = Some(stack::Reveal::Page(motion::PageJump::Instant));
+        true
     }
 }
 
@@ -317,13 +320,40 @@ trait WordPageLocal: crate::Host {
 }
 impl<T: crate::Host> WordPageLocal for T {}
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::word) enum PointerSelect {
+    Drag,
+    Single,
+    Double,
+    Multiple,
+}
+
+impl PointerSelect {
+    pub(in crate::word) fn press(count: usize) -> Self {
+        match count {
+            0 => Self::Drag,
+            1 => Self::Single,
+            2 => Self::Double,
+            _ => Self::Multiple,
+        }
+    }
+
+    fn is_press(self) -> bool {
+        self != Self::Drag
+    }
+
+    fn is_repeated(self) -> bool {
+        matches!(self, Self::Double | Self::Multiple)
+    }
+}
+
 pub(in crate::word) trait WordPageOps: crate::Host {
     fn word_pointer(
         &mut self,
         page: usize,
         point: Point<Pixels>,
         modifiers: Modifiers,
-        clicks: usize,
+        gesture: PointerSelect,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -345,29 +375,30 @@ pub(in crate::word) trait WordPageOps: crate::Host {
         if let Some(preview) = equation
             && preview.fraction_frame_contains(page, x, y, tab.viewport.stack.scale)
         {
-            if matches!(clicks, 1 | 2)
+            if matches!(gesture, PointerSelect::Single | PointerSelect::Double)
                 && !modifiers.modified()
                 && let Some(hit) = preview.fraction_hit(page, x, y)
             {
-                self.select_word_fraction_slot(hit, clicks == 2, w, cx);
+                self.select_word_fraction_slot(hit, gesture == PointerSelect::Double, w, cx);
             }
             return;
         }
-        if clicks > 0 && !self.commit_word_equation(w, cx) {
+        if gesture.is_press() && !self.commit_word_equation(w, cx) {
             return;
         }
         let shortcut = modifiers.secondary(cx);
-        let extend = clicks == 0 || modifiers.shift;
+        let extend = gesture == PointerSelect::Drag || modifiers.shift;
         let Some(tab) = self.word_mut() else { return };
-        if clicks == 0 && tab.selected_list_marker.is_some() {
+        if gesture == PointerSelect::Drag && tab.selected_list_marker.is_some() {
             return;
         }
         tab.selected_list_marker = None;
         if tab.crop_active()
-            || tab.drags.ruler_drag.is_some()
-            || tab.picture.drag.is_some()
+            || tab.drags.ruler_drag.active()
+            || tab.picture.drag.active()
             || tab.transforming_table()
-            || (clicks == 0 && tab.picture.pointer_on_object)
+            || (gesture == PointerSelect::Drag
+                && tab.picture.pointer_owner == picture::PointerOwner::Object)
         {
             return;
         }
@@ -375,7 +406,7 @@ pub(in crate::word) trait WordPageOps: crate::Host {
             return;
         }
         let committed = tab.session.layout();
-        if clicks == 1 && !modifiers.modified() && equation.is_none() {
+        if gesture == PointerSelect::Single && !modifiers.modified() && equation.is_none() {
             if let Some((name, start)) = tab.autofill_field_at(&committed, page, x, y) {
                 let mut end = start.clone();
                 end.off += skaf_docs::doc::para::OBJ.len_utf8();
@@ -385,10 +416,8 @@ pub(in crate::word) trait WordPageOps: crate::Host {
                 tab.session.set_page_hint(page);
                 tab.session.close_typing();
                 tab.viewport.view.page = page;
-                tab.ime.input_epoch = tab.ime.input_epoch.wrapping_add(1);
-                tab.ime.composition = None;
-                tab.ime.preedit.clear();
-                tab.picture.pointer_on_object = false;
+                tab.ime.reset();
+                tab.picture.pointer_owner = picture::PointerOwner::Text;
                 tab.autofill.select_field(Some((name, start)));
                 if tab.inspector && tab.panel == DocsPanel::Mail {
                     tab.inspector_scroll.set_offset(gpui::point(px(0.), px(0.)));
@@ -402,12 +431,12 @@ pub(in crate::word) trait WordPageOps: crate::Host {
             }
             tab.autofill.select_field(None);
         }
-        if clicks > 0
+        if gesture.is_press()
             && !modifiers.modified()
             && tab.session.view.mode == skaf_docs::layout::ViewMode::Outline
             && let Some(block) = committed.outline_symbol_at(page, x, y)
         {
-            let cmd = if clicks >= 2 {
+            let cmd = if gesture.is_repeated() {
                 "outline.selectSubtree"
             } else {
                 "outline.toggle"
@@ -422,14 +451,18 @@ pub(in crate::word) trait WordPageOps: crate::Host {
             _ => pos,
         };
         let text = equation.is_some()
-            || clicks == 0
+            || gesture == PointerSelect::Drag
             || !tab.pick_picture(&committed, page, point, p, modifiers.shift, shortcut);
-        tab.picture.pointer_on_object = !text;
+        tab.picture.pointer_owner = if text {
+            picture::PointerOwner::Text
+        } else {
+            picture::PointerOwner::Object
+        };
         if text {
             let doc = equation.map_or(&tab.session.doc, |preview| &preview.frame.doc);
             let current = tab.session.story();
             let host = tab.drawing_host(layout);
-            if clicks == 2
+            if gesture == PointerSelect::Double
                 && !modifiers.modified()
                 && !tab.storage.read_only()
                 && let Some(sheet) = layout.pages.get(page)
@@ -492,7 +525,7 @@ pub(in crate::word) trait WordPageOps: crate::Host {
             } else {
                 current
             };
-            if matches!(clicks, 1 | 2)
+            if matches!(gesture, PointerSelect::Single | PointerSelect::Double)
                 && !extend
                 && !shortcut
                 && !modifiers.alt
@@ -500,10 +533,16 @@ pub(in crate::word) trait WordPageOps: crate::Host {
                 && let Some((pos, hit)) = layout.equation_hit(page, x, y, story)
             {
                 tab.session.page_hint = page;
-                self.edit_word_equation(source_pos(pos), Some(hit), clicks == 2, w, cx);
+                self.edit_word_equation(
+                    source_pos(pos),
+                    Some(hit),
+                    gesture == PointerSelect::Double,
+                    w,
+                    cx,
+                );
                 return;
             }
-            let marker = (clicks > 0 && !modifiers.modified() && equation.is_none())
+            let marker = (gesture.is_press() && !modifiers.modified() && equation.is_none())
                 .then(|| {
                     layout
                         .list_markers(page, story)
@@ -546,7 +585,7 @@ pub(in crate::word) trait WordPageOps: crate::Host {
             } else {
                 tab.session.set_selection(selection);
             }
-            if clicks > 0 {
+            if gesture.is_press() {
                 if !tab.editing_shape_text() {
                     tab.restore_picture_panel();
                 }
@@ -576,12 +615,10 @@ pub(in crate::word) trait WordPageOps: crate::Host {
         tab.viewport.view.page = page;
         tab.session.set_page_hint(page);
         tab.session.close_typing();
-        tab.ime.input_epoch = tab.ime.input_epoch.wrapping_add(1);
-        tab.ime.composition = None;
-        tab.ime.preedit.clear();
-        if text && clicks >= 2 && tab.selected_list_marker.is_none() {
+        tab.ime.reset();
+        if text && gesture.is_repeated() && tab.selected_list_marker.is_none() {
             self.run_word(
-                if clicks == 2 {
+                if gesture == PointerSelect::Double {
                     "select.word"
                 } else {
                     "select.paragraph"
@@ -793,7 +830,7 @@ pub trait WordPageExt: crate::Host {
         let sel = preview
             .as_ref()
             .map_or(&tab.session.sel, |frame| &frame.selection);
-        let cursor = tab.ime.composition.as_ref().map(|state| state.origin());
+        let cursor = tab.ime.composition().map(|state| state.origin());
         let caret = if autofill_preview {
             None
         } else if let Some(equation) = &equation {
@@ -813,13 +850,11 @@ pub trait WordPageExt: crate::Host {
         let multi_select = !autofill_preview && !tab.session.also_selected.is_empty();
         let crop_hit = picture.as_ref().filter(|_| cropping);
         tab.viewport.stack.set_crop(&layout, crop_hit);
-        if !cropping {
-            tab.picture.crop_canvas_revealed = false;
-        } else if !tab.picture.crop_canvas_revealed
+        if cropping
             && let Some(hit) = &picture
+            && tab.picture.crop.reveal_source()
         {
             // Expanding to the source image can move an inline picture to a new page.
-            tab.picture.crop_canvas_revealed = true;
             tab.viewport.view.page = hit.page;
             tab.viewport.reveal = Some(stack::Reveal::Zoom {
                 page: hit.page,
@@ -847,8 +882,8 @@ pub trait WordPageExt: crate::Host {
             cx,
         );
         tab.refresh_equation_drag(&layout);
-        let resizing = resizing || tab.viewport.animate_zoom || (0. < chrome && chrome < 1.);
-        let appearance_changed = tab.picture.raster_revision == Some(tab.session.rev());
+        let resizing = resizing || tab.viewport.is_zooming() || (0. < chrome && chrome < 1.);
+        let appearance_changed = tab.rasters.refreshing_appearance(tab.session.rev());
         let mode = if let Some(frame) = &preview {
             PaintMode::Preview(&frame.doc)
         } else if appearance_changed {
@@ -888,7 +923,7 @@ pub trait WordPageExt: crate::Host {
             )
         } else {
             tab.viewport.stack.thumbnail = None;
-            tab.viewport.stack.thumbnail_scroll = None;
+            tab.viewport.stack.thumbnail_motion = stack::ThumbnailMotion::Settled;
             0..0
         };
         if preview.is_none() || autofill_preview {
@@ -1208,7 +1243,14 @@ pub trait WordPageExt: crate::Host {
                     {
                         cx.notify();
                     }
-                    s.word_pointer(i, event.position, event.modifiers, event.click_count, w, cx);
+                    s.word_pointer(
+                        i,
+                        event.position,
+                        event.modifiers,
+                        PointerSelect::press(event.click_count),
+                        w,
+                        cx,
+                    );
                 }),
             )
             .on_mouse_move(cx.listener(move |s, event: &MouseMoveEvent, w, cx| {
@@ -1218,7 +1260,14 @@ pub trait WordPageExt: crate::Host {
                     {
                         cx.notify();
                     }
-                    s.word_pointer(i, event.position, event.modifiers, 0, w, cx);
+                    s.word_pointer(
+                        i,
+                        event.position,
+                        event.modifiers,
+                        PointerSelect::Drag,
+                        w,
+                        cx,
+                    );
                 }
             }));
             if caret.is_some_and(|k| k.page == i)
@@ -1243,7 +1292,9 @@ pub trait WordPageExt: crate::Host {
                             .bg(rgb(0x1564d2)),
                     );
                 }
-                if !tab.ime.preedit.is_empty() {
+                if let Some(composition) = tab.ime.composition()
+                    && !composition.preedit.is_empty()
+                {
                     paper = paper.child(
                         div()
                             .absolute()
@@ -1252,7 +1303,7 @@ pub trait WordPageExt: crate::Host {
                             .bg(white())
                             .text_color(black())
                             .underline()
-                            .child(tab.ime.preedit.clone()),
+                            .child(composition.preedit.clone()),
                     );
                 }
             }

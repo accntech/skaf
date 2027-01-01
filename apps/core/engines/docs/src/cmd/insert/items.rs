@@ -1,13 +1,13 @@
 //! Commands for page furniture and small pieces of inline content.
 use super::{TextColor, delete_selection, sel_result, type_text, type_text_with_lang};
 use crate::{CmdError, CmdResult, Selection, Session, p};
-use serde_json::Value;
 use document::{
     InlineObject, Paragraph, Pos,
     para::PAGE_BREAK,
     para_block,
     props::{Border, BorderStyle, Borders, CharProps, Rgb},
 };
+use serde_json::Value;
 
 mod calendar;
 mod caps;
@@ -110,12 +110,12 @@ pub(super) fn symbol(session: &mut Session, args: &Value) -> CmdResult {
                 }
             }
             let end = units.peek().map_or(text.len(), |&(offset, _)| offset);
-            session.pending = Some(if symbol { encoded.clone() } else { plain.clone() });
+            session.set_pending_props(if symbol { encoded.clone() } else { plain.clone() });
             type_text(session, &text[start..end])?;
         }
         Ok::<_, CmdError>(())
     })();
-    session.pending = Some(inherited);
+    session.set_pending_props(inherited);
     result?;
     sel_result(session)
 }

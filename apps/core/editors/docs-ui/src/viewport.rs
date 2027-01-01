@@ -22,6 +22,23 @@ pub enum Reveal {
 }
 
 #[derive(Default)]
+pub(crate) enum ThumbnailMotion {
+    #[default]
+    Settled,
+    Jumping {
+        jump: PageJump,
+        last_offset: Point<Pixels>,
+    },
+}
+
+#[derive(Default)]
+enum ZoomMotion {
+    #[default]
+    Direct,
+    Animating,
+}
+
+#[derive(Default)]
 pub struct PageStack {
     layout: Weak<DocLayout>,
     viewport: Size<Pixels>,
@@ -35,7 +52,7 @@ pub struct PageStack {
     rulers: bool,
     last_top: Pixels,
     pub thumbnail: Option<usize>,
-    pub thumbnail_scroll: Option<(PageJump, Point<Pixels>)>,
+    pub(crate) thumbnail_motion: ThumbnailMotion,
 }
 
 impl PageStack {
@@ -194,7 +211,7 @@ impl PageStack {
 pub struct Viewport {
     pub view: View,
     pub stack: PageStack,
-    pub animate_zoom: bool,
+    zoom_motion: ZoomMotion,
     pub rulers: bool,
     pub scroll: ScrollHandle,
     pub caret_in_stack: Option<Bounds<Pixels>>,
@@ -202,6 +219,15 @@ pub struct Viewport {
 }
 
 impl Viewport {
+    pub(crate) fn new(view: View, reveal: Option<Reveal>) -> Self {
+        Self {
+            view,
+            rulers: true,
+            reveal,
+            ..Self::default()
+        }
+    }
+
     pub fn zoom_percent(&self) -> f32 {
         self.stack.scale * 75.
     }
@@ -213,20 +239,28 @@ impl Viewport {
         }
     }
 
+    pub fn is_zooming(&self) -> bool {
+        matches!(self.zoom_motion, ZoomMotion::Animating)
+    }
+
     pub fn set_zoom(&mut self, zoom: Zoom) {
-        self.animate_zoom = matches!(zoom, Zoom::Scale(_));
+        self.zoom_motion = if matches!(zoom, Zoom::Scale(_)) {
+            ZoomMotion::Animating
+        } else {
+            ZoomMotion::Direct
+        };
         self.view.zoom = zoom;
     }
 
     pub fn zoom_at(&mut self, position: Point<Pixels>, factor: f32) {
         self.interrupt_jump();
         // Direct manipulation follows the pointer immediately, even mid-animation.
-        let ratio = if self.animate_zoom {
+        let ratio = if self.is_zooming() {
             self.stack.scale * 0.75
         } else {
             self.zoom_target()
         };
-        self.animate_zoom = false;
+        self.zoom_motion = ZoomMotion::Direct;
         self.view.zoom = Zoom::Scale((ratio * factor).clamp(0.12, 6.));
         // Page gaps and centering margins don't scale with the paper.
         let viewport_point = position - self.scroll.bounds().origin;
@@ -273,6 +307,7 @@ impl Viewport {
         if manual {
             self.interrupt_jump();
         }
+        let animate_zoom = self.is_zooming();
         let stack = &mut self.stack;
         let scrolling = manual && self.reveal.is_none();
         if scrolling && !stack.sheets.is_empty() {
@@ -302,11 +337,15 @@ impl Viewport {
         let scale = motion::page_zoom(
             (id, "word-page-zoom"),
             destination,
-            self.animate_zoom,
+            animate_zoom,
             window,
             cx,
         );
-        self.animate_zoom = scale != destination;
+        self.zoom_motion = if scale != destination {
+            ZoomMotion::Animating
+        } else {
+            ZoomMotion::Direct
+        };
         if changed || stack.viewport != viewport || stack.scale != scale || rulers != stack.rulers {
             let anchor = self
                 .view

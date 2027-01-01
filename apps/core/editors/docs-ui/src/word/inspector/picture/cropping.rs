@@ -55,7 +55,7 @@ pub(super) fn ratio<Editor: crate::Host>(
                                         if editor.active_word() == tab_id
                                             && let Some(draft) = editor
                                                 .word_mut()
-                                                .and_then(|t| t.picture.crop.as_mut())
+                                                .and_then(|t| t.picture.crop.draft_mut())
                                         {
                                             draft.preset(ratio);
                                             w.focus(editor.focus(), cx);
@@ -83,8 +83,9 @@ pub(in crate::word) trait WordInspectorPictureCroppingExt: crate::Host {
                     "word-picture-crop-reset",
                     "Reset crop",
                     cx.listener(|editor, _, w, cx| {
-                        if let Some(draft) =
-                            editor.word_mut().and_then(|tab| tab.picture.crop.as_mut())
+                        if let Some(draft) = editor
+                            .word_mut()
+                            .and_then(|tab| tab.picture.crop.draft_mut())
                         {
                             draft.reset();
                             w.focus(editor.focus(), cx);

@@ -39,7 +39,7 @@ pub(super) fn gap_before(
 ) -> f32 {
     let style = &layout.rp;
     let mut before = style.space_before;
-    let mark = std::mem::take(&mut page.after_break_mark);
+    let mark = page.breaks.take_page_marker();
     let current = ctx.doc.settings.effective_compat_mode() >= 15;
     let under_previous = page.at_top() && !fresh && page.column_index() == 0 && page.prev_at_top && ctx.quiet_marks.binary_search(&index).is_err();
     if page.at_top() {
@@ -154,14 +154,14 @@ pub(super) fn keep_start(
     let keep = style.keep_next && (page.web || !holds_break(layout));
     let own = layout.height + rooms.top + if !page.web && ends_with_mark(source, layout) { 0.0 } else { rooms.bottom };
     let body = layout.lines.last().map_or(own, |line| own - line.height + line_room(page, line, style, page.notes.is_empty()));
-    let closes = page.next_starts_page && source.section.is_some();
+    let closes = page.breaks.next_starts_page() && source.section.is_some();
     if !style.keep_lines && (!keep || closes || page.y + body > page.bottom + 0.01) {
         return false;
     }
     let mut total = own;
     if keep && !closes {
         let gap = if matches!(ctx.doc.body.get(block.index + 1).map(Arc::as_ref), Some(Block::Grid(_))) { style.space_after } else { 0.0 };
-        total += gap + next_first_line(ctx, block.index, width, 0, page.next_starts_page, &mut ctx.counters.clone());
+        total += gap + next_first_line(ctx, block.index, width, 0, page.breaks.next_starts_page(), &mut ctx.counters.clone());
     }
     page.y + total > page.bottom + 0.01 && (!fresh || strict(ctx, page)) && total <= page.next_room(block.body_top) + 0.01
 }

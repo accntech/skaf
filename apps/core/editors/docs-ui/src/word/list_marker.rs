@@ -167,7 +167,14 @@ pub(super) fn context_target<Editor: crate::Host>(
                 .level(number.num(), number.level())?
                 .format;
             let writable = !tab.storage.read_only();
-            editor.word_pointer(page, clicked, Modifiers::default(), 1, w, cx);
+            editor.word_pointer(
+                page,
+                clicked,
+                Modifiers::default(),
+                page::PointerSelect::Single,
+                w,
+                cx,
+            );
             editor.word()?.selected_list_marker?;
             Some((format != NumFormat::Bullet, writable))
         })

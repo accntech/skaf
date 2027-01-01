@@ -189,7 +189,7 @@ pub(in crate::word) trait WordInspectorActionsExt: crate::Host {
     fn word_find_panel(&self, tab: &WordTab, cx: &Context<Self>) -> Div {
         let c = self.colors();
         let search = &tab.session.find;
-        let searching = tab.find_ui.pending_inspector_find.is_some();
+        let searching = tab.find_ui.searching();
         let matches = tab.sidebar_find_matches(cx).map(<[_]>::len);
         let status = match matches {
             Some(0) => "No matches".to_string(),
@@ -198,7 +198,7 @@ pub(in crate::word) trait WordInspectorActionsExt: crate::Host {
             None => String::new(),
         };
         let can_step = matches.is_some_and(|n| n > 0);
-        let replacing = tab.find_ui.fuzzy_before_replace.is_some();
+        let replacing = tab.find_ui.replacing();
         let step = |label: &'static str, command, symbol: &'static str| {
             action_button(
                 (ElementId::from("word-find"), label),
@@ -236,8 +236,8 @@ pub(in crate::word) trait WordInspectorActionsExt: crate::Host {
                         let Some(tab) = editor.word().filter(|tab| {
                             tab.inspector
                                 && tab.panel == DocsPanel::Find
-                                && tab.find_ui.fuzzy_before_replace.is_some()
-                                && tab.find_ui.pending_inspector_find.is_none()
+                                && tab.find_ui.replacing()
+                                && !tab.find_ui.searching()
                         }) else {
                             return;
                         };
@@ -310,7 +310,7 @@ pub(in crate::word) trait WordInspectorActionsExt: crate::Host {
                 checked,
                 cx.listener(move |editor, checked: &bool, w, cx| {
                     let Some(tab) = editor.word_mut() else { return };
-                    tab.find_ui.pending_inspector_find = None;
+                    tab.find_ui.cancel_search();
                     let query = tab.find_ui.inspector_find.read(cx).value();
                     if query.is_empty() {
                         match key {
@@ -349,7 +349,7 @@ pub(in crate::word) trait WordInspectorActionsExt: crate::Host {
                     "wholeWord",
                     tab.session.find.whole_word,
                 ))
-                .when(tab.find_ui.fuzzy_before_replace.is_none(), |options| {
+                .when(!tab.find_ui.replacing(), |options| {
                     options.child(option(
                         "word-find-fuzzy",
                         "Fuzzy search",
@@ -385,25 +385,22 @@ pub(in crate::word) trait WordInspectorActionsExt: crate::Host {
             ("Next", "Next issue")
         };
         let updating = panel
-            .report
-            .as_ref()
+            .report()
             .is_some_and(|report| report.request != request);
         let can_review =
             tab.command_enabled("review.spelling") && (!updating || panel.can_continue());
         let total_count = panel
-            .report
-            .as_ref()
+            .report()
             .map_or(0, |report| report.issues.len());
         let filtered_count = panel
-            .report
-            .as_ref()
+            .report()
             .map_or(0, |report| report.count_for(panel.filter));
-        let has_review = filtered_count > 0 || panel.selected.is_some();
+        let has_review = filtered_count > 0 || panel.selected().is_some();
         let status = if updating {
             "Updating…".into()
-        } else if panel.report.is_none() {
+        } else if panel.report().is_none() {
             "Checking…".into()
-        } else if panel.report.as_ref().is_some_and(|report| report.more) {
+        } else if panel.report().is_some_and(|report| report.more) {
             format!("{filtered_count}+ issues left")
         } else {
             match filtered_count {
@@ -475,7 +472,7 @@ pub(in crate::word) trait WordInspectorActionsExt: crate::Host {
         );
 
         // Segmented category filter (All / Spelling / Grammar).
-        if let Some(report) = panel.report.as_ref().filter(|_| total_count > 0) {
+        if let Some(report) = panel.report().filter(|_| total_count > 0) {
             let doc_id = self.active_word().map_or(0, |id| id.0);
             let weights = [0.74, 1.14, 1.12];
             let triggers: [_; ProofFilter::ALL.len()] = std::array::from_fn(|index| {
@@ -514,12 +511,12 @@ pub(in crate::word) trait WordInspectorActionsExt: crate::Host {
         }
 
         // Framed active-issue review card.
-        if let Some(selected) = &panel.selected {
+        if let Some(selected) = panel.selected() {
             let row_index = panel.selected_row();
-            let detail = if let Some(issue) = &panel.detail {
-                let occurrence = row_index.and_then(|row| panel.report.as_ref()?.occurrence(row));
+            let detail = if let Some(issue) = panel.detail() {
+                let occurrence = row_index.and_then(|row| panel.report()?.occurrence(row));
                 let group_count = row_index.map_or(1, |row| {
-                    panel.report.as_ref().map_or(1, |r| r.group_count(row))
+                    panel.report().map_or(1, |r| r.group_count(row))
                 });
                 self.word_proof_detail(tab, selected, issue, occurrence, group_count, cx)
             } else {
@@ -597,7 +594,7 @@ pub(in crate::word) trait WordInspectorActionsExt: crate::Host {
         }
 
         // Grouped queue list or filtered empty state.
-        if let Some(report) = panel.report.as_ref().filter(|_| total_count > 0) {
+        if let Some(report) = panel.report().filter(|_| total_count > 0) {
             let visible_count = report.visible_groups(panel.filter).len();
             if visible_count > 0 {
                 let displayed_request = report.request;
@@ -685,7 +682,7 @@ pub(in crate::word) trait WordInspectorActionsExt: crate::Host {
         let description =
             |text: &'static str| div().text_size(px(12.)).text_color(c.muted).child(text);
         let body = col().gap(px(7.));
-        if let Some(live) = &tab.live {
+        if let Some(live) = tab.live.current() {
             let shared = body
                 .child(
                     row()
@@ -702,7 +699,7 @@ pub(in crate::word) trait WordInspectorActionsExt: crate::Host {
                         "Leave live editing",
                         cx.listener(|editor, _, _, cx| {
                             if let Some(tab) = editor.word_mut() {
-                                tab.live = None;
+                                tab.live = live::Connection::Detached;
                                 tab.session.dirty = true;
                                 cx.notify();
                             }

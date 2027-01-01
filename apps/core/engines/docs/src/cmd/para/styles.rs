@@ -71,10 +71,9 @@ pub(super) fn select_style(session: &mut Session, request: &Value) -> CmdResult 
     if let Some((start, end)) = segments.first() {
         let sel = crate::Selection::new(start.clone(), end.clone());
         session.set_selection(sel.clone());
-        session.pending = None;
+        session.clear_pending_formatting();
         session.also_selected.clear();
-        session.column_mode = false;
-        session.column = Some(crate::ColumnBlock { sel, axes: None, segments, cells: None });
+        session.column_selection = crate::session::ColumnSelectionState::Selected(crate::ColumnBlock { sel, axes: None, segments, cells: None });
     }
     sel_result(session)
 }
@@ -121,7 +120,7 @@ fn apply_named(session: &mut Session, name: &str, mode: StyleApplication) -> Cmd
         }
     })?;
     remove_overrides(session)?;
-    session.pending = None;
+    session.clear_pending_formatting();
     sel_result(session)
 }
 
@@ -476,7 +475,7 @@ pub(super) fn update_to_match(session: &mut Session, request: &Value) -> CmdResu
             omit(&mut para.mark);
         }
     }
-    session.pending = None;
+    session.clear_pending_formatting();
     touch_all(session);
     sel_result(session)
 }

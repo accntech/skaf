@@ -12,6 +12,22 @@ struct OutgoingRows {
 }
 
 #[derive(Default)]
+enum ResultsMotion {
+    #[default]
+    Steady,
+    Crossfade {
+        started: Instant,
+        previous: Option<OutgoingRows>,
+    },
+}
+
+struct ResultsFrame<'a> {
+    incoming: f32,
+    outgoing: f32,
+    previous: Option<&'a OutgoingRows>,
+}
+
+#[derive(Default)]
 pub(super) struct Review {
     search: Option<Entity<InputState>>,
     pub(super) index: Vec<String>,
@@ -22,12 +38,10 @@ pub(super) struct Review {
     matching_selected: usize,
     undo: Vec<(usize, bool)>,
     filter_focus: Option<[FocusHandle; 2]>,
-    pub(super) document_only: bool,
     compact_focus: Option<FocusHandle>,
     row_focus: Option<(usize, bool, FocusHandle)>,
     scroll: UniformListScrollHandle,
-    results_changed: Option<Instant>,
-    outgoing: Option<OutgoingRows>,
+    motion: ResultsMotion,
 }
 
 pub(super) fn index_rows(source: &mail::MergeState) -> Vec<String> {
@@ -80,11 +94,13 @@ impl Review {
             };
             let end = (first + shown).min(self.visible.len());
             // Retain only the rows that were on screen. The live list can switch immediately.
-            self.outgoing = (first < end).then(|| OutgoingRows {
-                top: ROW_HEIGHT * first - offset,
-                rows: self.visible[first..end].to_vec(),
-            });
-            self.results_changed = Some(cx.background_executor().now());
+            self.motion = ResultsMotion::Crossfade {
+                started: cx.background_executor().now(),
+                previous: (first < end).then(|| OutgoingRows {
+                    top: ROW_HEIGHT * first - offset,
+                    rows: self.visible[first..end].to_vec(),
+                }),
+            };
             self.visible.clear();
             self.visible.extend(rows);
         }
@@ -95,21 +111,33 @@ impl Review {
             .count();
     }
 
-    fn sample_results(&self, w: &Window, cx: &App) -> (f32, f32) {
-        let Some(started) = self.results_changed.filter(|_| !cx.reduce_motion()) else {
-            return (1., 0.);
+    fn sample_results(&self, w: &Window, cx: &App) -> ResultsFrame<'_> {
+        let steady = ResultsFrame {
+            incoming: 1.,
+            outgoing: 0.,
+            previous: None,
         };
+        let ResultsMotion::Crossfade { started, previous } = &self.motion else {
+            return steady;
+        };
+        if cx.reduce_motion() {
+            return steady;
+        }
         let elapsed = cx
             .background_executor()
             .now()
-            .saturating_duration_since(started)
+            .saturating_duration_since(*started)
             .as_secs_f32();
         let incoming = ::ui::motion::ease_out((elapsed / 0.160).min(1.));
         let outgoing = 1. - ::ui::motion::ease_out((elapsed / 0.110).min(1.));
         if incoming < 1. {
             w.request_animation_frame();
         }
-        (incoming, outgoing)
+        ResultsFrame {
+            incoming,
+            outgoing,
+            previous: previous.as_ref().filter(|_| outgoing > 0.),
+        }
     }
 
     fn focus_filter(&self, w: &mut Window, cx: &mut App) {
@@ -164,7 +192,7 @@ impl Autofill {
     }
 
     pub(in crate::word) fn compact_document(&self) -> bool {
-        self.reviewing_rows() && self.review.document_only
+        self.reviewing_rows() && matches!(self.preview.layout, ReviewLayout::Document)
     }
 
     pub(in crate::word) fn review_needs_scroll(&self, height: Pixels, compact: bool) -> bool {
@@ -190,7 +218,7 @@ impl Autofill {
     }
 
     fn change_selection(&mut self, scope: SelectionScope, include: bool, cx: &App) {
-        if self.busy {
+        if self.busy() {
             return;
         }
         let mut undo = Vec::new();
@@ -213,7 +241,7 @@ impl Autofill {
     }
 
     fn undo_selection(&mut self, cx: &App) {
-        if self.busy {
+        if self.busy() {
             return;
         }
         for (index, checked) in self.review.undo.drain(..) {
@@ -296,7 +324,7 @@ pub(in crate::word) trait WordInspectorAutofillReviewExt: crate::Host {
                     editor.change_autofill_view(selected_only, false, w, cx);
                 }),
             )
-            .enabled(!state.busy)
+            .enabled(!state.busy())
             .px(px(5.))
             .child(label);
             if let Some(focus) = &review.filter_focus {
@@ -372,7 +400,7 @@ pub(in crate::word) trait WordInspectorAutofillReviewExt: crate::Host {
                                     editor.change_autofill_view(true, true, w, cx)
                                 }),
                             )
-                            .enabled(!state.busy)
+                            .enabled(!state.busy())
                             .h(px(25.))
                             .px(px(4.))
                             .text_size(px(11.))
@@ -387,10 +415,10 @@ pub(in crate::word) trait WordInspectorAutofillReviewExt: crate::Host {
             .gap(px(7.))
             .px(px(6.))
             .pb(px(8.))
-            .when(!state.busy && !review.undo.is_empty(), |panel| {
+            .when(!state.busy() && !review.undo.is_empty(), |panel| {
                 panel.on_action(cx.listener(|editor, _: &Undo, w, cx| {
                     if let Some(tab) = editor.word_mut()
-                        && !tab.autofill.busy
+                        && !tab.autofill.busy()
                         && !tab.autofill.review.undo.is_empty()
                         && !tab
                             .autofill
@@ -417,7 +445,7 @@ pub(in crate::word) trait WordInspectorAutofillReviewExt: crate::Host {
                 framed_card(c.bg, c.line)
                     .min_h_0()
                     .when_else(
-                        visible > 0 || motion.1 > 0.,
+                        visible > 0 || motion.outgoing > 0.,
                         |card| card.flex_1(),
                         |card| card.flex_none(),
                     )
@@ -431,9 +459,9 @@ pub(in crate::word) trait WordInspectorAutofillReviewExt: crate::Host {
     fn autofill_output_scope(&self, tab: &WordTab, c: Colors) -> Div {
         let selected = tab.autofill.selected_count();
         let outside = selected.saturating_sub(tab.autofill.review.matching_selected);
-        let total = if tab.autofill.saving_pdfs {
+        let total = if matches!(tab.autofill.work, Work::SavingPdfs) {
             "Saving PDFs…".into()
-        } else if tab.autofill.busy {
+        } else if tab.autofill.busy() {
             "Preparing print…".into()
         } else {
             format!("{} selected", formatted_count(selected))
@@ -500,7 +528,7 @@ pub(in crate::word) trait WordInspectorAutofillReviewExt: crate::Host {
                 label,
                 cx.listener(move |editor, _, w, cx| {
                     if let Some(tab) = editor.word_mut() {
-                        tab.autofill.review.document_only = !showing;
+                        tab.autofill.preview.set_document_only(!showing);
                         return_focus.focus(w, cx);
                         cx.notify();
                     }
@@ -593,7 +621,7 @@ trait WordInspectorAutofillReviewLocal: crate::Host {
                                 }
                             }),
                         )
-                        .enabled(!state.busy)
+                        .enabled(!state.busy())
                         .mixed(review.matching_selected > 0 && !checked)
                         .h(px(24.))
                         .text_size(px(12.)),
@@ -614,7 +642,7 @@ trait WordInspectorAutofillReviewLocal: crate::Host {
                                 }
                             }),
                         )
-                        .enabled(!state.busy)
+                        .enabled(!state.busy())
                         .h(px(24.))
                         .px(px(4.))
                         .text_size(px(12.))
@@ -640,7 +668,7 @@ trait WordInspectorAutofillReviewLocal: crate::Host {
                                 }
                             }),
                         )
-                        .enabled(!state.busy)
+                        .enabled(!state.busy())
                         .h(px(24.))
                         .px(px(4.))
                         .text_size(px(11.))
@@ -654,7 +682,11 @@ trait WordInspectorAutofillReviewLocal: crate::Host {
         &self,
         tab: &WordTab,
         c: Colors,
-        (incoming, outgoing): (f32, f32),
+        ResultsFrame {
+            incoming,
+            outgoing,
+            previous,
+        }: ResultsFrame<'_>,
         cx: &Context<Self>,
     ) -> Div {
         let review = &tab.autofill.review;
@@ -671,11 +703,7 @@ trait WordInspectorAutofillReviewLocal: crate::Host {
                 |list| list.flex_none(),
             )
             .when_some(
-                review
-                    .outgoing
-                    .as_ref()
-                    .zip(tab.autofill.source.as_ref())
-                    .filter(|_| outgoing > 0.),
+                previous.zip(tab.autofill.source.as_ref()),
                 |list, (previous, source)| {
                     list.child(
                         col()
@@ -890,7 +918,7 @@ trait WordInspectorAutofillReviewLocal: crate::Host {
                     }),
                 )
                 .indicator_only()
-                .enabled(!state.busy)
+                .enabled(!state.busy())
                 .track_focus(&checkbox_focus)
                 .w(px(23.))
                 .h(px(27.))
@@ -904,7 +932,7 @@ trait WordInspectorAutofillReviewLocal: crate::Host {
                 )
                 .plain()
                 .track_focus(&preview_focus)
-                .enabled(!state.busy)
+                .enabled(!state.busy())
                 .flex_1()
                 .min_w_0()
                 .h_full()

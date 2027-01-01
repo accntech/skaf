@@ -48,8 +48,29 @@ struct ChartSelection {
     pos: Pos,
     model: Arc<ChartSpec>,
     title: Entity<InputState>,
-    title_undo: Option<TitleEdit>,
+    title_edit: TitleGesture,
     legend_position: LegendPos,
+}
+
+enum TitleGesture {
+    Idle,
+    Editing(TitleEdit),
+}
+
+impl TitleGesture {
+    fn current(&self, session: &WordSession) -> Option<&TitleEdit> {
+        match self {
+            Self::Editing(edit)
+                if edit.revision == session.rev()
+                    && session.dirty
+                    && session.undo_mark() == edit.mark + 1
+                    && session.undo_depth() > 0 =>
+            {
+                Some(edit)
+            }
+            _ => None,
+        }
+    }
 }
 
 struct TitleEdit {
@@ -99,7 +120,7 @@ impl WordTab {
             // Replacing the active input here moves the caret and trims a space
             // before the next word can be typed.
             if command != "chart.title" {
-                state.title_undo = None;
+                state.title_edit = TitleGesture::Idle;
             }
             if command != "chart.title" && state.model.title != model.title {
                 state.title.update(cx, |input, cx| {
@@ -218,7 +239,7 @@ pub(in crate::word) trait WordChartsExt: crate::Host {
                         .word_mut()
                         .and_then(|tab| tab.charts.selection.as_mut())
                     {
-                        selection.title_undo = None;
+                        selection.title_edit = TitleGesture::Idle;
                         let committed = target.model.title.as_deref().unwrap_or_default();
                         if input.read(cx).value().as_str() != committed {
                             input.update(cx, |field, cx| {
@@ -239,7 +260,7 @@ pub(in crate::word) trait WordChartsExt: crate::Host {
             pos,
             model,
             title,
-            title_undo: None,
+            title_edit: TitleGesture::Idle,
         });
     }
 
@@ -533,12 +554,7 @@ trait WordChartsLocal: crate::Host {
             return;
         }
         let revision = tab.session.rev();
-        let previous = selection.title_undo.as_ref().filter(|last| {
-            last.revision == revision
-                && tab.session.dirty
-                && tab.session.undo_mark() == last.mark + 1
-                && tab.session.undo_depth() > 0
-        });
+        let previous = selection.title_edit.current(&tab.session);
         // Only unwind our own uninterrupted gesture. Returning to the original
         // text should not leave an invisible step in the document's undo stack.
         if let Some(edit) = previous
@@ -549,7 +565,7 @@ trait WordChartsLocal: crate::Host {
                 tab.session.revert_since(mark);
                 tab.retarget_chart_style("chart.title", w, cx);
                 if let Some(selection) = &mut tab.charts.selection {
-                    selection.title_undo = None;
+                    selection.title_edit = TitleGesture::Idle;
                 }
                 w.notify_text_input_changed(self.focus());
                 cx.notify();
@@ -567,7 +583,7 @@ trait WordChartsLocal: crate::Host {
             && let Some(selection) = &mut tab.charts.selection
         {
             tab.session.merge_undo_since(mark);
-            selection.title_undo = Some(TitleEdit {
+            selection.title_edit = TitleGesture::Editing(TitleEdit {
                 mark,
                 revision: tab.session.rev(),
                 original,

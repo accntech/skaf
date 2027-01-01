@@ -595,7 +595,7 @@ fn insert_at(session: &mut Session, args: &Value) -> CmdResult {
         u32::try_from(cell).map_err(|_| CmdError::Params("invalid table column".into()))?,
         0,
     ]);
-    session.column = None;
+    session.clear_column_block();
     session.sel = Selection::caret(Pos::new(target.geom.story, address, 0));
     match shape {
         Insertion::Row(_) => table::row(session, after)?,

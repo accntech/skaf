@@ -293,8 +293,7 @@ pub(in crate::word) trait WordInspectorExt: crate::Host {
                             )
                         })
                         .when(panel == DocsPanel::Find, |row| {
-                            let (id, label, command) = if tab.find_ui.fuzzy_before_replace.is_some()
-                            {
+                            let (id, label, command) = if tab.find_ui.replacing() {
                                 ("word-hide-replace", "Hide replace", Command::Search)
                             } else {
                                 (

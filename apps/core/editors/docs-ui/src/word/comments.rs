@@ -25,36 +25,113 @@ struct Card {
     input: Entity<TextareaState>,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     messages_scroll: ScrollHandle,
-    pinned: bool,
-    editing: bool,
+    mode: CardMode,
+}
+
+#[derive(Clone, Copy)]
+enum CardMode {
+    Hover,
+    PinnedReply,
+    PinnedEdit,
+}
+
+impl Card {
+    fn is_pinned(&self) -> bool {
+        !matches!(self.mode, CardMode::Hover)
+    }
+
+    fn is_editing(&self) -> bool {
+        matches!(self.mode, CardMode::PinnedEdit)
+    }
+
+    fn pin(&mut self) {
+        if matches!(self.mode, CardMode::Hover) {
+            self.mode = CardMode::PinnedReply;
+        }
+    }
+}
+
+#[derive(Default)]
+enum ActiveCard {
+    #[default]
+    Idle,
+    Showing(Card),
+    WaitingToClose {
+        card: Card,
+        token: Rc<()>,
+        _timer: Task<()>,
+    },
+    Hiding(Card),
+}
+
+impl ActiveCard {
+    fn card(&self) -> Option<&Card> {
+        match self {
+            Self::Idle => None,
+            Self::Showing(card) | Self::WaitingToClose { card, .. } | Self::Hiding(card) => {
+                Some(card)
+            }
+        }
+    }
+
+    fn is_showing(&self) -> bool {
+        matches!(self, Self::Showing(_) | Self::WaitingToClose { .. })
+    }
+
+    fn cancel_close(&mut self) {
+        if matches!(self, Self::WaitingToClose { .. })
+            && let Some(card) = self.take()
+        {
+            *self = Self::Showing(card);
+        }
+    }
+
+    fn take(&mut self) -> Option<Card> {
+        match std::mem::take(self) {
+            Self::Idle => None,
+            Self::Showing(card) | Self::WaitingToClose { card, .. } | Self::Hiding(card) => {
+                Some(card)
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+enum OutgoingCard {
+    #[default]
+    Idle,
+    Fading(Card),
 }
 
 #[derive(Default)]
 pub(super) struct State {
-    active: Option<Card>,
-    outgoing: Option<Card>,
+    active: ActiveCard,
+    outgoing: OutgoingCard,
     generation: usize,
     trigger_bounds: Bounds<Pixels>,
-    open: bool,
-    close: Option<Task<()>>,
     focus: BTreeMap<Key, (FocusHandle, [Subscription; 2])>,
     pub(super) geometry: AnchorCache,
 }
 
 impl State {
     fn active_key(&self) -> Option<Key> {
-        self.active.as_ref().map(|card| card.key)
+        self.active.card().map(|card| card.key)
     }
 
     pub(super) fn has_focus(&self, w: &Window, cx: &App) -> bool {
         self.active
-            .as_ref()
+            .card()
             .is_some_and(|card| card.focus.contains_focused(w, cx))
     }
 
     pub(super) fn dismiss(&mut self) -> bool {
-        self.close = None;
-        std::mem::replace(&mut self.open, false)
+        if !self.active.is_showing() {
+            return false;
+        }
+        if let Some(card) = self.active.take() {
+            self.active = ActiveCard::Hiding(card);
+        }
+        true
     }
 }
 
@@ -67,10 +144,12 @@ fn active_card<Editor: crate::Host>(
         return None;
     }
     let state = &mut editor.word_mut()?.comment_preview;
-    state
-        .active
-        .as_mut()
-        .filter(|card| state.open && card.key == key)
+    match &mut state.active {
+        ActiveCard::Showing(card) | ActiveCard::WaitingToClose { card, .. } if card.key == key => {
+            Some(card)
+        }
+        _ => None,
+    }
 }
 
 fn open<Editor: crate::Host>(
@@ -89,14 +168,18 @@ fn open<Editor: crate::Host>(
         return;
     };
     let state = &mut tab.comment_preview;
-    let pinned = state.active.as_ref().is_some_and(|card| card.pinned);
-    if state.open && pinned && !pin {
+    let pinned = state.active.card().is_some_and(Card::is_pinned);
+    let was_open = state.active.is_showing();
+    if was_open && pinned && !pin {
         return;
     }
-    state.close = None;
-    let replace = state.active_key() != Some(key) || (!state.open && pinned);
+    state.active.cancel_close();
+    let replace = state.active_key() != Some(key) || (!was_open && pinned);
     if replace {
-        state.outgoing = state.active.take();
+        state.outgoing = state
+            .active
+            .take()
+            .map_or(OutgoingCard::Idle, OutgoingCard::Fading);
         state.generation = state.generation.wrapping_add(1);
         let input = cx.new(|cx| {
             TextareaState::new(w, cx)
@@ -109,7 +192,7 @@ fn open<Editor: crate::Host>(
             _ => {}
         })
         .detach();
-        state.active = Some(Card {
+        state.active = ActiveCard::Showing(Card {
             key,
             part: comment.part,
             generation: state.generation,
@@ -117,15 +200,20 @@ fn open<Editor: crate::Host>(
             input,
             bounds: Rc::default(),
             messages_scroll: ScrollHandle::new(),
-            editing: false,
-            pinned: pin,
+            mode: if pin {
+                CardMode::PinnedReply
+            } else {
+                CardMode::Hover
+            },
         });
     }
-    if pin && let Some(card) = &mut state.active {
-        card.pinned = true;
-        w.focus(&card.focus, cx);
+    if let Some(mut card) = state.active.take() {
+        if pin {
+            card.pin();
+            w.focus(&card.focus, cx);
+        }
+        state.active = ActiveCard::Showing(card);
     }
-    let was_open = std::mem::replace(&mut state.open, true);
     if replace || pin || !was_open {
         cx.notify();
     }
@@ -143,19 +231,19 @@ fn leave<Editor: crate::Host>(
     }
     let Some(tab) = editor.word_mut() else { return };
     let state = &mut tab.comment_preview;
-    let Some(card) = state
-        .active
-        .as_ref()
-        .filter(|card| card.key == key && !card.pinned && state.open && state.close.is_none())
-    else {
+    let ActiveCard::Showing(card) = &state.active else {
         return;
     };
+    if card.key != key || card.is_pinned() {
+        return;
+    }
     let pointer = w.mouse_position();
     let bounds = card.bounds.get();
     let crossing = !bounds.is_empty() && state.trigger_bounds.union(&bounds).contains(&pointer);
     let delay = Duration::from_millis(if crossing { 180 } else { 55 });
-    let generation = card.generation;
-    state.close = Some(cx.spawn_in(w, async move |editor, cx| {
+    let token = Rc::new(());
+    let expected = Rc::clone(&token);
+    let timer = cx.spawn_in(w, async move |editor, cx| {
         cx.background_executor().timer(delay).await;
         let _ = cx.update(|w, cx| {
             let _ = editor.update(cx, |editor, cx| {
@@ -164,29 +252,36 @@ fn leave<Editor: crate::Host>(
                 }
                 let Some(tab) = editor.word_mut() else { return };
                 let state = &mut tab.comment_preview;
-                let Some(card) = state
-                    .active
-                    .as_ref()
-                    .filter(|card| card.generation == generation)
-                else {
+                let ActiveCard::WaitingToClose { card, token, .. } = &state.active else {
                     return;
                 };
-                state.close = None;
+                if !Rc::ptr_eq(token, &expected) {
+                    return;
+                }
                 let anchor_focused = state
                     .focus
                     .get(&key)
                     .is_some_and(|(focus, _)| focus.is_focused(w));
-                if !card.pinned
+                if !card.is_pinned()
                     && !anchor_focused
                     && !card.bounds.get().contains(&w.mouse_position())
                     && !card.focus.contains_focused(w, cx)
                 {
                     state.dismiss();
                     cx.notify();
+                } else {
+                    state.active.cancel_close();
                 }
             });
         });
-    }));
+    });
+    if let Some(card) = state.active.take() {
+        state.active = ActiveCard::WaitingToClose {
+            card,
+            token,
+            _timer: timer,
+        };
+    }
 }
 
 fn close<Editor: crate::Host>(
@@ -224,8 +319,7 @@ fn begin_edit<Editor: crate::Host>(
     let Some(card) = active_card(editor, doc, key).filter(|card| card.part == part) else {
         return;
     };
-    card.pinned = true;
-    card.editing = true;
+    card.mode = CardMode::PinnedEdit;
     card.input.update(cx, |input, cx| {
         input.set_placeholder("Edit comment", w, cx);
         input.set_value(text, w, cx);
@@ -235,7 +329,7 @@ fn begin_edit<Editor: crate::Host>(
 }
 
 fn end_edit(card: &mut Card, w: &mut Window, cx: &mut App) {
-    card.editing = false;
+    card.mode = CardMode::PinnedReply;
     card.input.update(cx, |input, cx| {
         input.set_placeholder("Reply", w, cx);
         input.set_value("", w, cx);
@@ -251,7 +345,7 @@ fn resolve<Editor: crate::Host>(
     cx: &mut Context<Editor>,
 ) {
     let Some(card) = active_card(editor, doc, key)
-        .filter(|card| !card.editing && card.input.read(cx).value().trim().is_empty())
+        .filter(|card| !card.is_editing() && card.input.read(cx).value().trim().is_empty())
     else {
         return;
     };
@@ -281,7 +375,7 @@ fn resolve<Editor: crate::Host>(
         .is_some_and(|comment| comment.part == part && comment.resolved)
         && let Some(card) = active_card(editor, doc, key)
     {
-        card.pinned = true;
+        card.pin();
         w.focus(&card.focus, cx);
     }
 }
@@ -302,7 +396,7 @@ fn submit<Editor: crate::Host>(
     let comments = &tab.session.doc.comments;
     let Some(comment) = comments
         .get(&key.thread)
-        .filter(|comment| comment.part == card.part && (card.editing || !comment.resolved))
+        .filter(|comment| comment.part == card.part && (card.is_editing() || !comment.resolved))
     else {
         return;
     };
@@ -310,7 +404,7 @@ fn submit<Editor: crate::Host>(
     if text.is_empty() {
         return;
     }
-    if card.editing && tab.session.doc.plain_text(StoryRef::part(comment.part)) == text {
+    if card.is_editing() && tab.session.doc.plain_text(StoryRef::part(comment.part)) == text {
         if let Some(card) = active_card(editor, doc, key) {
             end_edit(card, w, cx);
             cx.notify();
@@ -318,7 +412,7 @@ fn submit<Editor: crate::Host>(
         return;
     }
     let revision = tab.session.rev();
-    let command = if card.editing {
+    let command = if card.is_editing() {
         "review.editComment"
     } else {
         "review.reply"
@@ -335,10 +429,10 @@ fn submit<Editor: crate::Host>(
         .is_some_and(|tab| tab.session.rev() != revision)
         && let Some(card) = active_card(editor, doc, key)
     {
-        if card.editing {
+        if card.is_editing() {
             end_edit(card, w, cx);
         } else {
-            card.pinned = true;
+            card.pin();
             card.messages_scroll.scroll_to_bottom();
             card.input.update(cx, |input, cx| {
                 input.set_value("", w, cx);
@@ -438,28 +532,20 @@ pub(super) fn note<Editor: crate::Host>(
         .focus
         .retain(|key, _| anchors.first.get(&key.thread) == Some(key));
     let mut notes = Vec::with_capacity(2);
-    if let Some(card) = tab.comment_preview.outgoing.clone() {
+    if let OutgoingCard::Fading(card) = &tab.comment_preview.outgoing {
+        let card = card.clone();
         if let Some(note) = render_note(tab, anchors, doc, colors, &card, false, w, cx) {
             notes.push(note);
         } else {
-            tab.comment_preview.outgoing = None;
+            tab.comment_preview.outgoing = OutgoingCard::Idle;
         }
     }
-    if let Some(card) = tab.comment_preview.active.clone() {
-        if let Some(note) = render_note(
-            tab,
-            anchors,
-            doc,
-            colors,
-            &card,
-            tab.comment_preview.open,
-            w,
-            cx,
-        ) {
+    if let Some(card) = tab.comment_preview.active.card().cloned() {
+        let showing = tab.comment_preview.active.is_showing();
+        if let Some(note) = render_note(tab, anchors, doc, colors, &card, showing, w, cx) {
             notes.push(note);
         } else {
-            tab.comment_preview.dismiss();
-            tab.comment_preview.active = None;
+            tab.comment_preview.active = ActiveCard::Idle;
         }
     }
     notes
@@ -562,7 +648,7 @@ fn render_note<Editor: crate::Host>(
                 .text_color(colors.muted)
                 .child(format!("p. {}", key.page + 1)),
         )
-        .when(!read_only && !card.editing, |header| {
+        .when(!read_only && !card.is_editing(), |header| {
             header.child(
                 ::ui::action_button(
                     ("word-comment-preview-edit", key.thread as usize),
@@ -601,7 +687,7 @@ fn render_note<Editor: crate::Host>(
                         if active_card(editor, doc, key).is_some()
                             && let Some(tab) = editor.word_mut()
                         {
-                            tab.comment_preview.close = None;
+                            tab.comment_preview.active.cancel_close();
                         }
                     } else {
                         leave(editor, doc, key, w, cx);
@@ -609,14 +695,14 @@ fn render_note<Editor: crate::Host>(
                 }))
                 .capture_any_mouse_down(cx.listener(move |editor, _, _, _| {
                     if let Some(card) = active_card(editor, doc, key) {
-                        card.pinned = true;
+                        card.pin();
                     }
                 }))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .capture_key_down(cx.listener(move |editor, ev: &KeyDownEvent, w, cx| {
                     if ev.keystroke.key == "escape" {
                         if let Some(card) =
-                            active_card(editor, doc, key).filter(|card| card.editing)
+                            active_card(editor, doc, key).filter(|card| card.is_editing())
                         {
                             end_edit(card, w, cx);
                             cx.notify();
@@ -632,7 +718,7 @@ fn render_note<Editor: crate::Host>(
         .when(comment.resolved, |surface| {
             surface.child(div().text_xs().text_color(colors.muted).child("Resolved"))
         });
-    if !card.editing {
+    if !card.is_editing() {
         let replies = document.comments.iter().filter(|(id, comment)| {
             **id != key.thread
                 && comment.parent.is_some()
@@ -668,14 +754,14 @@ fn render_note<Editor: crate::Host>(
                 })),
         );
     }
-    if card.editing || can_reply {
-        let label = if card.editing {
+    if card.is_editing() || can_reply {
+        let label = if card.is_editing() {
             "Edit comment"
         } else {
             "Reply"
         };
-        let submit_label = if card.editing { "Save" } else { "Reply" };
-        let expanded = card.editing || has_draft;
+        let submit_label = if card.is_editing() { "Save" } else { "Reply" };
+        let expanded = card.is_editing() || has_draft;
         let line_height = px(20.);
         let input_height = if expanded {
             px(64.)
@@ -701,7 +787,7 @@ fn render_note<Editor: crate::Host>(
                     .gap_2()
                     .justify_end()
                     .flex_none()
-                    .when(card.editing, |actions| {
+                    .when(card.is_editing(), |actions| {
                         actions.child(
                             ::ui::action_button(
                                 ("word-comment-preview-cancel", key.thread as usize),

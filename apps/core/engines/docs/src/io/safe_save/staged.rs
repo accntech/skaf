@@ -270,8 +270,15 @@ pub(super) struct Temporary {
     identity: RegularId,
     #[cfg(windows)]
     identity: Option<(u32, u64)>,
-    file: Option<File>,
-    pub(super) committed: bool,
+    state: StagingFile,
+}
+
+enum StagingFile {
+    Writing(File),
+    Sealed,
+    Published,
+    Preserved,
+    CleanupAttempted,
 }
 
 impl Temporary {
@@ -293,8 +300,7 @@ impl Temporary {
                 let identity = windows_file_id(&path);
                 Ok(Some(Self {
                     path,
-                    file: Some(file),
-                    committed: false,
+                    state: StagingFile::Writing(file),
                     #[cfg(any(unix, windows))]
                     identity,
                 }))
@@ -305,7 +311,10 @@ impl Temporary {
     }
 
     pub(super) fn file(&mut self) -> io::Result<&mut File> {
-        self.file.as_mut().ok_or_else(|| io::Error::other("The temporary save file is closed"))
+        match &mut self.state {
+            StagingFile::Writing(file) => Ok(file),
+            _ => Err(io::Error::other("The temporary save file is closed")),
+        }
     }
 
     // A directory entry may be exchanged between preparation and publication,
@@ -331,19 +340,24 @@ impl Temporary {
         )
     }
 
+    fn close(&mut self) {
+        if matches!(self.state, StagingFile::Writing(_)) {
+            self.state = StagingFile::Sealed;
+        }
+    }
+
     pub(super) fn close_for_publication(&mut self) -> io::Result<Metadata> {
-        self.file.take();
+        self.close();
         self.verify_owned()
     }
     pub(super) fn cleanup_temp(&mut self, ops: &impl SaveOps) -> io::Result<()> {
-        drop(self.file.take());
-        self.committed = true;
+        self.state = StagingFile::CleanupAttempted;
         self.verify_owned()?;
         ops.remove_file(&self.path)
     }
 
     pub(super) fn discard_reporting(mut self, error: io::Error, ops: &impl SaveOps) -> io::Error {
-        if self.committed {
+        if !matches!(self.state, StagingFile::Writing(_) | StagingFile::Sealed) {
             return error;
         }
         match self.cleanup_temp(ops) {
@@ -430,14 +444,22 @@ impl Temporary {
         }
     }
 
+    pub(super) fn mark_published(&mut self) {
+        self.state = StagingFile::Published;
+    }
+
+    pub(super) fn preserve_for_recovery(&mut self) {
+        self.state = StagingFile::Preserved;
+    }
+
     fn installed(&mut self, dest: &Path, stamp: fs::Metadata) -> fs::Metadata {
-        self.committed = true;
+        self.mark_published();
         clear_undeletable_in_place_dest(dest);
         stamp
     }
 
     fn keep_after_check_error(&mut self, err: io::Error) -> io::Error {
-        self.committed = true;
+        self.preserve_for_recovery();
         attach_cleanup_error(err, &format!("The file is no longer in its folder, and a complete copy was kept at {}", self.path.display()))
     }
 
@@ -453,7 +475,7 @@ impl Temporary {
             return Err(self.keep_after_check_error(err));
         }
         self.verify_owned()?;
-        self.committed = true;
+        self.preserve_for_recovery();
         match ops.restore_no_replace(&self.path, dest) {
             Ok(()) => Ok(self.installed(dest, stamp)),
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Err(io::Error::new(
@@ -508,7 +530,7 @@ impl Temporary {
             drop(original);
             return BackupRoute::Aborted(self.restore_original(dest, previous, err, ops));
         }
-        self.committed = true;
+        self.mark_published();
         original.finish(fingerprint, recovery_root, dest, &previous, ops);
         BackupRoute::Installed
     }
@@ -522,7 +544,7 @@ impl Temporary {
                 cause
             }
             Err(err) => {
-                self.committed = true;
+                self.preserve_for_recovery();
                 both_copies_left_error(cause, err, previous.path(), &self.path)
             }
         }
@@ -531,8 +553,8 @@ impl Temporary {
 
 impl Drop for Temporary {
     fn drop(&mut self) {
-        drop(self.file.take());
-        if !self.committed && self.verify_owned().is_ok() {
+        self.close();
+        if matches!(self.state, StagingFile::Sealed) && self.verify_owned().is_ok() {
             let _ = fs::remove_file(&self.path);
         }
     }

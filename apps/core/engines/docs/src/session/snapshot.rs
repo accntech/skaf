@@ -6,7 +6,7 @@ use document::{Document, InlineObject, StoryRef, math_edit};
 
 use super::doc_state::{Selection, doc_bib_style};
 use super::snapshot_types::EditSnapshot;
-use super::{DOCUMENT_IDS, Session};
+use super::{DOCUMENT_IDS, PendingFormatting, Session};
 
 impl Session {
     /// Open or create in place, renewing the document identity while keeping host preferences.
@@ -49,18 +49,14 @@ impl Session {
     }
 
     fn reset_replaced_selection(&mut self) {
-        self.pending_at = None;
-        self.pending = None;
+        self.replace_pending_formatting(PendingFormatting::None);
         self.typing = None;
         self.math = None;
         self.member = None;
         self.also_selected.clear();
-        self.column = None;
-        self.column_mode = false;
+        self.clear_rectangular_selection();
         self.widened = None;
-        self.hf_section = None;
-        self.hf_return = None;
-        self.new_header_parts.clear();
+        self.header_footer = Default::default();
         self.recent_places = Default::default();
     }
 
@@ -71,8 +67,7 @@ impl Session {
             doc: self.doc.clone(),
             sel: self.sel.clone(),
             dirty: self.dirty,
-            pending_at: self.pending_at.clone(),
-            pending: self.pending.clone(),
+            formatting: self.pending_formatting(),
             find: self.find.clone(),
             ime_body_epoch: self.ime_body_epoch,
             join_anchor: self.join_anchor,
@@ -91,8 +86,7 @@ impl Session {
         self.doc = snapshot.doc;
         self.sel = snapshot.sel;
         self.find = snapshot.find;
-        self.pending_at = snapshot.pending_at;
-        self.pending = snapshot.pending;
+        self.replace_pending_formatting(snapshot.formatting);
         self.autocap = None;
         self.also_selected.clear();
         self.member = None;

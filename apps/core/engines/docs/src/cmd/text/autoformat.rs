@@ -84,11 +84,13 @@ fn still_composing(prefix: &str) -> bool {
 pub(super) fn type_with_overtype_caret(s: &mut Session, text: &str, replace: bool) -> Result<InsertEffect, CmdError> {
     let effect = type_text_effect(s, text)?;
     if replace && let Some(offset) = completed_cluster_end(s) {
-        let caret = &s.sel.drag.end;
-        if let Some(pending) = s.pending_at.as_mut().filter(|p| *p == caret) {
-            pending.off = offset;
-        }
-        s.sel = Selection::caret(Pos { off: offset, ..caret.clone() });
+        let caret = s.sel.drag.end.clone();
+        s.move_carried_formatting(|anchor| {
+            if *anchor == caret {
+                anchor.off = offset;
+            }
+        });
+        s.sel = Selection::caret(Pos { off: offset, ..caret });
     }
     Ok(effect)
 }

@@ -257,23 +257,22 @@ fn projected_paragraph(tab: &WordTab) -> Option<(Cow<'_, str>, Option<Range<usiz
     let para = tab.session.doc.para(focus.story, &focus.path)?;
     let Some(composition) = tab
         .ime
-        .composition
-        .as_ref()
+        .composition()
         .filter(|state| state.is_current(&tab.session))
     else {
         return Some((Cow::Borrowed(&para.text), None));
     };
     let (start, end) = composition.replacement.ordered();
     if start.story != end.story || start.path != end.path {
-        let length = tab.ime.preedit.encode_utf16().count();
-        return Some((Cow::Borrowed(&tab.ime.preedit), Some(0..length)));
+        let length = composition.preedit.encode_utf16().count();
+        return Some((Cow::Borrowed(&composition.preedit), Some(0..length)));
     }
     let before = para.text.get(..start.off)?;
     let after = para.text.get(end.off..)?;
     let start = before.encode_utf16().count();
-    let end = start + tab.ime.preedit.encode_utf16().count();
+    let end = start + composition.preedit.encode_utf16().count();
     Some((
-        Cow::Owned(format!("{before}{}{after}", tab.ime.preedit)),
+        Cow::Owned(format!("{before}{}{after}", composition.preedit)),
         Some(start..end),
     ))
 }
@@ -287,11 +286,9 @@ fn updated_preedit(tab: &WordTab, range: Option<Range<usize>>, text: &str) -> Op
     if range.start < mark.start || range.end > mark.end {
         return None;
     }
-    let bytes = byte_range(
-        &tab.ime.preedit,
-        range.start - mark.start..range.end - mark.start,
-    )?;
-    let mut updated = tab.ime.preedit.clone();
+    let preedit = &tab.ime.composition()?.preedit;
+    let bytes = byte_range(preedit, range.start - mark.start..range.end - mark.start)?;
+    let mut updated = preedit.clone();
     updated.replace_range(bytes, text);
     Some(updated)
 }
@@ -320,7 +317,7 @@ pub trait WordInputExt: crate::Host {
             }
             return;
         }
-        if tab.ime.composition.is_some() {
+        if tab.ime.composing() {
             if key == "escape" {
                 self.ime_unmark_text(w, cx);
                 w.prevent_default();
@@ -552,7 +549,7 @@ trait WordInputHandler: crate::Host {
         let tab = self.word()?;
         let (text, mark) = projected_paragraph(tab)?;
         if let Some(mark) = mark {
-            let selected = &tab.ime.composition.as_ref()?.selected;
+            let selected = &tab.ime.composition()?.selected;
             return Some(UTF16Selection {
                 range: mark.start + selected.start..mark.start + selected.end,
                 reversed: false,
@@ -579,8 +576,7 @@ trait WordInputHandler: crate::Host {
 
     fn ime_unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(tab) = self.word_mut() {
-            tab.ime.composition = None;
-            tab.ime.preedit.clear();
+            tab.ime.unmark();
             cx.notify();
         }
     }
@@ -597,7 +593,7 @@ trait WordInputHandler: crate::Host {
         cx: &mut Context<Self>,
     ) {
         let Some(tab) = self.word() else { return };
-        let edit = if let Some(composition) = &tab.ime.composition {
+        let edit = if let Some(composition) = tab.ime.composition() {
             composition
                 .is_current(&tab.session)
                 .then(|| {
@@ -629,7 +625,7 @@ trait WordInputHandler: crate::Host {
             return;
         }
         let Some(tab) = self.word_mut() else { return };
-        let (replacement, text) = if let Some(state) = &tab.ime.composition {
+        let (replacement, text) = if let Some(state) = tab.ime.composition() {
             if !state.is_current(&tab.session) {
                 return;
             }
@@ -649,13 +645,13 @@ trait WordInputHandler: crate::Host {
         let selected = selected
             .filter(|selection| byte_range(&text, selection.clone()).is_some())
             .unwrap_or(length..length);
-        tab.ime.composition = Some(WordComposition {
+        tab.ime.mark(WordComposition {
             source: tab.session.sel.clone(),
             replacement,
             revision: tab.session.rev(),
             selected,
+            preedit: text,
         });
-        tab.ime.preedit = text;
         cx.notify();
     }
 
@@ -703,7 +699,7 @@ trait WordInputHandler: crate::Host {
         cx: &mut Context<Self>,
     ) {
         let Some(tab) = self.word_mut() else { return };
-        if tab.ime.composition.is_some() {
+        if tab.ime.composing() {
             let Some((_, Some(mark))) = projected_paragraph(tab) else {
                 return;
             };
@@ -711,8 +707,8 @@ trait WordInputHandler: crate::Host {
                 return;
             }
             let selected = range.start - mark.start..range.end - mark.start;
-            if byte_range(&tab.ime.preedit, selected.clone()).is_some()
-                && let Some(composition) = &mut tab.ime.composition
+            if let Some(composition) = tab.ime.composition_mut()
+                && byte_range(&composition.preedit, selected.clone()).is_some()
             {
                 composition.selected = selected;
                 cx.notify();

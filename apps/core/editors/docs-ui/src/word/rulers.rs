@@ -128,8 +128,46 @@ impl Spec {
     }
 
     fn coordinate_on(self, tab: &WordTab, page: usize) -> f32 {
-        let drag = tab.drags.ruler_drag.as_ref().filter(|d| d.page == page);
+        let drag = tab.drags.ruler_drag.drag().filter(|d| d.page == page);
         drag.map_or(self.coordinate, |d| d.coordinate_for(self))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DropIntent {
+    Place,
+    Remove,
+}
+
+pub(super) enum Capture {
+    Idle,
+    Dragging(RulerDrag),
+}
+
+impl Capture {
+    pub(super) fn active(&self) -> bool {
+        matches!(self, Self::Dragging(_))
+    }
+
+    fn drag(&self) -> Option<&RulerDrag> {
+        match self {
+            Self::Idle => None,
+            Self::Dragging(drag) => Some(drag),
+        }
+    }
+
+    fn drag_mut(&mut self) -> Option<&mut RulerDrag> {
+        match self {
+            Self::Idle => None,
+            Self::Dragging(drag) => Some(drag),
+        }
+    }
+
+    fn finish(&mut self) -> Option<RulerDrag> {
+        match std::mem::replace(self, Self::Idle) {
+            Self::Idle => None,
+            Self::Dragging(drag) => Some(drag),
+        }
     }
 }
 
@@ -144,15 +182,15 @@ pub(super) struct RulerDrag {
     scale: f32,
     step: f32,
     value: f32,
-    remove: bool,
+    intent: DropIntent,
 }
 
 impl RulerDrag {
     fn begin(tab: &mut WordTab, spec: Spec, page: usize, section: usize, grab: Point<Pixels>) {
-        if tab.storage.read_only() || tab.ime.composition.is_some() {
+        if tab.storage.read_only() || tab.ime.composing() {
             return;
         }
-        tab.drags.ruler_drag = Some(Self {
+        tab.drags.ruler_drag = Capture::Dragging(Self {
             spec,
             page,
             section,
@@ -163,7 +201,7 @@ impl RulerDrag {
             scale: tab.viewport.stack.scale,
             step: snap_step(tab.session.units().pt_per_unit()),
             value: spec.initial,
-            remove: false,
+            intent: DropIntent::Place,
         });
     }
 
@@ -617,13 +655,13 @@ fn ruler_handle<Editor: crate::Host>(
     let drag = tab
         .drags
         .ruler_drag
-        .as_ref()
+        .drag()
         .filter(|d| d.page == index && d.spec.handle == handle);
     let outline = if drag.is_some() { c.accent } else { c.muted };
     let fill = if c.dark { c.soft } else { c.bg };
     let measurement = tab.session.format_length(spec.initial);
     let color = match drag {
-        Some(d) if d.remove => c.danger,
+        Some(d) if d.intent == DropIntent::Remove => c.danger,
         Some(_) => c.accent,
         None => c.fg,
     };
@@ -854,7 +892,7 @@ fn horizontal<Editor: crate::Host>(
     let unit = tab.session.units().pt_per_unit();
     let step = snap_step(unit);
     let editor = cx.weak_entity();
-    let preview = tab.drags.ruler_drag.as_ref().filter(|d| d.page == index);
+    let preview = tab.drags.ruler_drag.drag().filter(|d| d.page == index);
     let edges = [Edge::Left, Edge::Right].map(|edge| margin(tab, page, edge));
     let [left, right] = edges.map(|spec| spec.position(tab, index));
     let mut strip = div()
@@ -944,7 +982,7 @@ fn horizontal<Editor: crate::Host>(
             .children(
                 indent_specs(p, track).map(|spec| ruler_handle(spec, index, section, tab, c, cx)),
             );
-        if let Some(drag) = &tab.drags.ruler_drag
+        if let Some(drag) = tab.drags.ruler_drag.drag()
             && matches!(drag.spec.handle, Handle::Tab { new: true, .. })
         {
             strip = strip.child(ruler_handle(drag.spec, index, section, tab, c, cx));
@@ -1117,10 +1155,10 @@ pub(super) fn frame<Editor: crate::Host>(
                 .debug_selector(|| "word-ruler-spine".into()),
         )
         .when_some(
-            tab.drags
-                .ruler_drag
-                .as_ref()
-                .filter(|drag| !drag.remove && tab.viewport.stack.visible().contains(&drag.page)),
+            tab.drags.ruler_drag.drag().filter(|drag| {
+                drag.intent == DropIntent::Place
+                    && tab.viewport.stack.visible().contains(&drag.page)
+            }),
             |body, drag| {
                 let origin = tab.viewport.stack.sheet(drag.page).origin + offset;
                 let at = px(drag.preview() * zoom);
@@ -1159,7 +1197,7 @@ pub(in crate::word) trait WordRulersExt: crate::Host {
     fn cancel_word_ruler(&mut self, cx: &mut Context<Self>) -> bool {
         if self
             .word_mut()
-            .and_then(|tab| tab.drags.ruler_drag.take())
+            .and_then(|tab| tab.drags.ruler_drag.finish())
             .is_some()
         {
             cx.notify();
@@ -1175,7 +1213,7 @@ trait WordRulersLocal: crate::Host {
     fn move_word_ruler(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(drag) = self
             .word_mut()
-            .and_then(|tab| tab.drags.ruler_drag.as_mut())
+            .and_then(|tab| tab.drags.ruler_drag.drag_mut())
         else {
             return;
         };
@@ -1184,10 +1222,14 @@ trait WordRulersLocal: crate::Host {
             return;
         }
         let value = drag.value_at(event.position);
-        let remove = drag.off_ruler(event.position);
-        if value != drag.value || remove != drag.remove {
+        let intent = if drag.off_ruler(event.position) {
+            DropIntent::Remove
+        } else {
+            DropIntent::Place
+        };
+        if value != drag.value || intent != drag.intent {
             drag.value = value;
-            drag.remove = remove;
+            drag.intent = intent;
             cx.notify();
         }
     }
@@ -1197,7 +1239,7 @@ trait WordRulersLocal: crate::Host {
             return;
         }
         let Some(tab) = self.word_mut() else { return };
-        let Some(drag) = tab.drags.ruler_drag.take() else {
+        let Some(drag) = tab.drags.ruler_drag.finish() else {
             return;
         };
         cx.notify();
@@ -1278,7 +1320,7 @@ impl WordTab {
         let page = &layout.pages[index];
         let spec = margin(self, page, Edge::Left);
         RulerDrag::begin(self, spec, index, page.section, point(px(0.), px(0.)));
-        if let Some(drag) = self.drags.ruler_drag.as_mut() {
+        if let Some(drag) = self.drags.ruler_drag.drag_mut() {
             drag.value += 18.;
         }
     }
@@ -1287,7 +1329,8 @@ impl WordTab {
 #[cfg(test)]
 mod tests {
     use super::{
-        Edge, INCH, Page, RulerDrag, WordDocument, WordSession, json, margin_spec, point, px,
+        DropIntent, Edge, INCH, Page, RulerDrag, WordDocument, WordSession, json, margin_spec,
+        point, px,
     };
 
     #[test]
@@ -1339,7 +1382,7 @@ mod tests {
             scale: 2.,
             step: INCH / 16.,
             value: bottom.initial,
-            remove: false,
+            intent: DropIntent::Place,
         };
         assert_eq!(drag.value_at(drag.grab), bottom.initial);
         assert_eq!(

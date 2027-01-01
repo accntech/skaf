@@ -183,7 +183,7 @@ fn pending_styles_proofing_and_glossary_track_document_changes() {
     verify_all(&s, |ch| assert_eq!(ch.no_proof, Some(true)));
     run(&mut s, "format.bold", json!({}));
     run(&mut s, PROOF, json!({"scope":"document","lang":"es-ES"}));
-    assert_eq!(s.pending.as_ref().unwrap().lang.as_deref(), Some("es-ES"));
+    assert_eq!(s.pending_props().unwrap().lang.as_deref(), Some("es-ES"));
     for track in [false, true] {
         let mut s = language_sample();
         run(&mut s, "review.trackChanges", json!({"value":true}));

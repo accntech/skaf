@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
-use serde_json::Map;
 use document::{Block, Blocks, BuildingBlock, CharProps, edit::Fragment, table::MAX_COLS};
+use serde_json::Map;
 
 use crate::cmd::{delete_selection, sel_result};
 use crate::{CmdError, CmdResult, Selection, Session, p};
@@ -13,13 +13,12 @@ use crate::{
     },
     keymap::{AssignError, Binding, Chord, registry_keymap},
 };
-use serde_json::{Value, json};
 use document::{Document, Pos, StoryRef};
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 fn language_tag(raw: &str) -> Result<String, CmdError> {
-    proof::lang::normalize_tag(raw)
-        .ok_or_else(|| CmdError::Params(format!("`lang` must be a language tag such as pl-PL or en-US, not {raw:?}")))
+    proof::lang::normalize_tag(raw).ok_or_else(|| CmdError::Params(format!("`lang` must be a language tag such as pl-PL or en-US, not {raw:?}")))
 }
 
 /// Choose the proofing language that new documents inherit.
@@ -97,7 +96,7 @@ fn format_all_stories(s: &mut Session, change: &dyn Fn(&mut CharProps)) -> CmdRe
             format_glossary(&mut entry.blocks, document::PARA_WALK_DEPTH, change);
         }
     }
-    if let Some(pending) = &mut s.pending {
+    if let Some(pending) = s.pending_props_mut() {
         change(pending);
     }
     let mut result = sel_result(s)?;
@@ -287,9 +286,8 @@ pub(super) fn select_similar(s: &mut Session, _: &Value) -> CmdResult {
     }
     if let Some(first) = samples.first().cloned() {
         s.sel = first;
-        s.column = None;
-        s.column_mode = false;
-        s.pending = None;
+        s.clear_rectangular_selection();
+        s.clear_pending_formatting();
     }
     if runs > 1 {
         s.status = format!("The first of {runs} runs with similar formatting is now selected.");

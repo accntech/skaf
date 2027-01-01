@@ -1,8 +1,8 @@
 //! One queue per profile. A cancelled transfer retains its slot until the
 //! writer exits, so requesting the same locale again cannot race it on disk.
 use super::{
-    Arc, AtomicU64, BTreeMap, BTreeSet, Cancel, GENERATION, MAX_DOC_LANGUAGES, MAX_LOCALE_LEN, Ordering, Pack, PoisonError, Profile, RwLock,
-    Serialize, locked, normalized, pack_for_tag, profile,
+    Arc, AtomicU64, BTreeMap, BTreeSet, Cancel, MAX_DOC_LANGUAGES, MAX_LOCALE_LEN, Ordering, Pack, PoisonError, Profile, RwLock, Serialize, locked,
+    normalized, pack_for_tag, profile,
 };
 
 pub type Notify = Arc<dyn Fn() + Send + Sync>;
@@ -63,28 +63,118 @@ impl<Locale> std::ops::Deref for Progress<Locale> {
 
 struct Transfer {
     token: Cancel,
-    status: TransferBytes,
-    again: Option<Pack>,
+    phase: TransferPhase,
+}
+
+enum TransferPhase {
+    Running(TransferBytes),
+    Stopping,
+    RestartQueued { pack: Pack, progress: TransferBytes },
+}
+
+impl Transfer {
+    fn stop(&mut self) {
+        self.token.cancel();
+        self.phase = TransferPhase::Stopping;
+    }
+
+    fn queue_restart(&mut self, pack: Pack, progress: TransferBytes) {
+        if self.token.is_cancelled() {
+            self.phase = TransferPhase::RestartQueued { pack, progress };
+        }
+    }
+
+    fn begin_next(&mut self, pack: &mut Pack) -> Cancel {
+        if let TransferPhase::RestartQueued { pack: next, progress } = &mut self.phase {
+            std::mem::swap(pack, next);
+            self.phase = TransferPhase::Running(*progress);
+            self.token = Cancel::new();
+        }
+        self.token.clone()
+    }
+
+    fn has_restart(&self) -> bool {
+        matches!(self.phase, TransferPhase::RestartQueued { .. })
+    }
+
+    fn visible_progress(&self) -> Option<TransferBytes> {
+        match &self.phase {
+            TransferPhase::Running(progress) => (!self.token.is_cancelled()).then_some(*progress),
+            TransferPhase::Stopping => None,
+            TransferPhase::RestartQueued { progress, .. } => Some(*progress),
+        }
+    }
+
+    fn update_progress(&mut self, progress: TransferBytes) {
+        if let TransferPhase::Running(previous) = &mut self.phase {
+            *previous = progress;
+        }
+    }
+}
+
+#[derive(Default)]
+enum CatalogRefresh {
+    #[default]
+    Idle,
+    Fetching {
+        token: Cancel,
+        wanted: BTreeSet<String>,
+    },
+}
+
+impl CatalogRefresh {
+    fn request(&mut self, tag: Option<&str>) -> Result<Option<Cancel>, String> {
+        match self {
+            Self::Idle => {
+                let token = Cancel::new();
+                let wanted = tag.into_iter().map(str::to_owned).collect();
+                *self = Self::Fetching { token: token.clone(), wanted };
+                Ok(Some(token))
+            }
+            Self::Fetching { wanted, .. } => {
+                if let Some(tag) = tag {
+                    if wanted.len() >= MAX_DOC_LANGUAGES && !wanted.contains(tag) {
+                        return Err("Too many language requests".into());
+                    }
+                    wanted.insert(tag.into());
+                }
+                Ok(None)
+            }
+        }
+    }
+
+    fn active(&self) -> bool {
+        matches!(self, Self::Fetching { .. })
+    }
+
+    fn take_wanted(&mut self) -> BTreeSet<String> {
+        match self {
+            Self::Idle => BTreeSet::new(),
+            Self::Fetching { wanted, .. } => std::mem::take(wanted),
+        }
+    }
+
+    fn stop(&mut self) {
+        if let Self::Fetching { token, wanted } = self {
+            token.cancel();
+            wanted.clear();
+        }
+    }
 }
 
 #[derive(Default)]
 pub(super) struct Queue {
     transfers: BTreeMap<String, Transfer>,
     failures: BTreeMap<String, String>,
-    wanted: BTreeSet<String>,
-    refresh: Option<Cancel>,
+    refresh: CatalogRefresh,
 }
 
 impl Queue {
     pub(super) fn stop(&mut self) {
-        if let Some(token) = &self.refresh {
-            token.cancel();
-        }
+        self.refresh.stop();
         for transfer in self.transfers.values_mut() {
-            transfer.token.cancel();
-            transfer.again = None;
+            transfer.stop();
         }
-        self.wanted.clear();
     }
     pub(super) fn can_remove(&self, locale: &str) -> Result<(), String> {
         match self.transfers.get(locale) {
@@ -123,12 +213,11 @@ pub fn installing() -> Vec<Progress> {
     locked(&profile().queue)
         .transfers
         .iter()
-        .filter(|(_, transfer)| !transfer.token.is_cancelled() || transfer.again.is_some())
-        .map(|(locale, transfer)| Progress { locale: locale.clone(), bytes: transfer.status })
+        .filter_map(|(locale, transfer)| Some(Progress { locale: locale.clone(), bytes: transfer.visible_progress()? }))
         .collect()
 }
 pub fn fetching() -> bool {
-    locked(&profile().queue).refresh.is_some()
+    locked(&profile().queue).refresh.active()
 }
 pub fn error(locale: &str) -> Option<String> {
     locked(&profile().queue).failures.get(locale).cloned()
@@ -141,8 +230,7 @@ pub fn finished() -> u64 {
 }
 pub fn cancel(locale: &str) {
     if let Some(t) = locked(&profile().queue).transfers.get_mut(locale) {
-        t.token.cancel();
-        t.again = None;
+        t.stop();
     }
 }
 
@@ -168,25 +256,21 @@ fn transfer(owner: &Profile, mut pack: Pack, notify: Notify) {
         let token = {
             let mut queue = locked(&owner.queue);
             let Some(active) = queue.transfers.get_mut(&locale) else { return };
-            if let Some(next) = active.again.take() {
-                pack = next;
-                active.token = Cancel::new();
-            }
-            active.token.clone()
+            active.begin_next(&mut pack)
         };
         let result = owner.put(&pack, &token, &mut |done, total| {
             if token.is_cancelled() {
                 return;
             }
             if let Some(active) = locked(&owner.queue).transfers.get_mut(&locale) {
-                active.status = TransferBytes::measure(done, total);
+                active.update_progress(TransferBytes::measure(done, total));
             }
             if owner.current() {
                 notify();
             }
         });
         let mut queue = locked(&owner.queue);
-        if queue.transfers.get(&locale).is_some_and(|t| t.again.is_some()) {
+        if queue.transfers.get(&locale).is_some_and(Transfer::has_restart) {
             continue;
         }
         queue.transfers.remove(&locale);
@@ -213,16 +297,13 @@ fn schedule(owner: Arc<Profile>, locale: &str) -> Result<bool, String> {
     queue.record(locale, None);
     let status = TransferBytes::measure(0, pack.size);
     if let Some(active) = queue.transfers.get_mut(locale) {
-        if active.token.is_cancelled() {
-            active.status = status;
-            active.again = Some(pack);
-        }
+        active.queue_restart(pack, status);
         return Ok(true);
     }
     if queue.transfers.len() >= PARALLEL {
         return Err("Wait for another language download to finish".into());
     }
-    queue.transfers.insert(locale.into(), Transfer { token: Cancel::new(), status, again: None });
+    queue.transfers.insert(locale.into(), Transfer { token: Cancel::new(), phase: TransferPhase::Running(status) });
     let task = owner.clone();
     if let Err(e) = worker(move || transfer(&task, pack, notify)) {
         queue.transfers.remove(locale);
@@ -240,9 +321,7 @@ fn retrieve(owner: &Arc<Profile>, cancel: &Cancel) -> Result<Arc<[Pack]>, String
     if !owner.current() {
         return Err("Language profile changed during refresh".into());
     }
-    *locked(&owner.list) = Some(items.clone());
-    GENERATION.fetch_add(1, Ordering::AcqRel);
-    owner.refreshed.store(true, Ordering::Release);
+    locked(&owner.catalog).publish_remote(items.clone());
     Ok(items)
 }
 
@@ -267,7 +346,7 @@ fn dispatch(owner: &Arc<Profile>, items: &[Pack], wanted: BTreeSet<String>) {
 pub fn refresh(cancel: &Cancel) -> Result<Vec<Pack>, String> {
     let owner = profile();
     let items = retrieve(&owner, cancel)?;
-    let wanted = std::mem::take(&mut locked(&owner.queue).wanted);
+    let wanted = locked(&owner.queue).refresh.take_wanted();
     dispatch(&owner, &items, wanted);
     Ok(items.to_vec())
 }
@@ -276,29 +355,20 @@ fn request(owner: Arc<Profile>, wanted: Option<&str>) -> Result<bool, String> {
     super::writable(owner.connected()?)?;
     let notify = notifier();
     let asynchronous = notify.is_some();
-    let token = Cancel::new();
-    {
+    let token = {
         let mut queue = locked(&owner.queue);
-        if let Some(tag) = wanted {
-            if queue.wanted.len() >= MAX_DOC_LANGUAGES && !queue.wanted.contains(tag) {
-                return Err("Too many language requests".into());
-            }
-            queue.wanted.insert(tag.into());
-        }
-        if queue.refresh.is_some() {
-            return Ok(true);
-        }
+        let Some(token) = queue.refresh.request(wanted)? else { return Ok(true) };
         queue.record("", None);
-        queue.refresh = Some(token.clone());
-    }
+        token
+    };
     let task = owner.clone();
     let run = move || {
         let result = retrieve(&task, &token);
         let wanted = {
             let mut queue = locked(&task.queue);
-            queue.refresh = None;
+            let mut refresh = std::mem::take(&mut queue.refresh);
             queue.record("", result.as_ref().err().cloned());
-            std::mem::take(&mut queue.wanted)
+            refresh.take_wanted()
         };
         if let Ok(items) = &result {
             dispatch(&task, items, wanted);
@@ -315,8 +385,7 @@ fn request(owner: Arc<Profile>, wanted: Option<&str>) -> Result<bool, String> {
         let _ = run();
     }) {
         let mut queue = locked(&owner.queue);
-        queue.refresh = None;
-        queue.wanted.clear();
+        queue.refresh = CatalogRefresh::Idle;
         return Err(reason);
     }
     Ok(true)
@@ -339,20 +408,22 @@ pub fn start_get(tag: &str) -> Result<bool, String> {
 }
 pub fn refresh_if_stale() -> bool {
     let owner = profile();
-    owner.service.is_some()
-        && runs_in_background()
-        && !owner.attempted.swap(true, Ordering::AcqRel)
-        && owner.connected().is_ok()
-        && !owner.refreshed.load(Ordering::Acquire)
-        && owner.catalog().is_empty()
-        && locked(&owner.queue).refresh.is_none()
-        && request(owner, None).is_ok()
+    if owner.service.is_none() || !runs_in_background() || !locked(&owner.catalog).claim_automatic_refresh() {
+        return false;
+    }
+    if owner.connected().is_err() || locked(&owner.catalog).refreshed() {
+        return false;
+    }
+    if !owner.catalog().is_empty() || locked(&owner.queue).refresh.active() {
+        return false;
+    }
+    request(owner, None).is_ok()
 }
 
 #[cfg(test)]
 impl Queue {
     pub(super) fn pending_for_test(&mut self, token: Cancel) {
-        self.refresh = Some(token);
+        self.refresh = CatalogRefresh::Fetching { token, wanted: BTreeSet::new() };
         self.record("nl", Some("Old profile".into()));
     }
 }

@@ -72,7 +72,7 @@ impl WordTab {
         let enabled = self.command_enabled("insert.drawingAt");
         let accent = FileFormat::Docs.color(c);
         let button = |tool: Tool, group: &'static str, index| {
-            let active = self.shapes.tool == Some(tool);
+            let active = self.shapes.tool() == Some(tool);
             action_button(
                 (group, index),
                 tool.label,

@@ -16,6 +16,7 @@ mod region;
 mod revision;
 mod statistics;
 mod typing;
+pub(crate) use typing::PendingFormatting;
 
 type AnchorCache = Arc<Mutex<TextBoxAnchorReads>>;
 
@@ -147,7 +148,7 @@ impl Session {
     }
 
     fn selected_column_block(&self) -> Option<&ColumnBlock> {
-        self.column.as_ref().filter(|column| column.sel == self.sel)
+        self.column_selection.block().filter(|column| column.sel == self.sel)
     }
 
     pub fn column_segments(&self) -> Option<&[(Pos, Pos)]> {
