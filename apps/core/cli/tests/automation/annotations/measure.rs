@@ -49,6 +49,7 @@ fn measurement_scale_and_geometry_are_used_by_marks_and_queries() {
     assert_eq!(values[9]["reading"]["label"], "10.0 mm");
     assert_eq!(values[10]["count"], 6);
     for (index, wanted) in [10.0, 14.0, 24.0, 90.0, 4.0, 8.0].into_iter().enumerate() {
+        assert_eq!(values[10]["measurements"][index]["author"], "User");
         assert_eq!(
             values[10]["measurements"][index]["reading"]["value"],
             wanted
@@ -85,6 +86,26 @@ fn measurement_groups_and_marks_survive_save_and_reopen() {
     assert_eq!(values[11]["groups"][0]["count"], 1);
     let contents = std::fs::read_to_string(temp.path().join("measurements.csv")).unwrap();
     assert!(contents.contains("\"Span, A\",\"Jordan\""));
+}
+
+#[test]
+fn measurement_rejects_a_non_text_author() {
+    let temp = tempfile::tempdir().unwrap();
+    let steps = json!([
+        {"tool":"doc_create","args":{"from":"blank"}},
+        {"tool":"measure_distance","args":{"doc":1,"page":1,"points":[[0,0],[3,4]],"author":42}},
+        {"tool":"measure_list","args":{"doc":1,"page":1}},
+    ]);
+    std::fs::write(temp.path().join("measure.json"), steps.to_string()).unwrap();
+    let result = Command::new(crate::support::program())
+        .current_dir(temp.path())
+        .args(["run", "--script", "measure.json", "--report"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["steps"][1]["status"], "error");
+    assert_eq!(report["steps"][2]["status"], "skipped");
 }
 
 #[test]
