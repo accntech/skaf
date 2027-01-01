@@ -1,5 +1,6 @@
 use gpui::{prelude::*, *};
 use skaf_sheets_engine::SheetTable;
+use ui::surface::SurfaceExt as _;
 
 use super::{CellRange, GridFrame, GridPointer, Position};
 use crate::document::Target;
@@ -113,9 +114,7 @@ impl GridFrame {
                         .top(offset.y + grip.top())
                         .w(grip.size.width)
                         .h(grip.size.height)
-                        .border_1()
-                        .border_color(super::selection_accent(self.colors))
-                        .bg(white())
+                        .squircle_frame(px(1.5), white(), super::selection_accent(self.colors))
                         .block_mouse_except_scroll()
                         .cursor(CursorStyle::ResizeUpLeftDownRight)
                         .on_mouse_down(MouseButton::Left, move |event, w, cx| {

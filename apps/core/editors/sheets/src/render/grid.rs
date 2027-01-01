@@ -29,7 +29,7 @@ use skaf_sheets_engine::{
     FormulaReferenceKind, FormattedCell, HorizontalAlign, HyperlinkDestination, SheetLayout,
     TextOrientation, VerticalAlign, WorkbookSession,
 };
-use ui::{Colors, col};
+use ui::{Colors, col, surface::SurfaceExt as _};
 use unicode_segmentation::UnicodeSegmentation as _;
 use workbook_borders::{BorderStroke, WorkbookBorders};
 use tables::TableDrag;
@@ -2678,7 +2678,7 @@ impl GridFrame {
                             cx.stop_propagation();
                         })
                 })
-                .child(div().w(px(5.)).h(px(5.)).bg(accent))
+                .child(div().relative().size(px(5.)).squircle(px(1.), accent))
         });
         let fill_options = (!scroll.pointer.get().filling() && self.drag_cursor.is_none())
             .then_some(self.fill_options)
@@ -3222,7 +3222,7 @@ impl GridFrame {
                 .left(offset.x + bounds.left()).top(offset.y + bounds.top())
                 .w(bounds.size.width).h(bounds.size.height)
                 .when_some(selector, |el, selector| el.debug_selector(move || selector.clone())
-                    .border_1().border_color(color).bg(white()))
+                    .squircle_frame(px(1.5), white(), color))
                 .when_some(span, |el, span| el.block_mouse_except_scroll().cursor(cursor).on_mouse_down(MouseButton::Left, move |event, w, cx| {
                     let _ = editor.update(cx, |view, cx| {
                         let target = corner.map(|(_, start, opposite)| (start, opposite)).or_else(|| {
