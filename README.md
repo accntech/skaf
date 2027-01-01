@@ -91,8 +91,7 @@ Thank you to the teams and contributors behind these projects.
 - **[GPUI](https://github.com/zed-industries/gpui)**, developed by Zed Industries, powers Skaf’s native desktop interface.
 - **[gpui-component](https://github.com/longbridge/gpui-kit)** from Longbridge’s GPUI Kit provides reusable interface components, including Skaf’s text inputs.
 - **[Solar Icon Set](https://github.com/480-Design/Solar-Icon-Set)** by 480 Design and Damir Tuarshe provides icons for Skaf’s toolbars, panels and cursors under [CC BY 4.0](apps/core/assets/LICENSE-SOLAR).
-- **[ArtCraft Team](https://github.com/storytold)** and the [PdfCraft](https://github.com/storytold/pdfcraft) and [WordCraft](https://github.com/storytold/wordcraft) contributors created the code that Skaf adapted for its PDF and Docs engines. Skaf’s engines began with [PdfCraft 0.23.1](apps/core/engines/pdf/NOTICE.md) and [WordCraft 0.21.0](apps/core/engines/docs/NOTICE), respectively. Skaf also uses their [Craft libraries](https://github.com/storytold/craft-libs) for document formats, fonts and image codecs.
-- **[DeckCraft 0.21.0](https://github.com/storytold/deckcraft/releases/tag/v0.21.0)** provides the read-only rendering engine for Skaf Slides playback.
+- **[ArtCraft Team](https://github.com/storytold)** and the [PdfCraft](https://github.com/storytold/pdfcraft), [WordCraft](https://github.com/storytold/wordcraft) , [GridCraft](https://github.com/storytold/gridcraft) and [DeckCraft](https://github.com/storytold/deckcraft)  contributors created the code that Skaf adapted for its office engines. Skaf also uses their [Craft libraries](https://github.com/storytold/craft-libs) for document formats, fonts and image codecs
 
 ## License
 

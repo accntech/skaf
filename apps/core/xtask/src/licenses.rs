@@ -201,6 +201,13 @@ fn extra_notices(name: &str, directory: &Path) -> &'static [&'static str] {
     match name {
         "aws-lc-sys" => &["aws-lc/LICENSE", "aws-lc/third_party/fiat/LICENSE"],
         "craft-prc" => &["../../licenses/prc-rs/LICENSE.txt"],
+        "epaint_default_fonts" => &[
+            "fonts/Hack-Regular.txt",
+            "fonts/OFL.txt",
+            "fonts/UFL.txt",
+            "fonts/egui-icons.txt",
+            "fonts/emoji-icon-font-mit-license.txt",
+        ],
         // The local parser delegates predefined maps to official Hayro,
         // which has its own entry and asset license in the distribution.
         "hayro-cmap" if directory.ends_with("vendor/compat/cmap") => &[],
@@ -216,7 +223,18 @@ fn extra_notices(name: &str, directory: &Path) -> &'static [&'static str] {
 fn upstream_notices(repository: Option<&str>) -> &[&str] {
     match repository {
         Some("https://github.com/boa-dev/boa") => &["boa-MIT.txt"],
+        Some("https://github.com/emilk/egui/tree/main/crates/epaint_default_fonts") => {
+            &["epaint_default_fonts-MIT.txt"]
+        }
         Some("https://github.com/harfbuzz/harfrust") => &["harfrust-MIT.txt"],
+        Some("https://github.com/iShape-Rust/iKeySort") => &["i_key_sort-MIT.txt"],
+        Some("https://github.com/erweixin/RaTeX") => &[
+            "RaTeX-MIT.txt",
+            "RaTeX-THIRD_PARTY_NOTICES.txt",
+            "RaTeX-KaTeX-fonts-NOTICE.txt",
+            "RaTeX-SIL-OFL-1.1.txt",
+        ],
+        Some("https://github.com/pdeljanov/Symphonia") => &["Symphonia-MPL-2.0.txt"],
         Some("https://github.com/nicoburns/wuff") => &["wuff-MIT.txt"],
         Some("https://github.com/DioxusLabs/taffy") => &["taffy-MIT.txt"],
         Some("https://github.com/madsmtm/objc2") => &["objc2-MIT.txt", "objc2-LICENSE.md"],
@@ -617,6 +635,45 @@ mod tests {
             &["assets/LICENSE.txt"]
         );
         assert!(extra_notices("hayro-cmap", Path::new("/skaf/vendor/compat/cmap")).is_empty());
+    }
+
+    #[test]
+    fn collects_epaint_code_license_and_all_bundled_font_notices() -> Result<()> {
+        let archive = tempfile::tempdir()?;
+        let package = Package {
+            id: "epaint_default_fonts@0.37.0".into(),
+            name: "epaint_default_fonts".into(),
+            version: "0.37.0".into(),
+            source: Some("registry+https://github.com/rust-lang/crates.io-index".into()),
+            manifest_path: archive.path().join("Cargo.toml"),
+            license: Some("(MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0".into()),
+            license_file: None,
+            repository: Some(
+                "https://github.com/emilk/egui/tree/main/crates/epaint_default_fonts".into(),
+            ),
+        };
+        let supplements = Path::new(env!("CARGO_MANIFEST_DIR")).join("../licenses");
+        let files = package_files(
+            &package,
+            &HashMap::new(),
+            &supplements,
+            Path::new("Apache-2.0.txt"),
+            &mut HashMap::new(),
+        )?;
+        assert_eq!(files[0], supplements.join("epaint_default_fonts-MIT.txt"));
+        assert!(normalized_text(&files[0])?.contains("Emil Ernerfeldt"));
+        assert_eq!(
+            files[1..],
+            [
+                "fonts/Hack-Regular.txt",
+                "fonts/OFL.txt",
+                "fonts/UFL.txt",
+                "fonts/egui-icons.txt",
+                "fonts/emoji-icon-font-mit-license.txt",
+            ]
+            .map(|file| archive.path().join(file))
+        );
+        Ok(())
     }
 
     #[test]
