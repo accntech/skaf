@@ -110,6 +110,73 @@
       ],
       "tree": "b7529213399fbe753f2567234969346e34f7a129b581698aa3a39f3c14cd589a",
       "patch_sha256": "4365cd20fccb20d4239772ac01e3a0e77f701d40cd9efcf8e927fd7029c13e22"
+    },
+    {
+      "name": "lopdf",
+      "version": "0.48.0",
+      "source": "crates.io",
+      "sha256": "e32d92ba4102ffe82657c3a174078dac23c6ba3190357ff0dd4e8c10585a3328",
+      "include": [
+        ".cargo_vcs_info.json",
+        ".editorconfig",
+        ".gitattributes",
+        ".gitignore",
+        "CHANGELOG.md",
+        "Cargo.toml",
+        "LICENSE",
+        "README.md",
+        "examples",
+        "src",
+        "tests"
+      ],
+      "tree": "4278918ab0583946ee76f6ddec320fba366dab5c8bfe21f014073f80c442eec2",
+      "patch_sha256": "6380d9e2665bff39c05501386b827dca1f7ae978fdb256aeded30786f895017c"
+    },
+    {
+      "name": "vello_common",
+      "version": "0.0.8",
+      "source": "crates.io",
+      "sha256": "3361bff7f7d82c0c496b92048db83846691f0e844cc28dee92b1c824291b55ee",
+      "include": [
+        "CHANGELOG.md",
+        "Cargo.toml",
+        "LICENSE-APACHE",
+        "LICENSE-MIT",
+        "README.md",
+        "assets",
+        "src"
+      ],
+      "tree": "2db6fa23969a5aacd88096d7fb37bf5495a249dd970dab4c229517191fe520b3",
+      "patch_sha256": "5f9e9979f8672a8d4ff455029ee6f01a50130fc76ab348798f5cb46247399542"
+    },
+    {
+      "name": "vello_cpu",
+      "version": "0.0.8",
+      "source": "crates.io",
+      "sha256": "6d8ded630e8316bb94a55881256506d1f3b9947b5f66db8a7d32ca7ba02decd0",
+      "include": [
+        "CHANGELOG.md",
+        "Cargo.toml",
+        "LICENSE-APACHE",
+        "LICENSE-MIT",
+        "README.md",
+        "examples",
+        "src"
+      ],
+      "tree": "4419659333a6d187d2fc45afd8992a5ff5a46a16c297098abfdd1dd8431e374f",
+      "patch_sha256": "e30014265424c41bd042d8982d753f841e4f7510c22ce844867afb97f64199e9"
+    },
+    {
+      "name": "oxiarc-jpeg",
+      "version": "0.4.2",
+      "source": "crates.io",
+      "sha256": "ced146f375e36f693f120ad867f554b29ad826cf72b42a509c7d653de830a219",
+      "include": [
+        "Cargo.toml",
+        "src"
+      ],
+      "tree": "4398c51a0ec090bc5e2815ce4fb67eee2eda7bb352c8a984d9acb32cb294cee4",
+      "patch_sha256": "e5d3924f958c9b4613310e962fc07436ec65cb36a3ba7ef2ffe6fc21ab4e1cd1"
     }
   ],
   "watch": [

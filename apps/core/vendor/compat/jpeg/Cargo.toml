@@ -15,4 +15,4 @@ parallel = ["jpeg-remux/parallel"]
 [dependencies]
 jpeg-bands = { path = "bands" }
 jpeg-remux = { path = "remux" }
-oxiarc-jpeg = { path = "oxiarc-jpeg" }
+oxiarc-jpeg = "=0.4.2"

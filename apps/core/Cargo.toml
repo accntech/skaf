@@ -24,9 +24,10 @@ hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "90f476e
 hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
 hayro-cmap = { path = "vendor/compat/cmap" }
 hayro-postscript = { path = "vendor/compat/postscript" }
-lopdf = { path = "vendor/forks/lopdf" }
-vello_common = { path = "vendor/forks/vello_common" }
-vello_cpu = { path = "vendor/forks/vello_cpu" }
+lopdf = { path = "vendor/.prepared/lopdf" }
+vello_common = { path = "vendor/.prepared/vello_common" }
+vello_cpu = { path = "vendor/.prepared/vello_cpu" }
+oxiarc-jpeg = { path = "vendor/.prepared/oxiarc-jpeg" }
 # Keep DeckCraft and its PDF writer on the same Krilla cleanup fixes.
 krilla = { git = "https://github.com/storytold/craft-libs", rev = "c7f3ca30aba60683533097983e3a3a18eace6348", version = "=0.8.2" }
 

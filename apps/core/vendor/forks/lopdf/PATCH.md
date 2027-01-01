@@ -1,6 +1,8 @@
 # Local lopdf patch
 
-This directory follows the [lopdf 0.48.0 crates.io release](https://crates.io/crates/lopdf/0.48.0), upstream revision `554d6f2c0a68f39feae3b8fdc19d43bfbdbd07b1`.
+The desktop workspace uses the [lopdf 0.48.0 crates.io release](https://crates.io/crates/lopdf/0.48.0),
+upstream revision `554d6f2c0a68f39feae3b8fdc19d43bfbdbd07b1`, with
+[local changes](../../../patches/lopdf.patch) applied by `cargo xtask prepare`.
 
 - Object streams retain the shared parsing budget, bounded index, and validation of member byte ranges. Indirect lookups parse the requested member within its own budget instead of retaining parsed containers in a document-wide cache.
 - Eager object loading and its nested stream-length lookups share a bounded diagnostic log.

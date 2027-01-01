@@ -1,7 +1,8 @@
 # Local Vello CPU changes
 
-This directory is based on the crates.io release of `vello_cpu 0.2.0`.
-It is selected by the desktop workspace's Cargo patch and used with the
+The desktop workspace uses the crates.io release of `vello_cpu 0.0.8`
+with [local changes](../../../patches/vello_cpu.patch) applied by
+`cargo xtask prepare`. This override is used with the
 [Vello Common fork](../vello_common/PATCH.md).
 
 | File | Reason for the override |
