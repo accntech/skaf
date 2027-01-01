@@ -74,6 +74,9 @@ fn open_files_filters_sources_and_adds_only_selected_tabs(cx: &mut TestAppContex
     // This fresh session numbers the two independent, pathless documents 1 and 2.
     assert_eq!((first.0, second.0), (1, 2));
     click(&mut view, "combine-empty-open");
+    draw(&mut view);
+    assert!(view.debug_bounds("combine-open-files-dialog").is_some());
+    assert!(view.debug_bounds("combine-overlay-close-0").is_none());
     view.update(|_, cx| {
         let ws = editor.read(cx).combine.as_ref().unwrap();
         assert_eq!(ws.open_selection, [first, second].into());
@@ -140,6 +143,10 @@ fn open_files_filters_sources_and_adds_only_selected_tabs(cx: &mut TestAppContex
 fn combine_option_sections_toggle_independently_from_home(cx: &mut TestAppContext) {
     let (_, mut view) = empty_workspace(cx);
     click(&mut view, "combine-options-0");
+    draw(&mut view);
+    assert!(view.debug_bounds("combine-options-dialog").is_some());
+    assert!(view.debug_bounds("combine-overlay-close-0").is_some());
+    assert!(view.debug_bounds("combine-open-cancel").is_none());
     click(&mut view, "combine-section-output");
     draw(&mut view);
     assert!(view.debug_bounds("combine-reduce").is_none());
@@ -153,13 +160,27 @@ fn combine_option_sections_toggle_independently_from_home(cx: &mut TestAppContex
 }
 
 #[test]
-fn capture_combine_options() -> anyhow::Result<()> {
+fn capture_combine_dialogs() -> anyhow::Result<()> {
     let Some(dir) = std::env::var_os("SKAF_PDF_SCREENSHOTS") else {
         return Ok(());
     };
-    for (name, width, height, dark) in [
-        ("combine-options", 926., 880., false),
-        ("combine-options-compact", 390., 740., true),
+    for (name, overlay, width, height, dark) in [
+        ("combine-options", Overlay::Options, 926., 880., false),
+        (
+            "combine-options-compact",
+            Overlay::Options,
+            390.,
+            740.,
+            true,
+        ),
+        ("combine-open-files", Overlay::OpenFiles, 926., 880., false),
+        (
+            "combine-open-files-compact",
+            Overlay::OpenFiles,
+            390.,
+            740.,
+            true,
+        ),
     ] {
         let mut cx = gpui::HeadlessAppContext::with_platform(
             gpui_platform::current_text_system(),
@@ -179,7 +200,17 @@ fn capture_combine_options() -> anyhow::Result<()> {
             let view = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
             view.update(cx, |e, cx| {
                 e.dispatch(Command::Pick(Pick::Combine), w, cx);
-                e.show_combine_overlay(Overlay::Options, w, cx);
+                if overlay == Overlay::OpenFiles {
+                    let bytes = document::session().create_blank(300., 400., 1).unwrap();
+                    for name in ["First.pdf", "Second.pdf"] {
+                        e.workspace
+                            .primary
+                            .session
+                            .open_new(name, bytes.clone())
+                            .unwrap();
+                    }
+                }
+                e.show_combine_overlay(overlay, w, cx);
             });
             cx.new(|cx| Root::new(view, w, cx))
         })?;
@@ -289,7 +320,7 @@ fn overlays_trap_focus_restore_the_opener_and_obey_merge_lock(cx: &mut TestAppCo
         });
     }
     assert!(visited.len() > 1, "Tab must move between controls");
-    click(&mut view, "combine-overlay-close-0");
+    click(&mut view, "combine-open-cancel");
     view.update(|w, _| assert!(opener.is_focused(w)));
     click(&mut view, "combine-options-0");
     let card = view.debug_bounds("combine-options-done").unwrap();

@@ -1,6 +1,7 @@
 //! Combine overlay presentation. Workspace owns focus, selection and preview lifetime.
 use super::{Overlay, PreviewKey, Source, SourceStatus, Workspace, combine_button, combine_icon};
 use crate::{Colors, Editor, col, icon, motion, row};
+use ::ui::dialog;
 use gpui::{prelude::*, *};
 use gpui_component::FocusTrapElement as _;
 
@@ -21,10 +22,23 @@ impl Editor {
         let c = self.colors();
         let max_width = width - 24.;
         let content = match overlay {
-            Overlay::Sources => self.combine_sources_menu(ws, cx),
+            Overlay::Sources => div()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .max_h_full()
+                .squircle_frame(px(12.), c.bg, c.line)
+                .shadow_lg()
+                .overflow_hidden()
+                .child(self.combine_sources_menu(ws, cx))
+                .into_any_element(),
             Overlay::Options => self.combine_options_content(ws, max_width, c, window, cx),
             Overlay::OpenFiles => self.combine_open_files_content(ws, max_width, c, cx),
-            Overlay::Preview(key) => self.combine_preview_content(ws, key, c, cx),
+            Overlay::Preview(key) => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(self.combine_preview_content(ws, key, c, cx))
+                .into_any_element(),
         };
         let source_menu = overlay == Overlay::Sources;
         let progress = if source_menu {
@@ -62,22 +76,7 @@ impl Editor {
                     .when(matches!(overlay, Overlay::Preview(_)), |card| {
                         card.size_full().flex().items_center().justify_center()
                     })
-                    .child(
-                        div()
-                            .when(matches!(overlay, Overlay::Preview(_)), |card| {
-                                card.size_full().flex().items_center().justify_center()
-                            })
-                            .when(!matches!(overlay, Overlay::Preview(_)), |card| {
-                                card.on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                    cx.stop_propagation()
-                                })
-                                .max_h_full()
-                                .squircle_frame(px(12.), c.bg, c.line)
-                                .shadow_lg()
-                                .overflow_hidden()
-                            })
-                            .child(content),
-                    )
+                    .child(content)
                     .focus_trap("combine-options-focus", &ws.overlay_focus),
             )
     }
@@ -173,9 +172,26 @@ impl Editor {
         };
         let output = group("combine-section-output", "Output", output);
         let source_files = group("combine-section-sources", "Source files", source_files);
-        col()
+        dialog::card("combine-options-dialog", "Combine options", c)
             .w(px(440_f32.min(max_width)))
-            .child(overlay_heading("Combine options", cx))
+            .max_h_full()
+            .overflow_hidden()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                row()
+                    .flex_none()
+                    .px(dialog::PADDING)
+                    .py(px(8.))
+                    .gap_2()
+                    .child(dialog::title("Combine options").flex_1())
+                    .child(combine_icon(
+                        "combine-overlay-close",
+                        "Close panel",
+                        "x",
+                        cx,
+                        close,
+                    )),
+            )
             .child(::ui::smooth_scroll(
                 col()
                     .id("combine-option-fields")
@@ -188,7 +204,8 @@ impl Editor {
                     .child(source_files),
             ))
             .child(
-                overlay_footer(c)
+                dialog::footer(c, dialog::PADDING, true)
+                    .justify_end()
                     .child(combine_button("combine-options-done", "Done", "", cx, close).primary()),
             )
             .into_any_element()
@@ -204,9 +221,17 @@ impl Editor {
         let close = |editor: &mut Editor, w: &mut Window, cx: &mut Context<Editor>| {
             editor.dismiss_combine_overlay(w, cx);
         };
-        col()
+        dialog::card("combine-open-files-dialog", "Add open files", c)
             .w(px(470_f32.min(max_width)))
-            .child(overlay_heading("Add open files", cx))
+            .max_h_full()
+            .overflow_hidden()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                dialog::title("Add open files")
+                    .flex_none()
+                    .px(dialog::PADDING)
+                    .pt(dialog::PADDING),
+            )
             .child(::ui::smooth_scroll(
                 col()
                     .id("combine-open-documents")
@@ -248,7 +273,8 @@ impl Editor {
                     ),
             ))
             .child(
-                overlay_footer(c)
+                dialog::footer(c, dialog::PADDING, true)
+                    .justify_end()
                     .child(
                         div()
                             .min_w_0()
@@ -258,13 +284,7 @@ impl Editor {
                             .truncate()
                             .child(format!("{} selected", ws.open_selection.len())),
                     )
-                    .child(combine_button(
-                        "combine-open-cancel",
-                        "Cancel",
-                        "",
-                        cx,
-                        close,
-                    ))
+                    .child(combine_button("combine-open-cancel", "Cancel", "", cx, close).outline())
                     .child(
                         combine_button(
                             "combine-open-confirm",
@@ -330,7 +350,7 @@ impl Editor {
             .bg(c.bg)
             .rounded(px(10.))
             .overflow_hidden()
-            .child(overlay_heading(&source.name, cx))
+            .child(preview_heading(&source.name, cx))
             .child(
                 div()
                     .flex_1()
@@ -384,7 +404,7 @@ impl Editor {
     }
 }
 
-fn overlay_heading(title: &str, cx: &Context<Editor>) -> Div {
+fn preview_heading(title: &str, cx: &Context<Editor>) -> Div {
     row()
         .h(px(42.))
         .flex_none()
@@ -409,17 +429,6 @@ fn overlay_heading(title: &str, cx: &Context<Editor>) -> Div {
                 editor.dismiss_combine_overlay(w, cx);
             },
         ))
-}
-
-fn overlay_footer(c: Colors) -> Div {
-    row()
-        .h(px(52.))
-        .flex_none()
-        .justify_end()
-        .gap(px(8.))
-        .px(px(16.))
-        .relative()
-        .child(::ui::surface::footer(c.footer))
 }
 
 fn option_row(
