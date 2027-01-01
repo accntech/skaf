@@ -9,7 +9,7 @@ use skaf_slides_engine::{
 };
 use ui::{Colors, action_button, col, row};
 
-pub(crate) fn default_text_box(layout: &SlideLayout) -> ShapeBounds {
+pub fn default_text_box(layout: &SlideLayout) -> ShapeBounds {
     let size = layout.size;
     let width = size.width_emu / 2;
     let height = size.height_emu / 9;
@@ -38,7 +38,7 @@ pub(crate) fn default_text_box(layout: &SlideLayout) -> ShapeBounds {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum CanvasAction {
+pub enum CanvasAction {
     Select(u32),
     Edit(u32),
     Bounds(u32, ShapeBounds),
@@ -47,7 +47,7 @@ pub(crate) enum CanvasAction {
 type Action = Rc<dyn Fn(CanvasAction, &mut Window, &mut App)>;
 type InlineEditor = Option<(u32, Entity<TextareaState>)>;
 
-pub(crate) fn canvas(
+pub fn canvas(
     layout: &SlideLayout,
     selection: Option<u32>,
     width: f32,
@@ -87,7 +87,7 @@ pub(crate) fn canvas(
         })
 }
 
-pub(crate) fn thumbnail(layout: &SlideLayout, width: f32, height: f32, colors: Colors) -> Div {
+pub fn thumbnail(layout: &SlideLayout, width: f32, height: f32, colors: Colors) -> Div {
     let scale = fit_scale(layout, width, height);
     slide_surface(layout, scale, colors).children(
         layout

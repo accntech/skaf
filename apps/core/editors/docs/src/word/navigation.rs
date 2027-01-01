@@ -1218,7 +1218,6 @@ pub(super) fn page_controls<Editor: crate::Host>(
     cx: &Context<Editor>,
 ) -> crate::chrome::PageControls {
     let page = tab.viewport.view.page;
-    let digits = count.to_string().len().max(2);
     let step_from = tab
         .page_input
         .read(cx)
@@ -1226,47 +1225,39 @@ pub(super) fn page_controls<Editor: crate::Host>(
         .trim()
         .parse::<usize>()
         .unwrap_or(page + 1);
-    let jump = ::ui::NumberControl::new(&tab.page_input, format!("Page number, 1 to {count}"), "")
-        .step_enabled(step_from < count, step_from > 1)
-        .height(px(if floating { 26. } else { 21. }))
-        .configure(|input| {
-            input
-                .text_center()
-                .font_weight(FontWeight::MEDIUM)
-                .px(px(4.))
-        })
-        .digits_only()
-        .hide_step_buttons()
-        .on_first_press(cx.listener(|editor, _: &MouseDownEvent, w, cx| {
-            editor.dispatch(Command::GoToPage, w, cx);
-        }))
-        .on_step(cx.listener(move |editor, direction: &f64, w, cx| {
-            let Some(tab) = editor.word() else { return };
-            let current = tab
-                .page_input
-                .read(cx)
-                .value()
-                .trim()
-                .parse::<usize>()
-                .unwrap_or(tab.viewport.view.page + 1);
-            let next = current
-                .saturating_add_signed(*direction as isize)
-                .clamp(1, count.max(1));
-            editor.dispatch(Command::Word(Action::Page(next - 1)), w, cx);
-            if let Some(tab) = editor.word() {
-                tab.page_input.update(cx, |input, cx| {
-                    input.set_value(next.to_string(), w, cx);
-                    input.select_all(w, cx);
-                });
-            }
-        }))
-        .build()
-        .id("word-jump")
-        .debug_selector(|| "word-jump".into())
-        .w(px(14. + 8. * digits as f32 + 2. * ::ui::FIELD_GUTTER))
-        .mx(px(-2.))
-        .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
-        .tooltip(|_, cx| ::ui::tooltip("Go to page", cx));
+    let jump = desktop_shell::controls::page_number_field(
+        "word-jump",
+        &tab.page_input,
+        count,
+        floating,
+        |field| {
+            field
+                .step_enabled(step_from < count, step_from > 1)
+                .on_first_press(cx.listener(|editor, _: &MouseDownEvent, w, cx| {
+                    editor.dispatch(Command::GoToPage, w, cx);
+                }))
+                .on_step(cx.listener(move |editor, direction: &f64, w, cx| {
+                    let Some(tab) = editor.word() else { return };
+                    let current = tab
+                        .page_input
+                        .read(cx)
+                        .value()
+                        .trim()
+                        .parse::<usize>()
+                        .unwrap_or(tab.viewport.view.page + 1);
+                    let next = current
+                        .saturating_add_signed(*direction as isize)
+                        .clamp(1, count.max(1));
+                    editor.dispatch(Command::Word(Action::Page(next - 1)), w, cx);
+                    if let Some(tab) = editor.word() {
+                        tab.page_input.update(cx, |input, cx| {
+                            input.set_value(next.to_string(), w, cx);
+                            input.select_all(w, cx);
+                        });
+                    }
+                }))
+        },
+    );
     let preview = tab.showing_autofill_preview();
     let details = (!preview && !floating).then(|| {
         let rev = tab.session.rev();

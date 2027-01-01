@@ -3,7 +3,7 @@ use super::*;
 enum Opened {
     Pdf(Box<skaf_pdf_engine::PreparedDocument>),
     Word(skaf_docs::WordOpen),
-    Office(Box<skaf_office_ui::PreparedOffice>),
+    Office(Box<skaf_sheets::PreparedOffice>),
 }
 
 impl Editor {
@@ -99,9 +99,9 @@ impl Editor {
             let source = path.clone();
             self.files.phase = OpenPhase::Reading { requested, path };
             let job = cx.background_spawn(async move {
-                if skaf_office_ui::supports(&source) {
+                if skaf_sheets::supports(&source) {
                     std::fs::metadata(&source).map_err(FileOpenError::Read)?;
-                    return skaf_office_ui::PreparedOffice::open(source)
+                    return skaf_sheets::PreparedOffice::open(source)
                         .map(|office| Opened::Office(Box::new(office)))
                         .map_err(FileOpenError::Office);
                 }

@@ -1,5 +1,5 @@
 use super::*;
-use skaf_office_ui::{OfficeView, SheetTool};
+use skaf_sheets::{OfficeView, SheetTool};
 
 fn query_matches(query: &str, label: &str, aliases: &str) -> bool {
     let terms = format!("{} {aliases}", label.to_lowercase());

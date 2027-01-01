@@ -2,7 +2,6 @@
 use super::*;
 use ::ui::surface::SurfaceExt as _;
 use ::ui::{NumberControl, action_button};
-use gpui_component::popover::Popover;
 use serde_json::json;
 use skaf_docs::{DropCapState, doc::resolve::MAX_DROP_CAP_DISTANCE, drop_cap_state};
 
@@ -369,40 +368,19 @@ trait WordDropCapLocal: crate::Host {
                     .child(current.clone()),
             )
             .child(::ui::icon("chevron-down", 13.).flex_none());
-        Popover::new("word-drop-cap-font-picker")
-            .anchor(gpui::Anchor::TopRight)
-            .trigger(trigger)
-            .appearance(false)
-            .open(form.picker.is_some())
-            .on_open_change(cx.listener(move |editor, open: &bool, w, cx| {
-                let Some(form) = editor.drop_cap_form() else {
-                    return;
-                };
-                if *open {
-                    let picker = fonts::new_picker(current.clone(), true, w, cx);
-                    picker.focus_handle(cx).focus(w, cx);
-                    cx.subscribe_in(&picker, w, |editor, list, name: &SharedString, w, cx| {
-                        if let Some(form) = editor.drop_cap_form()
-                            && form.picker.as_ref() == Some(list)
-                        {
-                            form.picker = None;
-                            editor.apply_drop_cap_font(name.as_str(), w, cx);
-                            w.focus(editor.focus(), cx);
-                            cx.notify();
-                        }
-                    })
-                    .detach();
-                    form.picker = Some(picker);
-                } else {
-                    form.picker = None;
-                }
-                cx.notify();
-            }))
-            .when_some(form.picker.as_ref(), |popup, picker| {
-                popup
-                    .track_focus(&picker.focus_handle(cx))
-                    .child(fonts::panel(picker, None, cx))
-            })
+        fonts::panel_picker(
+            fonts::picker_popover(
+                "word-drop-cap-font-picker",
+                trigger,
+                form.picker.as_ref(),
+                cx,
+            ),
+            Self::drop_cap_form,
+            |form| &mut form.picker,
+            move |_, _| current.clone(),
+            |editor, name, w, cx| editor.apply_drop_cap_font(name.as_str(), w, cx),
+            cx,
+        )
     }
 
     fn drop_cap_form(&mut self) -> Option<&mut Form> {

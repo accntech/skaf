@@ -44,7 +44,45 @@ trait WordFontsExt: crate::Host {
 }
 impl<T: crate::Host> WordFontsExt for T {}
 
-pub(super) use desktop_shell::controls::font_family::{panel, popover as picker_popover};
+pub(super) use desktop_shell::controls::font_family::popover as picker_popover;
+
+pub(super) fn panel_picker<Editor: crate::Host, Form: 'static>(
+    popup: Popover,
+    form: fn(&mut Editor) -> Option<&mut Form>,
+    picker_slot: fn(&mut Form) -> &mut Option<Picker>,
+    current: impl Fn(&Form, &App) -> String + 'static,
+    select: impl Fn(&mut Editor, &SharedString, &mut Window, &mut Context<Editor>) + 'static,
+    cx: &Context<Editor>,
+) -> Popover {
+    let select = std::rc::Rc::new(select);
+    popup.on_open_change(cx.listener(move |editor, open: &bool, w, cx| {
+        let Some(state) = form(editor) else { return };
+        if *open {
+            let picker = new_picker(current(state, cx), true, w, cx);
+            picker.focus_handle(cx).focus(w, cx);
+            let select = select.clone();
+            cx.subscribe_in(
+                &picker,
+                w,
+                move |editor, list, name: &SharedString, w, cx| {
+                    if let Some(slot) = form(editor).map(picker_slot)
+                        && slot.as_ref() == Some(list)
+                    {
+                        *slot = None;
+                        select(editor, name, w, cx);
+                        w.focus(editor.focus(), cx);
+                        cx.notify();
+                    }
+                },
+            )
+            .detach();
+            *picker_slot(state) = Some(picker);
+        } else {
+            *picker_slot(state) = None;
+        }
+        cx.notify();
+    }))
+}
 
 // The toolbar and inspector can both be visible. Only the opener owns the popup.
 pub(super) fn picker_for<'a>(tab: &'a WordTab, panel: bool, cx: &App) -> Option<&'a Picker> {

@@ -35,7 +35,7 @@ impl FileTypes {
             Self::Images => ("Supported images", IMAGE_EXTENSIONS.to_vec()),
             Self::Documents => (
                 "Supported files",
-                ["pdf", skaf_office_ui::RECOVERY_EXTENSION]
+                ["pdf", skaf_sheets::RECOVERY_EXTENSION]
                     .into_iter()
                     .chain(CONVERTIBLE)
                     .chain(OFFICE_EXTENSIONS.iter().copied())

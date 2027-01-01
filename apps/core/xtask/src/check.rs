@@ -5,6 +5,8 @@ use std::process::Command;
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 
+const SHELL_PATH: &str = "editors/shell";
+
 pub(super) fn run(root: &Path, full: bool, offline: bool) -> Result<()> {
     super::patches::prepare(root, offline, false)?;
     let mut metadata = cargo(
@@ -27,8 +29,8 @@ pub(super) fn run(root: &Path, full: bool, offline: bool) -> Result<()> {
         ("desktop-shell", Boundary::SharedUi),
         ("skaf-docs-ui", Boundary::DocsUi),
         ("skaf-docs", Boundary::Headless),
-        ("skaf-sheets", Boundary::Headless),
-        ("skaf-slides", Boundary::Headless),
+        ("skaf-sheets-engine", Boundary::Headless),
+        ("skaf-slides-engine", Boundary::Headless),
     ] {
         metadata.check(root, name, boundary)?;
     }
@@ -165,8 +167,8 @@ fn rank(name: &str) -> Result<u8> {
         "docbin" | "odf" | "rtf" => 6,
         "formats" | "export" => 7,
         "skaf-docs-engine" | "skaf-sheets-engine" | "skaf-slides-engine" => 8,
-        "skaf-docs" | "skaf-office-ui" | "skaf-sheets" | "skaf-slides" => 9,
-        "create" | "skaf-docs-ui" => 10,
+        "skaf-docs" | "skaf-slides" => 9,
+        "create" | "skaf-docs-ui" | "skaf-sheets" => 10,
         "skaf-pdf-engine" => 11,
         "desktop-control" => 12,
         "skaf-mcp" | "skaf-pdf" => 13,
@@ -213,11 +215,9 @@ impl Metadata {
         let editors = root.join("editors");
         let engines = root.join("engines");
         let crates = root.join("crates");
-        let shell = crates.join("desktop-shell");
+        let shell = root.join(SHELL_PATH);
         let shared_ui = crates.join("ui");
-        let is_desktop = |path: &Path| {
-            path.starts_with(&shell) || path.starts_with(&shared_ui) || path.starts_with(&editors)
-        };
+        let is_desktop = |path: &Path| path.starts_with(&shared_ui) || path.starts_with(&editors);
         for package in &self.packages {
             for dependency in package
                 .dependencies
@@ -241,7 +241,9 @@ impl Metadata {
                     || package.manifest_path.starts_with(&shared_ui)
                 {
                     !path.starts_with(&app) && !is_desktop(path) && !path.starts_with(&engines)
-                } else if package.manifest_path.starts_with(&crates) {
+                } else if package.manifest_path.starts_with(&crates)
+                    || package.manifest_path.starts_with(&shell)
+                {
                     !path.starts_with(&app)
                         && !path.starts_with(&editors)
                         && (is_desktop(&package.manifest_path) || !is_desktop(path))
@@ -355,9 +357,10 @@ mod tests {
             ("crates/create", "editors/pdf", None, false),
             ("crates/create", "editors/pdf", Some("dev"), true),
             ("crates/create", "engines/pdf", None, false),
-            ("crates/create", "crates/desktop-shell", None, false),
-            ("crates/desktop-shell", "crates/ui", None, true),
-            ("crates/ui", "crates/desktop-shell", None, false),
+            ("crates/create", SHELL_PATH, None, false),
+            (SHELL_PATH, "crates/ui", None, true),
+            (SHELL_PATH, "editors/sheets", None, false),
+            ("crates/ui", SHELL_PATH, None, false),
             ("crates/automation", "engines/pdf", None, false),
             ("engines/docs", "engines/pdf", Some("build"), false),
             ("engines/pdf", "crates/create", None, true),
@@ -397,7 +400,7 @@ mod tests {
             ("skaf-pdf-engine", "engines/pdf"),
         ] {
             let metadata: Metadata = serde_json::from_value(json!({"packages": [
-                {"name": "skaf-docs-ui", "manifest_path": root.join("editors/docs-ui/Cargo.toml"),
+                {"name": "skaf-docs-ui", "manifest_path": root.join("editors/docs/Cargo.toml"),
                  "dependencies": [{"name":"helper", "path":helper}]},
                 {"name": "helper", "manifest_path": helper.join("Cargo.toml"),
                  "dependencies": [{"name":target, "kind":"build", "path":root.join(path)}]}
@@ -440,7 +443,7 @@ mod tests {
             package("skaf-docs", &root.path().join("crates/docs-controller"), vec![
                 dependency("helper", "normal", Some(helper)),
             ]),
-            package("skaf-sheets", &root.path().join("editors/sheets"), vec![
+            package("skaf-sheets-engine", &root.path().join("engines/sheets"), vec![
                 dependency("gpui", "dev", None),
             ]),
         ]}))?;
@@ -456,7 +459,7 @@ mod tests {
                 .to_string()
                 .contains("skaf-docs -> helper -> gpui-component")
         );
-        metadata.check(root.path(), "skaf-sheets", Boundary::Headless)?;
+        metadata.check(root.path(), "skaf-sheets-engine", Boundary::Headless)?;
         Ok(())
     }
 }

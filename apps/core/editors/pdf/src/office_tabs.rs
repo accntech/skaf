@@ -1,6 +1,6 @@
 //! Workbooks and presentations share the document window and retain separate edit sessions.
 use super::*;
-use skaf_office_ui::{OfficeCommand, OfficeView, PreparedOffice};
+use skaf_sheets::{OfficeCommand, OfficeView, PreparedOffice};
 use std::path::Path;
 
 pub(super) struct OfficeTab {

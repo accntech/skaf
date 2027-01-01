@@ -1,7 +1,6 @@
 use super::*;
 use ::ui::surface::SurfaceExt as _;
 use ::ui::{NumberControl, action_button, field, input_height};
-use gpui_component::popover::Popover;
 use serde_json::json;
 use skaf_docs::doc::props::Rgb;
 use skaf_docs::{
@@ -627,42 +626,24 @@ trait WordWatermarkLocal: crate::Host {
             c,
         )
         .expanded(form.picker.is_some());
-        Popover::new("word-watermark-font-picker")
-            .anchor(gpui::Anchor::TopRight)
-            .trigger(trigger)
-            .appearance(false)
-            .open(form.picker.is_some())
-            .on_open_change(cx.listener(|editor, open: &bool, w, cx| {
-                let Some(form) = editor.watermark_form() else {
-                    return;
-                };
-                if *open {
-                    let current = form.font.read(cx).value().to_string();
-                    let picker = fonts::new_picker(current, true, w, cx);
-                    picker.focus_handle(cx).focus(w, cx);
-                    cx.subscribe_in(&picker, w, |editor, list, name: &SharedString, w, cx| {
-                        if let Some(form) = editor.watermark_form()
-                            && form.picker.as_ref() == Some(list)
-                        {
-                            form.picker = None;
-                            form.font
-                                .update(cx, |field, cx| field.set_value(name.clone(), w, cx));
-                            w.focus(editor.focus(), cx);
-                            cx.notify();
-                        }
-                    })
-                    .detach();
-                    form.picker = Some(picker);
-                } else {
-                    form.picker = None;
+        fonts::panel_picker(
+            fonts::picker_popover(
+                "word-watermark-font-picker",
+                trigger,
+                form.picker.as_ref(),
+                cx,
+            ),
+            Self::watermark_form,
+            |form| &mut form.picker,
+            |form, cx| form.font.read(cx).value().to_string(),
+            |editor, name, w, cx| {
+                if let Some(form) = editor.watermark_form() {
+                    form.font
+                        .update(cx, |field, cx| field.set_value(name.clone(), w, cx));
                 }
-                cx.notify();
-            }))
-            .when_some(form.picker.as_ref(), |popup, picker| {
-                popup
-                    .track_focus(&picker.focus_handle(cx))
-                    .child(fonts::panel(picker, None, cx))
-            })
+            },
+            cx,
+        )
     }
 
     fn watermark_form(&mut self) -> Option<&mut Form> {

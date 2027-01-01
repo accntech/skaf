@@ -498,34 +498,19 @@ fn palette_body(palette: PaletteSnapshot, c: Colors, cx: &App) -> Div {
     .child(div().h(px(1.)).bg(c.line).mt(px(4.)))
     .when(font, |body| {
         let editor = panel.target.editor.clone();
-        let toggle = move |cx: &mut App| {
-            let _ = editor.update(cx, |view, cx| {
-                view.sheets.color_picker.contrast = !view.sheets.color_picker.contrast;
-                cx.notify();
-            });
-        };
-        let keyboard_toggle = toggle.clone();
         body.child(
-            ui::control("sheets-color-contrast", "High contrast only", c)
-                .debug_selector(|| "sheets-color-contrast".into())
-                .role(Role::CheckBox)
-                .aria_toggled(contrast.into())
-                .without_pressed_fill()
-                .on_click(move |_, _, cx| toggle(cx))
-                .on_key_down(move |event, w, cx| {
-                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                        keyboard_toggle(cx);
-                        w.prevent_default();
-                        cx.stop_propagation();
-                    }
-                })
-                .w_full()
-                .h(px(27.))
-                .px(px(3.))
-                .gap(px(8.))
-                .justify_start()
-                .child(ui::inspector::toggle_mark(contrast, c))
-                .child("High contrast only"),
+            ui::Checkbox::new(
+                "sheets-color-contrast",
+                "High contrast only",
+                contrast,
+                move |checked, _, cx| {
+                    let _ = editor.update(cx, |view, cx| {
+                        view.sheets.color_picker.contrast = *checked;
+                        cx.notify();
+                    });
+                },
+            )
+            .compact(c),
         )
     })
     .child(more)

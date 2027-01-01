@@ -90,6 +90,7 @@ gpui-base = { version = "1.0.0", default-features = false }
 gpui_platform = { version = "0.3.0", features = ["runtime_shaders", "font-kit", "x11", "wayland"] }
 async-channel = "2"
 ui = { path = "crates/ui" }
+desktop-shell = { path = "editors/shell" }
 skaf-pdf = { path = "editors/pdf" }
 skaf-docs = { path = "crates/docs-controller" }
 office-formats = { path = "crates/office-formats" }

@@ -6,12 +6,11 @@ use gpui_base::actions::Cancel;
 use gpui_base::input::{InputAccessibility, InputEditorStyle};
 use gpui_component::{
     WindowExt as _,
-    checkbox::Checkbox,
     input::{Enter, InputEvent},
 };
 use skaf_sheets_engine::{SheetVisibility, WorkbookSession};
 use ui::color::{STANDARD_COLORS, palette_heading, parse_hex, theme_name};
-use ui::{Button, Colors, InputState, action_button, col, row};
+use ui::{Button, Checkbox, Colors, InputState, action_button, col, row};
 
 use super::{
     MAX_SHEET_TAB_WIDTH, MIN_ACTIVE_TAB_WIDTH, OfficeView, PopupMenu, PopupMenuItem,
@@ -492,14 +491,18 @@ fn tab_colors(
                 row()
                     .debug_selector(|| "worksheet-color-contrast".into())
                     .child(
-                        Checkbox::new("tab-color-high-contrast")
-                            .label("High Contrast Only")
-                            .checked(preference.get())
-                            .on_click(move |checked, w, cx| {
+                        Checkbox::new(
+                            "tab-color-high-contrast",
+                            "High Contrast Only",
+                            preference.get(),
+                            move |checked, w, cx| {
                                 cx.stop_propagation();
+                                w.prevent_default();
                                 preference.set(*checked);
                                 w.refresh();
-                            }),
+                            },
+                        )
+                        .text_sm(),
                     )
             })
             .accessibility_label("High Contrast Only")

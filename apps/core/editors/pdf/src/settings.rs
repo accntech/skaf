@@ -136,7 +136,7 @@ impl Editor {
 
     pub(crate) fn start_recovery(&mut self, cx: &mut Context<Self>) {
         let minutes = self.prefs.recovery_minutes;
-        skaf_office_ui::configure_recovery(minutes, Recovery::configured_folder(), cx);
+        skaf_sheets::configure_recovery(minutes, Recovery::configured_folder(), cx);
         if minutes == 0 {
             self.recovery = Recovery::default();
             return;

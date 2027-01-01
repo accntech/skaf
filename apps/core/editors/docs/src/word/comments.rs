@@ -1,9 +1,10 @@
 //! Comment cards attached to ranges on the document canvas.
 use super::*;
 use crate::comments::{AnchorCache, Anchors, Key};
+use desktop_shell::comment_card;
 use gpui_base::{POPUP_PRIORITY, Placement, Positioner, Presence, Transition};
 use gpui_component::{
-    input::{InputEvent, Textarea, TextareaState},
+    input::{InputEvent, TextareaState},
     menu::{DropdownMenu as _, PopupMenuItem},
 };
 use serde_json::json;
@@ -638,31 +639,27 @@ fn render_note<Editor: crate::Host>(
                     }),
             )
     });
-    let header = row()
-        .gap_2()
-        .child(avatar(comment, px(25.), colors))
-        .child(author(comment).flex_1())
-        .child(
-            div()
-                .text_xs()
-                .text_color(colors.muted)
-                .child(format!("p. {}", key.page + 1)),
-        )
-        .when(!read_only && !card.is_editing(), |header| {
-            header.child(
-                ::ui::action_button(
-                    ("word-comment-preview-edit", key.thread as usize),
-                    "Edit comment",
-                    cx.listener(move |editor, _, w, cx| begin_edit(editor, doc, key, w, cx)),
-                )
-                .debug_selector(move || format!("word-comment-preview-edit-{}", key.thread))
-                .size(px(26.))
-                .child(icon("pen", 15.))
-                .tip("Edit comment")
-                .enabled(open && !has_draft),
+    let header = comment_card::heading(
+        &comment.author,
+        author(comment),
+        format!("p. {}", key.page + 1),
+        colors,
+    )
+    .when(!read_only && !card.is_editing(), |header| {
+        header.child(
+            ::ui::action_button(
+                ("word-comment-preview-edit", key.thread as usize),
+                "Edit comment",
+                cx.listener(move |editor, _, w, cx| begin_edit(editor, doc, key, w, cx)),
             )
-        })
-        .child(options);
+            .debug_selector(move || format!("word-comment-preview-edit-{}", key.thread))
+            .size(px(26.))
+            .child(icon("pen", 15.))
+            .tip("Edit comment")
+            .enabled(open && !has_draft),
+        )
+    })
+    .child(options);
     let mut surface = col()
         .id(("word-comment-preview", card.generation))
         .debug_selector(move || format!("word-comment-preview-{}", key.thread))
@@ -725,84 +722,41 @@ fn render_note<Editor: crate::Host>(
                 && discussion_root(document, **id) == key.thread
         });
         surface = surface.child(
-            col()
-                .id("word-comment-body")
-                .track_scroll(&card.messages_scroll)
-                .pl(px(33.))
-                .gap_2()
-                .min_h_0()
-                .overflow_y_scroll()
+            comment_card::messages("word-comment-body", &card.messages_scroll)
                 .child(message(comment, document, colors))
                 .children(replies.map(|(&id, reply)| {
-                    row()
-                        .id(("word-comment-preview-reply", id as usize))
-                        .debug_selector(move || format!("word-comment-preview-reply-{id}"))
-                        .flex_none()
-                        .gap_2()
-                        .border_t_1()
-                        .border_color(colors.line)
-                        .pt_2()
-                        .items_start()
-                        .child(avatar(reply, px(19.), colors))
-                        .child(
-                            col()
-                                .min_w_0()
-                                .flex_1()
-                                .child(author(reply))
-                                .child(message(reply, document, colors)),
-                        )
+                    comment_card::reply(
+                        &reply.author,
+                        author(reply),
+                        message(reply, document, colors),
+                        colors,
+                    )
+                    .id(("word-comment-preview-reply", id as usize))
+                    .debug_selector(move || format!("word-comment-preview-reply-{id}"))
                 })),
         );
     }
     if card.is_editing() || can_reply {
-        let label = if card.is_editing() {
-            "Edit comment"
-        } else {
-            "Reply"
-        };
-        let submit_label = if card.is_editing() { "Save" } else { "Reply" };
         let expanded = card.is_editing() || has_draft;
-        let line_height = px(20.);
-        let input_height = if expanded {
-            px(64.)
-        } else {
-            line_height + gpui_component::Size::default().input_py() * 2. + px(2.)
-        };
         surface = surface
             .child(
-                div()
+                comment_card::composer(&card.input, card.is_editing(), expanded, !open)
                     .id("word-comment-preview-input")
-                    .debug_selector(move || format!("word-comment-preview-input-{}", key.thread))
-                    .flex_none()
-                    .child(
-                        Textarea::new(&card.input)
-                            .aria_label(label)
-                            .line_height(line_height)
-                            .h(input_height)
-                            .disabled(!open),
-                    ),
+                    .debug_selector(move || format!("word-comment-preview-input-{}", key.thread)),
             )
             .child(
-                row()
-                    .gap_2()
-                    .justify_end()
-                    .flex_none()
+                comment_card::actions()
                     .when(card.is_editing(), |actions| {
-                        actions.child(
-                            ::ui::action_button(
-                                ("word-comment-preview-cancel", key.thread as usize),
-                                "Cancel",
-                                cx.listener(move |editor, _, w, cx| {
-                                    if let Some(card) = active_card(editor, doc, key) {
-                                        end_edit(card, w, cx);
-                                        cx.notify();
-                                    }
-                                }),
-                            )
-                            .labeled("", "Cancel")
-                            .h(px(27.))
-                            .enabled(open),
-                        )
+                        actions.child(comment_card::cancel(
+                            ("word-comment-preview-cancel", key.thread as usize),
+                            open,
+                            cx.listener(move |editor, _, w, cx| {
+                                if let Some(card) = active_card(editor, doc, key) {
+                                    end_edit(card, w, cx);
+                                    cx.notify();
+                                }
+                            }),
+                        ))
                     })
                     .when(!expanded, |actions| {
                         actions.child(
@@ -825,20 +779,17 @@ fn render_note<Editor: crate::Host>(
                     })
                     .when(expanded, |actions| {
                         actions.child(
-                            ::ui::action_button(
+                            comment_card::submit(
                                 ("word-comment-preview-submit", key.thread as usize),
-                                submit_label,
+                                card.is_editing(),
+                                open && has_draft,
                                 cx.listener(move |editor, _, w, cx| {
                                     submit(editor, doc, key, w, cx)
                                 }),
                             )
                             .debug_selector(move || {
                                 format!("word-comment-preview-submit-{}", key.thread)
-                            })
-                            .labeled("", submit_label)
-                            .h(px(27.))
-                            .primary()
-                            .enabled(open && has_draft),
+                            }),
                         )
                     }),
             );
@@ -873,49 +824,11 @@ fn author(comment: &Comment) -> Div {
     } else {
         &comment.author
     };
-    div()
-        .min_w_0()
-        .truncate()
-        .text_sm()
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(author.to_owned())
-}
-
-fn avatar(comment: &Comment, size: Pixels, colors: Colors) -> Div {
-    let initial = comment
-        .author
-        .trim()
-        .chars()
-        .next()
-        .map_or_else(|| "?".to_owned(), |ch| ch.to_uppercase().collect());
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(size)
-        .rounded_full()
-        .bg(colors.button_primary)
-        .text_color(colors.button_primary_fg)
-        .text_xs()
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(initial)
+    comment_card::author(author.to_owned())
 }
 
 fn message(comment: &Comment, document: &WordDocument, colors: Colors) -> Div {
     let text = document.plain_text(StoryRef::part(comment.part));
     let date = inspector::comment_date(&comment.date);
-    col()
-        .gap_1()
-        .flex_none()
-        .child(
-            div()
-                .text_sm()
-                .line_height(px(19.))
-                .whitespace_normal()
-                .child(text),
-        )
-        .when(!date.is_empty(), |message| {
-            message.child(div().text_xs().text_color(colors.muted).child(date))
-        })
+    comment_card::message(text, (!date.is_empty()).then_some(date), colors)
 }

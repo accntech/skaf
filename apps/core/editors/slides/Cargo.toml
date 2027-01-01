@@ -1,5 +1,6 @@
 [package]
 name = "skaf-slides"
+description = "Skaf Slides canvas and PowerPoint support"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,5 +11,11 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+gpui.workspace = true
+gpui-component.workspace = true
 office-formats.workspace = true
 skaf-slides-engine = { path = "../../engines/slides" }
+ui.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

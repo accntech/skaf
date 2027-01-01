@@ -174,7 +174,7 @@ fn common_tool_names_find_the_intended_command() {
 fn command_palette_runs_tools_for_the_active_editor(cx: &mut TestAppContext) {
     use crate::{FileFormat, commands::Command::Ask};
     use gpui::Modifiers;
-    use skaf_office_ui::{OfficeCommand, SheetTool};
+    use skaf_sheets::{OfficeCommand, SheetTool};
 
     cx.update(|cx| {
         ::ui::init(cx);

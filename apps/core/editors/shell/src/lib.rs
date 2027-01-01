@@ -22,6 +22,7 @@ pub mod startup;
 pub mod actions;
 pub mod alignment;
 pub mod autocorrect;
+pub mod comment_card;
 pub mod controls;
 pub mod cursor;
 pub mod handles;

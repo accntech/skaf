@@ -65,6 +65,29 @@ pub const DOCUMENT_STRIP_HEIGHT: f32 = 32.;
 pub const INSPECTOR_HEADER_HEIGHT: f32 = 53.;
 pub const PAGE_TOOLBAR_HEIGHT: f32 = 30.;
 
+pub fn page_number_field(
+    id: &'static str,
+    input: &Entity<InputState>,
+    count: usize,
+    floating: bool,
+    configure: impl FnOnce(ui::NumberControl) -> ui::NumberControl,
+) -> Stateful<Div> {
+    let digits = count.to_string().len().max(2);
+    let field = ui::NumberControl::new(input, format!("Page number, 1 to {count}"), "")
+        .height(px(if floating { 26. } else { 21. }))
+        .configure(|input| input.text_center().font_weight(FontWeight::MEDIUM).px(px(4.)))
+        .digits_only()
+        .hide_step_buttons();
+    configure(field)
+        .build()
+        .id(id)
+        .debug_selector(move || id.into())
+        .w(px(14. + 8. * digits as f32 + 2. * ui::FIELD_GUTTER))
+        .mx(px(-2.))
+        .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
+        .tooltip(|_, cx| ui::tooltip("Go to page", cx))
+}
+
 #[derive(Clone)]
 pub struct FindExcerpt {
     pub text: String,

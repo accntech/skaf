@@ -1,5 +1,6 @@
 [package]
 name = "skaf-sheets"
+description = "Skaf Sheets editor and shared Office workspace host"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,5 +11,22 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+anyhow = "1"
+confined-files = { version = "0.1.0", path = "../../crates/confined-files" }
+desktop-shell.workspace = true
+gpui.workspace = true
+gpui-base.workspace = true
+gpui-component.workspace = true
 office-formats.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 skaf-sheets-engine = { path = "../../engines/sheets" }
+skaf-slides = { path = "../slides" }
+skaf-slides-engine = { path = "../../engines/slides" }
+tempfile = "3"
+ui.workspace = true
+unicode-segmentation = "1"
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+gpui_platform = { workspace = true, features = ["test-support"] }

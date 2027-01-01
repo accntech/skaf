@@ -3,12 +3,11 @@ use std::{cell::Cell, rc::Rc};
 use gpui::{prelude::*, *};
 use gpui_base::actions::Confirm;
 use gpui_component::{
-    Disableable as _, IndexPath, Sizable as _, WindowExt as _,
-    checkbox::Checkbox,
+    IndexPath, Sizable as _, WindowExt as _,
     list::{List, ListDelegate, ListItem, ListState},
     select::{SearchableVec, Select, SelectEvent, SelectState},
 };
-use ui::{action_button, col};
+use ui::{Checkbox, action_button, col};
 
 use super::OfficeView;
 
@@ -218,14 +217,17 @@ impl OfficeView {
                             .self_start()
                             .debug_selector(|| "worksheet-move-copy-checkbox".into())
                             .child(
-                                Checkbox::new("worksheet-create-copy")
-                                    .label("Create a copy")
-                                    .checked(copy.get())
-                                    .disabled(!can_copy)
-                                    .on_change(move |checked, w, _| {
+                                Checkbox::new(
+                                    "worksheet-create-copy",
+                                    "Create a copy",
+                                    copy.get(),
+                                    move |checked, w, _| {
                                         toggle.set(*checked);
                                         w.refresh();
-                                    }),
+                                    },
+                                )
+                                .enabled(can_copy)
+                                .text_sm(),
                             ),
                     );
                 let primary =

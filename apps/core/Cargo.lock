@@ -10164,26 +10164,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "skaf-office-ui"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "confined-files",
- "desktop-shell",
- "gpui",
- "gpui-base",
- "gpui-component",
- "gpui_platform",
- "serde",
- "serde_json",
- "skaf-sheets-engine",
- "skaf-slides-engine",
- "tempfile",
- "ui",
- "unicode-segmentation",
-]
-
-[[package]]
 name = "skaf-pdf"
 version = "0.1.0"
 dependencies = [
@@ -10208,9 +10188,9 @@ dependencies = [
  "serde_json",
  "skaf-docs",
  "skaf-docs-ui",
- "skaf-office-ui",
  "skaf-pdf-engine",
  "skaf-search",
+ "skaf-sheets",
  "tempfile",
  "ui",
  "zeroize",
@@ -10267,8 +10247,22 @@ version = "0.1.0"
 name = "skaf-sheets"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "confined-files",
+ "desktop-shell",
+ "gpui",
+ "gpui-base",
+ "gpui-component",
+ "gpui_platform",
  "office-formats",
+ "serde",
+ "serde_json",
  "skaf-sheets-engine",
+ "skaf-slides",
+ "skaf-slides-engine",
+ "tempfile",
+ "ui",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -10293,8 +10287,11 @@ dependencies = [
 name = "skaf-slides"
 version = "0.1.0"
 dependencies = [
+ "gpui",
+ "gpui-component",
  "office-formats",
  "skaf-slides-engine",
+ "ui",
 ]
 
 [[package]]

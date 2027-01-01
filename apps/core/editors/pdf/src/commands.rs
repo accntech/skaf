@@ -45,7 +45,7 @@ pub enum Command {
     SwitchOffice(usize),
     SaveTabAs(OpenDocument),
     Word(word::Action),
-    Sheet(skaf_office_ui::SheetTool),
+    Sheet(skaf_sheets::SheetTool),
     Home,
     Recent(PathBuf),
     RemoveRecent(PathBuf),
@@ -241,7 +241,7 @@ impl Editor {
         #[cfg(test)]
         self.observe_command_effect(&cmd);
         if self.active_office().is_some() && self.dialog.is_none() {
-            use skaf_office_ui::OfficeCommand;
+            use skaf_sheets::OfficeCommand;
             let action = match cmd {
                 Undo => Some(OfficeCommand::History(false)),
                 Redo => Some(OfficeCommand::History(true)),

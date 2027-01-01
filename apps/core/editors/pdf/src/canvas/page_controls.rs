@@ -101,35 +101,26 @@ impl Editor {
 
     fn page_number_field(&self, floating: bool, cx: &Context<Self>) -> Stateful<Div> {
         let count = self.count();
-        let digits = count.to_string().len().max(2);
         let current = self.page_target(cx).unwrap_or_else(|| self.page());
-        ::ui::NumberControl::new(&self.page_input, format!("Page number, 1 to {count}"), "")
-            .invalid(self.page_target(cx).is_none())
-            .height(px(if floating { 26. } else { 21. }))
-            .configure(|input| {
-                input
-                    .text_center()
-                    .font_weight(FontWeight::MEDIUM)
-                    .px(px(4.))
-            })
-            .digits_only()
-            .hide_step_buttons()
-            .on_first_press(cx.listener(|editor, _, w, cx| {
-                editor.dispatch(Command::GoToPage, w, cx);
-            }))
-            .selectors("page-increase", "page-decrease")
-            .step_enabled(current + 1 < count, current > 0)
-            .on_step(cx.listener(move |editor, direction: &f64, w, cx| {
-                let next = current.saturating_add_signed(*direction as isize);
-                editor.dispatch(Command::ScrollToPage(next), w, cx);
-            }))
-            .build()
-            .id("jump")
-            .debug_selector(|| "jump".into())
-            .w(px(14. + 8. * digits as f32 + 2. * ::ui::FIELD_GUTTER))
-            .mx(px(-2.))
-            .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
-            .tooltip(|_, cx| ::ui::tooltip("Go to page", cx))
+        desktop_shell::controls::page_number_field(
+            "jump",
+            &self.page_input,
+            count,
+            floating,
+            |field| {
+                field
+                    .invalid(self.page_target(cx).is_none())
+                    .on_first_press(cx.listener(|editor, _, w, cx| {
+                        editor.dispatch(Command::GoToPage, w, cx);
+                    }))
+                    .selectors("page-increase", "page-decrease")
+                    .step_enabled(current + 1 < count, current > 0)
+                    .on_step(cx.listener(move |editor, direction: &f64, w, cx| {
+                        let next = current.saturating_add_signed(*direction as isize);
+                        editor.dispatch(Command::ScrollToPage(next), w, cx);
+                    }))
+            },
+        )
     }
 
     pub(crate) fn pdf_page_controls(&self, floating: bool, cx: &Context<Self>) -> PageControls {

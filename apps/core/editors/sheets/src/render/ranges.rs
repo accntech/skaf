@@ -2441,7 +2441,7 @@ mod tests {
                 assert_eq!(book.selected_range().unwrap().dimensions(), (2, 2));
                 assert_eq!(
                     book.value(Target::Cell(0, 1, 1)).unwrap().kind,
-                    crate::CellKind::Number
+                    crate::DraftCellKind::Number
                 );
                 assert_eq!(book.value(Target::Cell(0, 2, 2)).unwrap().text, "001");
                 book.sheets.grid.set_selection_end(None);

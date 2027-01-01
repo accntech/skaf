@@ -284,10 +284,10 @@ impl Editor {
                 editor.dispatch(Command::CloseTabs(vec![OpenDocument::Office(id)]), window, cx);
             }))
             .on_action(cx.listener(|editor, _: &Copy, window, cx| {
-                editor.office_command(skaf_office_ui::OfficeCommand::Copy, window, cx);
+                editor.office_command(skaf_sheets::OfficeCommand::Copy, window, cx);
             }))
             .on_action(cx.listener(|editor, _: &Paste, window, cx| {
-                editor.office_command(skaf_office_ui::OfficeCommand::Paste, window, cx);
+                editor.office_command(skaf_sheets::OfficeCommand::Paste, window, cx);
             }));
             bind!(root, SaveFile => Command::Save(false), SaveAs => Command::Save(true),
                 Find => Command::Search, ToggleFocusMode => Command::ToggleFocusMode,

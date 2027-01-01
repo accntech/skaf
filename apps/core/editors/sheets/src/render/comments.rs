@@ -1,12 +1,13 @@
 use std::time::Duration;
 
+use desktop_shell::comment_card;
 use gpui::{prelude::*, *};
 use gpui_component::{
-    input::{InputEvent, Textarea, TextareaState},
+    input::{InputEvent, TextareaState},
     menu::{DropdownMenu as _, PopupMenuItem},
 };
 use skaf_sheets_engine::{CellComment, CommentMessage};
-use ui::{Button, Colors, action_button, col, icon, row};
+use ui::{Button, Colors, action_button, col, icon};
 
 use super::grid::selection_accent;
 use crate::{
@@ -507,125 +508,78 @@ impl SheetCommentCard {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .child(
-                row()
-                    .gap_2()
-                    .child(avatar(root, px(25.), colors))
-                    .child(author(root).flex_1())
-                    .child(div().text_xs().text_color(colors.muted).child(address))
-                    .when(comment.can_edit() && !self.is_editing(), |header| {
-                        header.child(
-                            action_button("sheet-comment-edit", "Edit comment", move |_, w, cx| {
-                                let _ = edit.update(cx, |view, cx| view.edit_sheet_comment(w, cx));
-                            })
-                            .size(px(26.))
-                            .child(icon("pen", 15.))
-                            .tip("Edit comment")
-                            .enabled(!busy && !has_draft),
-                        )
-                    })
-                    .child(options),
+                comment_card::heading(
+                    root.author.as_deref().unwrap_or_default(),
+                    author(root),
+                    address,
+                    colors,
+                )
+                .when(comment.can_edit() && !self.is_editing(), |header| {
+                    header.child(
+                        action_button("sheet-comment-edit", "Edit comment", move |_, w, cx| {
+                            let _ = edit.update(cx, |view, cx| view.edit_sheet_comment(w, cx));
+                        })
+                        .size(px(26.))
+                        .child(icon("pen", 15.))
+                        .tip("Edit comment")
+                        .enabled(!busy && !has_draft),
+                    )
+                })
+                .child(options),
             )
             .when(comment.is_resolved(), |card| {
                 card.child(div().text_xs().text_color(colors.muted).child("Resolved"))
             });
         if !self.is_editing() {
             card = card.child(
-                col()
-                    .id("sheet-comment-messages")
+                comment_card::messages("sheet-comment-messages", &self.data.messages_scroll)
                     .debug_selector(|| "sheet-comment-messages".into())
-                    .track_scroll(&self.data.messages_scroll)
-                    .pl(px(33.))
-                    .gap_2()
-                    .min_h_0()
-                    .overflow_y_scroll()
                     .child(message(root, colors))
                     .children(comment.replies.iter().enumerate().map(|(index, reply)| {
-                        row()
-                            .id(("sheet-comment-reply", index))
-                            .debug_selector(move || format!("sheet-comment-reply-{index}"))
-                            .flex_none()
-                            .gap_2()
-                            .border_t_1()
-                            .border_color(colors.line)
-                            .pt_2()
-                            .items_start()
-                            .child(avatar(reply, px(19.), colors))
-                            .child(
-                                col()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .child(author(reply))
-                                    .child(message(reply, colors)),
-                            )
+                        comment_card::reply(
+                            reply.author.as_deref().unwrap_or_default(),
+                            author(reply),
+                            message(reply, colors),
+                            colors,
+                        )
+                        .id(("sheet-comment-reply", index))
+                        .debug_selector(move || format!("sheet-comment-reply-{index}"))
                     })),
             );
         }
         if self.is_editing() || can_reply {
-            let label = if self.is_editing() {
-                "Edit comment"
-            } else {
-                "Reply"
-            };
-            let submit_label = if self.is_editing() { "Save" } else { "Reply" };
-            let line_height = px(20.);
-            let input_height = if self.is_editing() || has_draft {
-                px(64.)
-            } else {
-                line_height + gpui_component::Size::default().input_py() * 2. + px(2.)
-            };
+            let expanded = self.is_editing() || has_draft;
             let submit = editor.clone();
             let cancel = editor.clone();
             card = card
                 .child(
-                    div()
+                    comment_card::composer(&self.data.input, self.is_editing(), expanded, busy)
                         .id("sheet-comment-input")
-                        .debug_selector(|| "sheet-comment-input".into())
-                        .flex_none()
-                        .child(
-                            Textarea::new(&self.data.input)
-                                .aria_label(label)
-                                .line_height(line_height)
-                                .h(input_height)
-                                .disabled(busy),
-                        ),
+                        .debug_selector(|| "sheet-comment-input".into()),
                 )
-                .when(self.is_editing() || has_draft, |card| {
+                .when(expanded, |card| {
                     card.child(
-                        row()
-                            .gap_2()
-                            .justify_end()
-                            .flex_none()
+                        comment_card::actions()
                             .when(self.is_editing(), |actions| {
-                                actions.child(
-                                    action_button(
-                                        "sheet-comment-cancel",
-                                        "Cancel",
-                                        move |_, w, cx| {
-                                            let _ = cancel.update(cx, |view, cx| {
-                                                view.end_sheet_comment_edit(w, cx)
-                                            });
-                                        },
-                                    )
-                                    .labeled("", "Cancel")
-                                    .h(px(27.))
-                                    .enabled(!busy),
-                                )
-                            })
-                            .child(
-                                action_button(
-                                    "sheet-comment-submit",
-                                    submit_label,
+                                actions.child(comment_card::cancel(
+                                    "sheet-comment-cancel",
+                                    !busy,
                                     move |_, w, cx| {
-                                        let _ = submit.update(cx, |view, cx| {
-                                            view.submit_sheet_comment(w, cx)
+                                        let _ = cancel.update(cx, |view, cx| {
+                                            view.end_sheet_comment_edit(w, cx)
                                         });
                                     },
-                                )
-                                .labeled("", submit_label)
-                                .h(px(27.))
-                                .primary()
-                                .enabled(!busy && has_draft),
-                            ),
+                                ))
+                            })
+                            .child(comment_card::submit(
+                                "sheet-comment-submit",
+                                self.is_editing(),
+                                !busy && has_draft,
+                                move |_, w, cx| {
+                                    let _ = submit
+                                        .update(cx, |view, cx| view.submit_sheet_comment(w, cx));
+                                },
+                            )),
                     )
                 });
         }
@@ -634,37 +588,13 @@ impl SheetCommentCard {
 }
 
 fn author(message: &CommentMessage) -> Div {
-    div()
-        .min_w_0()
-        .truncate()
-        .text_sm()
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(
-            message
-                .author
-                .clone()
-                .unwrap_or_else(|| "Unknown author".into()),
-        )
-}
-
-fn avatar(message: &CommentMessage, size: Pixels, colors: Colors) -> Div {
-    let initial = message
-        .author
-        .as_deref()
-        .and_then(|name| name.trim().chars().next())
-        .map_or_else(|| "?".to_owned(), |ch| ch.to_uppercase().collect());
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(size)
-        .rounded_full()
-        .bg(colors.button_primary)
-        .text_color(colors.button_primary_fg)
-        .text_xs()
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(initial)
+    comment_card::author(
+        message
+            .author
+            .as_deref()
+            .unwrap_or("Unknown author")
+            .to_owned(),
+    )
 }
 
 fn message(message: &CommentMessage, colors: Colors) -> Div {
@@ -673,29 +603,19 @@ fn message(message: &CommentMessage, colors: Colors) -> Div {
     } else {
         message.text.clone()
     };
-    col()
-        .gap_1()
-        .flex_none()
-        .child(
-            div()
-                .text_sm()
-                .line_height(px(19.))
-                .whitespace_normal()
-                .child(body),
+    let date = message.timestamp.map(|timestamp| {
+        let hour = timestamp.hour() % 12;
+        let period = if timestamp.hour() < 12 { "AM" } else { "PM" };
+        format!(
+            "{} {}, {}, {}:{:02} {period} UTC",
+            timestamp.month(),
+            timestamp.day(),
+            timestamp.year(),
+            if hour == 0 { 12 } else { hour },
+            timestamp.minute()
         )
-        .when_some(message.timestamp, |message, timestamp| {
-            let hour = timestamp.hour() % 12;
-            let period = if timestamp.hour() < 12 { "AM" } else { "PM" };
-            let date = format!(
-                "{} {}, {}, {}:{:02} {period} UTC",
-                timestamp.month(),
-                timestamp.day(),
-                timestamp.year(),
-                if hour == 0 { 12 } else { hour },
-                timestamp.minute()
-            );
-            message.child(div().text_xs().text_color(colors.muted).child(date))
-        })
+    });
+    comment_card::message(body, date, colors)
 }
 
 #[cfg(test)]

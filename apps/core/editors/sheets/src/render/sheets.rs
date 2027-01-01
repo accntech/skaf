@@ -2430,7 +2430,6 @@ impl OfficeView {
                                     .and_then(|b| b.sheet_tab_color(index))
                                     .map(rgb);
                                 let show_right_divider = !active && !next_active;
-                                let press_bg = c.controls.pressed;
                                 let dragging = self.sheets.tab_drag.is_dragging(index);
                                 let tab_id = ElementId::NamedInteger("worksheet-tab".into(), index as u64);
                                 let menu = self.sheet_tab_menu(index, c, cx);
@@ -2441,9 +2440,7 @@ impl OfficeView {
                                     .flex()
                                     .items_stretch()
                                     .when(!active, |slot| {
-                                        slot.border_t_1()
-                                            .border_color(c.line)
-                                            .active(move |s| s.bg(press_bg))
+                                        slot.border_t_1().border_color(c.line)
                                     })
                                     .when(active && tab_color.is_none(), |slot| slot.pb(px(3.)))
                                     .child(if let Some(rename) = self.sheets.rename.as_ref().filter(|rename| rename.sheet == index) {
