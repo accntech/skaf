@@ -3036,11 +3036,12 @@ impl GridFrame {
                                 };
                                 let mut needs_frame = false;
                                 for &(rect, visible, color, started) in &reference_borders {
-                                    if let Some(started) = started.filter(|_| animate) {
+                                    if let Some(started) = started {
                                         let tint = Bounds::new(cell_origin + visible.origin, visible.size);
                                         window.paint_quad(gpui::fill(tint, color.opacity(RANGE_TINT_OPACITY)));
                                         let outline = Bounds::new(cell_origin + rect.origin, rect.size);
-                                        needs_frame |= paint_marching_outline(outline, phase(started), color, window);
+                                        let phase = if animate { phase(started) } else { 0. };
+                                        needs_frame |= paint_marching_outline(outline, phase, color, window) && animate;
                                     } else {
                                         paint_selection_overlay(cell_origin, Some(visible), true, true, None, color, window);
                                     }

@@ -544,7 +544,7 @@ fn worksheet_mouse_gestures_apply_through_the_grid() -> anyhow::Result<()> {
     frame(&mut app, "Pick reference A1")?;
     if output.is_some() {
         app.advance_clock(Duration::from_millis(400));
-        frame(&mut app, "A1 stays solid after release")?;
+        frame(&mut app, "A1 continues to animate after release")?;
     }
     let a2 = view.debug_bounds("sheet-cell-A2").unwrap();
     let a3 = view.debug_bounds("sheet-cell-A3").unwrap();
@@ -678,6 +678,57 @@ fn worksheet_mouse_gestures_apply_through_the_grid() -> anyhow::Result<()> {
     )?;
     app.update(|cx| {
         assert_eq!(editor.read(cx).input.read(cx).value().as_str(), "=SUM(B:D)");
+    });
+
+    view.update(|w, cx| {
+        editor.update(cx, |view, cx| {
+            view.input.update(cx, |input, cx| {
+                input.set_value("=", w, cx);
+                input.set_cursor_position(Position::new(0, 1), w, cx);
+            });
+        })
+    });
+    let mut show_pick = |app: &mut HeadlessAppContext, label: &str, frames| {
+        for _ in 0..if output.is_some() { frames } else { 1 } {
+            frame(app, label)?;
+        }
+        Ok::<_, anyhow::Error>(())
+    };
+    show_pick(&mut app, "Start a new formula", 24)?;
+    view.simulate_click(a1.center(), modifiers);
+    show_pick(&mut app, "A1 animates after the click", 36)?;
+    view.update(|w, cx| {
+        let book = editor.read(cx);
+        assert_eq!(book.input.read(cx).value().as_str(), "=A1");
+        let overlays = book.reference_overlays(0, w, cx);
+        assert_eq!(overlays.len(), 1);
+        assert!(overlays[0].animation_started.is_some());
+    });
+    view.simulate_input("+");
+    show_pick(&mut app, "Typing + makes A1 solid", 36)?;
+    view.update(|w, cx| {
+        let book = editor.read(cx);
+        assert_eq!(book.input.read(cx).value().as_str(), "=A1+");
+        let overlays = book.reference_overlays(0, w, cx);
+        assert_eq!(overlays.len(), 1);
+        assert!(overlays[0].animation_started.is_none());
+    });
+    view.simulate_click(d2.center(), modifiers);
+    show_pick(&mut app, "D2 animates and A1 stays solid", 49)?;
+    view.update(|w, cx| {
+        let book = editor.read(cx);
+        assert_eq!(book.input.read(cx).value().as_str(), "=A1+D2");
+        let overlays = book.reference_overlays(0, w, cx);
+        assert_eq!(overlays.len(), 2);
+        assert_eq!(overlays[0].color_index, 0);
+        assert!(overlays[0].animation_started.is_none());
+        assert_eq!(overlays[1].color_index, 1);
+        assert!(overlays[1].animation_started.is_some());
+    });
+    view.simulate_keystrokes("enter");
+    show_pick(&mut app, "Enter removes the reference outlines", 26)?;
+    view.update(|w, cx| {
+        assert!(editor.read(cx).reference_overlays(0, w, cx).is_empty());
     });
     Ok(())
 }

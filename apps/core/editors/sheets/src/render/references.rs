@@ -171,6 +171,7 @@ struct PickedReference {
     span: Range<usize>,
     text: String,
     kind: FormulaReferenceKind,
+    animation_started: Option<Instant>,
 }
 
 impl PickedReference {
@@ -217,7 +218,14 @@ impl OfficeView {
         cx: &mut Context<Self>,
     ) {
         if self.editing_formula(w, cx) {
-            let text = self.input.read(cx).value();
+            let input = self.input.read(cx);
+            let text = input.value();
+            if let ReferenceInteraction::Picked(picked) = &self.formula_references.interaction
+                && picked.animation_started.is_some()
+                && !picked.can_replace(&text, &input.selected_range())
+            {
+                self.formula_references.interaction = ReferenceInteraction::Idle;
+            }
             if self
                 .formula_references
                 .parsed
@@ -527,6 +535,8 @@ impl OfficeView {
             span,
             text,
             kind: drag.kind,
+            animation_started: matches!(drag.operation, ReferenceOperation::Pick)
+                .then_some(drag.started),
         });
         cx.notify();
     }
@@ -563,6 +573,16 @@ impl OfficeView {
         };
         let drag = self.formula_references.interaction.drag();
         let selection = input.selected_range();
+        let active_pick = match &self.formula_references.interaction {
+            ReferenceInteraction::Picked(picked)
+                if picked.sheet == sheet && picked.can_replace(&draft, &selection) =>
+            {
+                picked
+                    .animation_started
+                    .map(|started| (&picked.span, started))
+            }
+            _ => None,
+        };
         let mut overlays = references
             .iter()
             .enumerate()
@@ -593,7 +613,9 @@ impl OfficeView {
                     kind,
                     color_index,
                     passive,
-                    animation_started: None,
+                    animation_started: active_pick
+                        .filter(|(span, _)| **span == reference.span)
+                        .map(|(_, started)| started),
                 })
             })
             .collect::<Vec<_>>();
@@ -765,16 +787,16 @@ mod tests {
             assert_eq!(book.input.read(cx).value().as_str(), "=SUM(A1)");
             let overlays = book.reference_overlays(0, w, cx);
             assert_eq!(overlays.len(), 1);
-            assert!(overlays[0].animation_started.is_none());
+            assert!(overlays[0].animation_started.is_some());
         });
         view.simulate_mouse_down(a1, MouseButton::Left, Modifiers::default());
         view.simulate_mouse_move(a2, MouseButton::Left, Modifiers::default());
         draw(&mut view);
-        view.update(|w, cx| {
+        let drag_started = view.update(|w, cx| {
             let overlays = editor.read(cx).reference_overlays(0, w, cx);
             assert_eq!(overlays.len(), 1);
             assert!(overlays[0].range == CellRange::new((0, 0), (1, 0)));
-            assert!(overlays[0].animation_started.is_some());
+            overlays[0].animation_started.unwrap()
         });
         view.simulate_mouse_up(a2, MouseButton::Left, Modifiers::default());
         draw(&mut view);
@@ -785,7 +807,7 @@ mod tests {
             let overlays = book.reference_overlays(0, w, cx);
             assert_eq!(overlays.len(), 1);
             assert!(overlays[0].range == CellRange::new((0, 0), (1, 0)));
-            assert!(overlays[0].animation_started.is_none());
+            assert_eq!(overlays[0].animation_started, Some(drag_started));
         });
         view.simulate_keystrokes("enter");
         draw(&mut view);
