@@ -328,7 +328,7 @@ fn layout_option(
     change: FormatChange,
     c: Colors,
     cx: &Context<Editor>,
-) -> ::ui::Control {
+) -> ::ui::Checkbox {
     checkbox(id, label, enabled, c, cx, move |s, w, cx| {
         s.change_format(change.clone(), None, w, cx);
     })

@@ -1,7 +1,7 @@
 //! Editable scalar with an optional unit and two stacked step buttons.
-use super::*;
+use super::{field::CompoundFieldFrame, *};
 use gpui_component::{
-    ActiveTheme as _, Sizable as _,
+    Sizable as _,
     input::{MoveDown, MoveUp},
 };
 use std::rc::Rc;
@@ -197,29 +197,11 @@ impl RenderOnce for NumberControl {
         let c = palette(cx);
         let field = self.field;
         let focused = field.read(cx).has_selection_focus(w, cx);
-        let edge = if self.invalid {
-            c.danger
-        } else if focused {
-            c.ring
-        } else {
-            c.controls.border
-        };
-        let width = if focused && !self.invalid {
-            px(2.)
-        } else {
-            px(1.)
-        };
         // Keep straight sides on the focus outline of compact page inputs.
         let corner = if self.height < px(24.) {
             px(5.)
         } else {
             surface::CONTROL
-        };
-        let radius = corner + width - px(1.);
-        let ring = if self.invalid {
-            cx.theme().danger.opacity(if c.dark { 0.4 } else { 0.2 })
-        } else {
-            cx.theme().ring.opacity(0.5)
         };
         let label = self.label;
         let range = self.range;
@@ -289,63 +271,59 @@ impl RenderOnce for NumberControl {
             self.input.disabled(!self.enabled).appearance(false),
             self.height - px(2.),
         );
-        row()
+        let frame = row()
             .id(("number", id))
             .group("number")
             .role(Role::Group)
             .aria_label(label.clone())
-            .debug_selector(|| format!("number-{label}"))
-            .relative()
-            .min_w_0()
-            .w_full()
-            .h(self.height)
-            .rounded(corner)
-            .border_1()
-            .child(
-                surface::control_background(corner, c.controls, self.enabled.then_some("number"))
-                    .inset(px(-1.)),
-            )
-            .capture_action(move |_: &MoveUp, w, cx| up(0, w, cx))
-            .capture_action(move |_: &MoveDown, w, cx| step(1, w, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .debug_selector(|| format!("number-input-{label}"))
-                    .when_some(self.first_press, |s, press| {
-                        s.capture_any_mouse_down(move |event, w, cx| {
-                            if self.enabled
-                                && event.button == MouseButton::Left
-                                && !text_field.focus_handle(cx).is_focused(w)
-                            {
-                                press(event, w, cx);
-                                w.prevent_default();
-                                cx.stop_propagation();
-                            }
-                        })
-                    })
-                    .child(input),
-            )
-            .when(!self.unit.is_empty(), |s| {
-                s.child(
+            .debug_selector(|| format!("number-{label}"));
+        CompoundFieldFrame {
+            corner,
+            height: self.height,
+            focused,
+            invalid: self.invalid,
+            hover_group: self.enabled.then_some("number"),
+        }
+        .render(frame, cx, |frame| {
+            frame
+                .capture_action(move |_: &MoveUp, w, cx| up(0, w, cx))
+                .capture_action(move |_: &MoveDown, w, cx| step(1, w, cx))
+                .child(
                     div()
-                        .flex_none()
-                        .mr(px(6.))
-                        .text_size(px(11.))
-                        .text_color(c.muted)
-                        .child(self.unit),
+                        .flex_1()
+                        .min_w_0()
+                        .debug_selector(|| format!("number-input-{label}"))
+                        .when_some(self.first_press, |s, press| {
+                            s.capture_any_mouse_down(move |event, w, cx| {
+                                if self.enabled
+                                    && event.button == MouseButton::Left
+                                    && !text_field.focus_handle(cx).is_focused(w)
+                                {
+                                    press(event, w, cx);
+                                    w.prevent_default();
+                                    cx.stop_propagation();
+                                }
+                            })
+                        })
+                        .child(input),
                 )
-            })
-            .when(self.show_step_buttons, |s| {
-                s.child(col().flex_none().w(px(22.)).h_full().children(buttons))
-            })
-            .when_some(self.trailing, |s, trailing| {
-                s.child(row().flex_none().h_full().items_center().child(trailing))
-            })
-            .child(surface::outline(radius, width, edge))
-            .when(focused && cx.theme().focus_ring, |s| {
-                s.child(surface::outline(radius + px(3.), px(3.), ring).inset(-width - px(3.)))
-            })
+                .when(!self.unit.is_empty(), |s| {
+                    s.child(
+                        div()
+                            .flex_none()
+                            .mr(px(6.))
+                            .text_size(px(11.))
+                            .text_color(c.muted)
+                            .child(self.unit),
+                    )
+                })
+                .when(self.show_step_buttons, |s| {
+                    s.child(col().flex_none().w(px(22.)).h_full().children(buttons))
+                })
+                .when_some(self.trailing, |s, trailing| {
+                    s.child(row().flex_none().h_full().items_center().child(trailing))
+                })
+        })
     }
 }
 

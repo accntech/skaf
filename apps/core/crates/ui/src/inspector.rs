@@ -75,21 +75,19 @@ pub fn hex_prefix(color: Option<Rgba>, c: Colors) -> Div {
 pub fn checkbox<V: 'static>(
     id: &'static str,
     label: &'static str,
-    enabled: bool,
+    checked: bool,
     c: Colors,
     cx: &Context<V>,
     change: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
-) -> Control {
-    panel_control(id, label, false, c, cx, change)
-        .without_pressed_fill()
-        .role(Role::CheckBox)
-        .aria_toggled(enabled.into())
-        .w_full()
-        .h(px(27.))
-        .px(px(3.))
-        .gap(px(8.))
-        .child(toggle_mark(enabled, c))
-        .child(label)
+) -> Checkbox {
+    Checkbox::new(
+        id,
+        label,
+        checked,
+        cx.listener(move |this, _, w, cx| change(this, w, cx)),
+    )
+    .compact(c)
+    .tooltip(move |_, cx| tooltip(label, cx))
 }
 
 pub fn toggle_mark(active: bool, c: Colors) -> Div {

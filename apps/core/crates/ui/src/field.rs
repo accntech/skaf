@@ -21,6 +21,60 @@ pub fn numeric_input(input: Input) -> Input {
     input.on_paste(|item, _, _| item.text().is_some_and(|text| !digits_only(&text)))
 }
 
+pub(super) struct CompoundFieldFrame {
+    pub(super) corner: Pixels,
+    pub(super) height: Pixels,
+    pub(super) focused: bool,
+    pub(super) invalid: bool,
+    pub(super) hover_group: Option<&'static str>,
+}
+
+impl CompoundFieldFrame {
+    pub(super) fn render(
+        self,
+        frame: Stateful<Div>,
+        cx: &App,
+        contents: impl FnOnce(Stateful<Div>) -> Stateful<Div>,
+    ) -> Stateful<Div> {
+        let c = palette(cx);
+        let theme = cx.theme();
+        let edge = if self.invalid {
+            c.danger
+        } else if self.focused {
+            c.ring
+        } else {
+            c.controls.border
+        };
+        let width = if self.focused && !self.invalid {
+            px(2.)
+        } else {
+            px(1.)
+        };
+        let radius = self.corner + width - px(1.);
+        let ring = if self.invalid {
+            theme.danger.opacity(if c.dark { 0.4 } else { 0.2 })
+        } else {
+            theme.ring.opacity(0.5)
+        };
+        let frame = frame
+            .relative()
+            .min_w_0()
+            .w_full()
+            .h(self.height)
+            .rounded(self.corner)
+            .border_1()
+            .child(
+                surface::control_background(self.corner, c.controls, self.hover_group)
+                    .inset(px(-1.)),
+            );
+        contents(frame)
+            .child(surface::outline(radius, width, edge))
+            .when(self.focused && theme.focus_ring, |s| {
+                s.child(surface::outline(radius + BAND, BAND, ring).inset(-width - BAND))
+            })
+    }
+}
+
 pub fn field(
     state: &Entity<InputState>,
     invalid: bool,

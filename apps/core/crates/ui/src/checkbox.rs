@@ -11,6 +11,8 @@ pub struct Checkbox {
     mixed: bool,
     enabled: bool,
     focus: Option<FocusHandle>,
+    scroll: Option<ScrollHandle>,
+    compact_hover: Option<Rgba>,
 }
 
 impl Checkbox {
@@ -47,6 +49,8 @@ impl Checkbox {
             mixed: false,
             enabled: true,
             focus: None,
+            scroll: None,
+            compact_hover: None,
         }
     }
 
@@ -62,6 +66,25 @@ impl Checkbox {
 
     pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
         self.focus = Some(focus.clone());
+        self
+    }
+
+    pub fn reveal_on_focus(mut self, scroll: &ScrollHandle) -> Self {
+        self.scroll = Some(scroll.clone());
+        self
+    }
+
+    /// A full-width checkbox row for inspectors and palettes.
+    pub fn compact(mut self, colors: Colors) -> Self {
+        self.compact_hover = Some(colors.hover);
+        self.base = self
+            .base
+            .w_full()
+            .h(px(27.))
+            .px(px(3.))
+            .text_size(px(12.))
+            .relative()
+            .border_1();
         self
     }
 
@@ -82,21 +105,33 @@ impl Styled for Checkbox {
     }
 }
 
+impl InteractiveElement for Checkbox {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.base.interactivity()
+    }
+}
+
+impl StatefulInteractiveElement for Checkbox {}
+
 impl RenderOnce for Checkbox {
     fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
         let focus = self
             .focus
-            .unwrap_or_else(|| surface::focus_handle(self.id, w, cx));
+            .unwrap_or_else(|| surface::focus_handle(self.id.clone(), w, cx));
         let focused = self.enabled && focus.is_focused(w) && w.last_input_was_keyboard();
         let theme = cx.theme();
         let selected = self.checked || self.mixed;
         let border = if selected { theme.primary } else { theme.input };
         let controls = palette(cx).controls;
-        let radius = px(4.);
+        let (size, radius, mark_size) = if self.compact_hover.is_some() {
+            (px(13.), px(3.), 10.)
+        } else {
+            (px(16.), px(4.), 14.)
+        };
         let indicator = row()
             .relative()
             .flex_none()
-            .size(px(16.))
+            .size(size)
             .justify_center()
             .rounded(radius)
             .border_1()
@@ -129,7 +164,7 @@ impl RenderOnce for Checkbox {
             })
             .when(selected, |s| {
                 let mark = if self.mixed { "minus" } else { "check" };
-                s.child(icon(mark, 14.).text_color(theme.primary_foreground))
+                s.child(icon(mark, mark_size).text_color(theme.primary_foreground))
             });
         self.base
             .group("checkbox")
@@ -142,6 +177,18 @@ impl RenderOnce for Checkbox {
             .text_color(theme.foreground)
             .when(self.enabled, |s| s.cursor_pointer())
             .when(!self.enabled, |s| s.opacity(0.5).cursor_not_allowed())
+            .when_some(self.scroll, |base, scroll| {
+                reveal_focused(base, self.id, &scroll, focus)
+            })
+            .when_some(
+                self.compact_hover.filter(|_| self.enabled),
+                |base, hover| {
+                    base.child(
+                        surface::control_face(transparent_black(), transparent_black(), false)
+                            .group_hover("checkbox", move |s| s.text_color(hover)),
+                    )
+                },
+            )
             .child(indicator)
             .children(self.label)
     }

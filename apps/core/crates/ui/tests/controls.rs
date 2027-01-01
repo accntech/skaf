@@ -2,8 +2,9 @@
 #![cfg(debug_assertions)]
 
 use gpui::{
-    AppContext as _, Context, InteractiveElement as _, IntoElement, Modifiers, ParentElement as _,
-    Render, TestAppContext, VisualTestContext, Window, px, size,
+    AppContext as _, Context, InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent,
+    Keystroke, Modifiers, ParentElement as _, Render, TestAppContext, VisualTestContext, Window,
+    px, size,
 };
 use ui::{Colors, Root, action_button, col, inspector, palette, theme};
 
@@ -54,6 +55,19 @@ fn inspector_and_button_update_the_host_view(cx: &mut TestAppContext) {
             assert!(palette(cx).dark);
             assert_eq!(host.read(cx).bold, expected);
         });
+        if id == "bold" {
+            for (key, checked) in [("enter", false), ("space", true)] {
+                view.update(|w, cx| w.draw(cx).clear(cx));
+                let keystroke = Keystroke::parse(key).unwrap();
+                view.simulate_event(KeyDownEvent {
+                    keystroke: keystroke.clone(),
+                    is_held: false,
+                    prefer_character_input: false,
+                });
+                view.simulate_event(KeyUpEvent { keystroke });
+                view.update(|_, cx| assert_eq!(host.read(cx).bold, checked));
+            }
+        }
     }
 }
 

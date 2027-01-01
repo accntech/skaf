@@ -1,6 +1,6 @@
 //! Editable combobox frame with an inline trailing trigger and no internal divider.
-use super::*;
-use gpui_component::{ActiveTheme as _, Sizable as _};
+use super::{field::CompoundFieldFrame, *};
+use gpui_component::Sizable as _;
 
 /// Call `build` for the standard field gutter. The trailing trigger owns its popup or menu.
 #[derive(IntoElement)]
@@ -95,62 +95,33 @@ impl ComboControl {
 
 impl RenderOnce for ComboControl {
     fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
-        let c = palette(cx);
         let focused = self.field.read(cx).has_selection_focus(w, cx) || self.open;
-        let edge = if self.invalid {
-            c.danger
-        } else if focused {
-            c.ring
-        } else {
-            c.controls.border
-        };
-        let width = if focused && !self.invalid {
-            px(2.)
-        } else {
-            px(1.)
-        };
-        let radius = surface::CONTROL + width - px(1.);
-        let ring = if self.invalid {
-            cx.theme().danger.opacity(if c.dark { 0.4 } else { 0.2 })
-        } else {
-            cx.theme().ring.opacity(0.5)
-        };
         let input = input_height(
             self.input.disabled(!self.enabled).appearance(false),
             self.height - px(2.),
         );
         let debug_id = self.id.clone();
-        row()
+        let frame = row()
             .id(self.id)
             .group("combo")
             .debug_selector(move || debug_id.to_string())
             .role(Role::Group)
-            .aria_label(self.label)
-            .relative()
-            .min_w_0()
-            .w_full()
-            .h(self.height)
-            .rounded(surface::CONTROL)
-            .border_1()
-            .child(
-                surface::control_background(
-                    surface::CONTROL,
-                    c.controls,
-                    self.enabled.then_some("combo"),
-                )
-                .inset(px(-1.)),
-            )
-            .child(div().flex_1().min_w_0().child(input))
-            .child(
+            .aria_label(self.label);
+        CompoundFieldFrame {
+            corner: surface::CONTROL,
+            height: self.height,
+            focused,
+            invalid: self.invalid,
+            hover_group: self.enabled.then_some("combo"),
+        }
+        .render(frame, cx, |frame| {
+            frame.child(div().flex_1().min_w_0().child(input)).child(
                 row()
                     .flex_none()
                     .h_full()
                     .items_center()
                     .child(self.trailing),
             )
-            .child(surface::outline(radius, width, edge))
-            .when(focused && cx.theme().focus_ring, |s| {
-                s.child(surface::outline(radius + px(3.), px(3.), ring).inset(-width - px(3.)))
-            })
+        })
     }
 }
