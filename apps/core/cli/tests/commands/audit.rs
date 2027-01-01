@@ -120,3 +120,24 @@ fn audit_distinguishes_opaque_and_translucent_annotations() {
         }
     }
 }
+
+#[test]
+fn audit_requires_font_selection_in_each_text_object_and_closed_paths() {
+    let folder = tempfile::tempdir().unwrap();
+    let input = folder.path().join("unfinished.pdf");
+    for (paint, error) in [
+        (
+            b"BT /F1 12 Tf ET BT 28 52 Td (No font) Tj ET".as_slice(),
+            "unsupported PDF audit operator",
+        ),
+        (b"0 g 25 46 100 17 re", "unfinished PDF drawing sequence"),
+    ] {
+        fixture(&input, paint, None);
+        let output = run(&input);
+        assert!(!output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(error),
+            "{output:?}"
+        );
+    }
+}

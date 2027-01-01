@@ -951,54 +951,56 @@ fn plain_fields(element: &Element, parent: &str, fields: &mut Fields) {
     }
 }
 
+enum DelimitedCell {
+    Unquoted,
+    Quoted,
+    ClosedQuote,
+}
+
 fn parse_delimited(text: &str, separator: char) -> Result<Fields, String> {
     let mut records = Vec::new();
     let mut record = Vec::new();
     let mut cell = String::new();
     let mut chars = text.chars().peekable();
-    let mut quoted = false;
-    let mut after_quote = false;
+    let mut phase = DelimitedCell::Unquoted;
     while let Some(ch) = chars.next() {
-        if quoted {
-            if ch == '"' {
-                if chars.peek() == Some(&'"') {
-                    chars.next();
-                    cell.push('"');
-                } else {
-                    quoted = false;
-                    after_quote = true;
+        match (&phase, ch) {
+            (DelimitedCell::Quoted, '"') if chars.next_if_eq(&'"').is_some() => {
+                cell.push('"');
+            }
+            (DelimitedCell::Quoted, '"') => phase = DelimitedCell::ClosedQuote,
+            (DelimitedCell::Quoted, _) => cell.push(ch),
+            (_, ch) if ch == separator => {
+                record.push(std::mem::take(&mut cell));
+                if record.len() > MAX_FIELDS {
+                    return Err("too many form data columns".into());
                 }
-            } else {
-                cell.push(ch);
+                phase = DelimitedCell::Unquoted;
             }
-        } else if ch == separator {
-            record.push(std::mem::take(&mut cell));
-            if record.len() > MAX_FIELDS {
-                return Err("too many form data columns".into());
+            (_, '\r' | '\n') => {
+                if ch == '\r' {
+                    chars.next_if_eq(&'\n');
+                }
+                record.push(std::mem::take(&mut cell));
+                records.push(std::mem::take(&mut record));
+                if records.len() == 2 {
+                    break;
+                }
+                phase = DelimitedCell::Unquoted;
             }
-            after_quote = false;
-        } else if ch == '\r' || ch == '\n' {
-            if ch == '\r' && chars.peek() == Some(&'\n') {
-                chars.next();
+            (DelimitedCell::Unquoted, '"') if cell.is_empty() => phase = DelimitedCell::Quoted,
+            (DelimitedCell::ClosedQuote, _) | (DelimitedCell::Unquoted, '"') => {
+                return Err("invalid quoting in form data".into());
             }
-            record.push(std::mem::take(&mut cell));
-            records.push(std::mem::take(&mut record));
-            if records.len() == 2 {
-                break;
-            }
-            after_quote = false;
-        } else if ch == '"' && cell.is_empty() && !after_quote {
-            quoted = true;
-        } else if after_quote || ch == '"' {
-            return Err("invalid quoting in form data".into());
-        } else {
-            cell.push(ch);
+            (DelimitedCell::Unquoted, _) => cell.push(ch),
         }
     }
-    if quoted {
+    if matches!(phase, DelimitedCell::Quoted) {
         return Err("unterminated quote in form data".into());
     }
-    if records.len() == 1 && (!record.is_empty() || !cell.is_empty() || after_quote) {
+    if records.len() == 1
+        && (!record.is_empty() || !cell.is_empty() || matches!(phase, DelimitedCell::ClosedQuote))
+    {
         record.push(cell);
         records.push(record);
     }

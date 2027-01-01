@@ -3,14 +3,31 @@
     const evaluate = eval, parse = JSON.parse, stringify = JSON.stringify;
     const tasks = new Map();
     let report, answers, now, fields, dirty, serial = 0;
-    const schedule = (source, delay, repeat) => {
+    const schedule = (source, delay, mode) => {
         const interval = Math.max(1, Number(delay) || 1);
         const id = ++serial;
         if (tasks.size >= 256) throw Error("Too many timers");
-        tasks.set(id, {source, interval, repeat, due: now + interval});
+        tasks.set(id, {source, interval, mode, due: now + interval});
         return {id};
     };
     const clear = handle => { tasks.delete(handle?.id); };
+    const nextTimer = end => {
+        let next;
+        for (const [id, task] of tasks) {
+            if (task.due < (next?.task.due ?? Infinity)) next = {id, task};
+        }
+        return next && next.task.due <= end ? next : undefined;
+    };
+    const fire = ({id, task}) => {
+        now = task.due;
+        switch (task.mode) {
+            case "interval": task.due += task.interval; break;
+            case "one-shot": tasks.delete(id); break;
+        }
+        report.ran++;
+        try { typeof task.source === "function" ? task.source() : evaluate(String(task.source)); }
+        catch (e) {report.errors.push(String(e));}
+    };
     globalThis.console = {println(...args) { report.console.push(args.join(" ")); }};
     globalThis.app = {
         alert(message, icon = 0, buttons = 0, title = null) {
@@ -25,8 +42,8 @@
         response() { return answers.shift() ?? null; },
         popUpMenu() { return answers.shift() ?? null; },
         launchURL(url) { report.requests.push({url: String(url)}); },
-        setTimeOut: (s, d) => schedule(s, d, false),
-        setInterval: (s, d) => schedule(s, d, true),
+        setTimeOut: (s, d) => schedule(s, d, "one-shot"),
+        setInterval: (s, d) => schedule(s, d, "interval"),
         clearTimeOut: clear,
         clearInterval: clear
     };
@@ -59,20 +76,9 @@
             }
         }
         if (input.advance) {
-            while (true) {
-                let key, earliest = Infinity;
-                for (const [id, task] of tasks) {
-                    if (task.due < earliest) {key = id; earliest = task.due;}
-                }
-                if (earliest > input.end) break;
+            for (let next = nextTimer(input.end); next; next = nextTimer(input.end)) {
                 if (report.ran >= 256) { report.stopped_early = true; break; }
-                const task = tasks.get(key);
-                now = earliest;
-                if (task.repeat) task.due += task.interval;
-                else tasks.delete(key);
-                report.ran++;
-                try { typeof task.source === "function" ? task.source() : evaluate(String(task.source)); }
-                catch (e) {report.errors.push(String(e));}
+                fire(next);
             }
         }
         report.next_timer_in_ms = tasks.size ? Math.max(0, Math.min(...Array.from(tasks.values(), t => t.due)) - input.end) : null;

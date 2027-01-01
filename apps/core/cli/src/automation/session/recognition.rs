@@ -23,6 +23,44 @@ struct Review {
     discard: Option<bool>,
 }
 
+#[derive(Default)]
+pub(super) enum ReviewSlot {
+    #[default]
+    Empty,
+    Retained {
+        id: usize,
+        recognition: Recognition,
+    },
+}
+
+enum ReviewAction {
+    Discard,
+    Apply(Recognition),
+}
+
+impl ReviewSlot {
+    fn prepare(&self, id: usize, discard: bool) -> Result<ReviewAction, String> {
+        match self {
+            Self::Retained {
+                id: retained,
+                recognition,
+            } if *retained == id => {
+                // Corrections and output can fail. Keep the original until delivery succeeds.
+                Ok(if discard {
+                    ReviewAction::Discard
+                } else {
+                    ReviewAction::Apply(recognition.clone())
+                })
+            }
+            Self::Retained { .. } | Self::Empty => Err("missing or expired OCR review".into()),
+        }
+    }
+
+    pub(super) fn invalidate(&mut self) {
+        *self = Self::Empty;
+    }
+}
+
 fn deliver(
     item: &mut SessionDocument,
     root: Option<&Root>,
@@ -91,16 +129,14 @@ pub(super) fn run(tool: &str, value: Value, session: &mut Session) -> Result<Val
             let request: Review = input(tool, value)?;
             let item = get_document(&mut session.documents, request.doc)?;
             item.allow_document_access()?;
-            let (id, mut review) = item
-                .review
-                .as_ref()
-                .filter(|(id, _)| *id == request.review)
-                .cloned()
-                .ok_or("missing or expired OCR review")?;
-            if request.discard == Some(true) {
-                item.review = None;
-                return Ok(json!({"discarded":id}));
-            }
+            let id = request.review;
+            let mut review = match item.review.prepare(id, request.discard == Some(true))? {
+                ReviewAction::Discard => {
+                    item.review.invalidate();
+                    return Ok(json!({"discarded":id}));
+                }
+                ReviewAction::Apply(review) => review,
+            };
             review.correct(request.corrections.unwrap_or_default())?;
             let result = json!({"review":id,"applied":review.count()});
             let result = deliver(
@@ -111,7 +147,7 @@ pub(super) fn run(tool: &str, value: Value, session: &mut Session) -> Result<Val
                 request.out,
                 result,
             )?;
-            item.review = None;
+            item.review.invalidate();
             Ok(result)
         }
         "ocr_recognize_files" => {
@@ -127,7 +163,10 @@ pub(super) fn run(tool: &str, value: Value, session: &mut Session) -> Result<Val
             if tool == "ocr_words" {
                 if options.retain_review == Some(true) {
                     session.next_review += 1;
-                    item.review = Some((session.next_review, review));
+                    item.review = ReviewSlot::Retained {
+                        id: session.next_review,
+                        recognition: review,
+                    };
                     result["review"] = json!(session.next_review);
                 }
                 Ok(result)

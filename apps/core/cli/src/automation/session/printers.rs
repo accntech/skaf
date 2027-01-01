@@ -142,12 +142,31 @@ fn windows_queue_list(reply: &str) -> Result<Vec<Value>, String> {
 fn split_label(s: &str) -> (&str, &str) {
     s.split_once('/').unwrap_or((s, s))
 }
+enum PpdUi<'a> {
+    Closed,
+    Collecting { id: &'a str, option: usize },
+}
+
+enum PpdGroup<'a> {
+    Ungrouped,
+    Named(&'a str),
+}
+
+impl PpdGroup<'_> {
+    fn label(&self) -> &str {
+        match self {
+            Self::Ungrouped => "",
+            Self::Named(label) => label,
+        }
+    }
+}
+
 fn description(tool: &str, printer: &str, data: &str) -> Value {
     let mut defaults = BTreeMap::new();
     let mut papers = vec![];
     let mut options: Vec<Value> = vec![];
-    let mut group = "";
-    let mut active = None;
+    let mut group = PpdGroup::Ungrouped;
+    let mut ui = PpdUi::Closed;
     for line in data.lines() {
         let Some((key, value)) = line.strip_prefix('*').and_then(|line| line.split_once(':'))
         else {
@@ -172,23 +191,25 @@ fn description(tool: &str, printer: &str, data: &str) -> Value {
             }
         }
         match key {
-            "OpenGroup" => group = split_label(value).1,
-            "CloseGroup" => group = "",
-            "CloseUI" => active = None,
+            "OpenGroup" => group = PpdGroup::Named(split_label(value).1),
+            "CloseGroup" => group = PpdGroup::Ungrouped,
+            "CloseUI" => ui = PpdUi::Closed,
             _ => {}
         }
-        if let Some(ui) = key.strip_prefix("OpenUI *") {
-            let (id, label) = split_label(ui);
-            active = None;
-            if !matches!(id, "PageSize" | "PageRegion" | "Duplex" | "Collate") {
-                options.push(json!({"key":id,"label":label,"group":group,"choices":[]}));
-                active = Some(id);
-            }
-        } else if let Some(id) = active
+        if let Some(declaration) = key.strip_prefix("OpenUI *") {
+            let (id, label) = split_label(declaration);
+            ui = if matches!(id, "PageSize" | "PageRegion" | "Duplex" | "Collate") {
+                PpdUi::Closed
+            } else {
+                let option = options.len();
+                options.push(json!({"key":id,"label":label,"group":group.label(),"choices":[]}));
+                PpdUi::Collecting { id, option }
+            };
+        } else if let PpdUi::Collecting { id, option } = ui
             && let Some((field, choice)) = key.split_once(' ')
             && field == id
             && let Some(choices) = options
-                .last_mut()
+                .get_mut(option)
                 .and_then(|option| option["choices"].as_array_mut())
         {
             let (value, label) = split_label(choice);

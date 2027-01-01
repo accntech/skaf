@@ -13,9 +13,10 @@ use super::storage::{
     read_source, write_document, write_fresh_output,
 };
 use super::{
-    MAX_DOCUMENTS, MAX_OPEN_BYTES, NoArguments, Raster, RotationChange, Session, SessionDocument,
-    SessionEdit, document_id, get_document, inherited_rotation, input, new_document_result, office,
-    png_page, preview, printers, recognition, recognition_image, register, scripts, summary_with,
+    HistoryDirection, MAX_DOCUMENTS, MAX_OPEN_BYTES, NoArguments, Raster, RotationChange,
+    SavePoint, Session, SessionDocument, SessionEdit, SessionHistory, document_id, get_document,
+    inherited_rotation, input, new_document_result, office, png_page, preview, printers,
+    recognition, recognition_image, register, scripts, summary_with,
 };
 use crate::automation::filesystem::Root;
 use crate::automation::security::protection::{self, Opened, ReaderOperation};
@@ -191,11 +192,8 @@ pub(super) fn execute(
                 layers: Default::default(),
                 palette: None,
                 vm: Default::default(),
-                review: None,
-                history: Vec::new(),
-                position: 0,
-                saved_position: Some(0),
-                require_clean_copy: false,
+                review: Default::default(),
+                history: SessionHistory::new(SavePoint::At(0)),
             };
             Ok(register(session, item))
         }
@@ -224,11 +222,8 @@ pub(super) fn execute(
                 layers: Default::default(),
                 palette: None,
                 vm: Default::default(),
-                review: None,
-                history: Vec::new(),
-                position: 0,
-                saved_position: None,
-                require_clean_copy: false,
+                review: Default::default(),
+                history: SessionHistory::new(SavePoint::Missing),
             };
             Ok(register(session, item))
         }
@@ -334,32 +329,13 @@ pub(super) fn execute(
         "edit_undo" | "edit_redo" => {
             let step: DocumentArgument = input(tool, value)?;
             let item = get_document(&mut session.documents, step.doc)?;
-            if tool == "edit_undo" {
-                let target = item
-                    .position
-                    .checked_sub(1)
-                    .ok_or_else(|| String::from("nothing to undo"))?;
-                let edit = &item.history[target];
-                edit.apply(&mut item.pdf, false)?;
-                item.require_clean_copy |= edit.changes_private_data();
-                item.generation += 1;
-                item.vm.reset();
-                item.review = None;
-                item.position = target;
-                Ok(json!({"document":item.summary(step.doc),"undone":edit.label()}))
+            let (direction, outcome) = if tool == "edit_undo" {
+                (HistoryDirection::Undo, "undone")
             } else {
-                let changes = item
-                    .history
-                    .get(item.position)
-                    .ok_or_else(|| String::from("nothing to redo"))?;
-                changes.apply(&mut item.pdf, true)?;
-                item.require_clean_copy |= changes.changes_private_data();
-                item.generation += 1;
-                item.vm.reset();
-                item.review = None;
-                item.position += 1;
-                Ok(json!({"document":item.summary(step.doc),"redone":changes.label()}))
-            }
+                (HistoryDirection::Redo, "redone")
+            };
+            let label = item.step_history(direction)?;
+            Ok(json!({"document":item.summary(step.doc), (outcome):label}))
         }
         "page_add_text" => {
             let id = document_id(tool, &value)?;
@@ -566,13 +542,11 @@ pub(super) fn execute(
             item.source = signed.bytes;
             item.file_size = item.source.len() as u64;
             item.pdf = signed.pdf;
-            item.history.clear();
+            item.history = SessionHistory::new(SavePoint::At(0));
             item.encrypted = false;
             item.initial_security = None;
-            item.review = None;
+            item.review.invalidate();
             item.vm.reset();
-            item.position = 0;
-            item.saved_position = Some(0);
             item.generation += 1;
             session.opened_bytes = retained + item.file_size;
             Ok(signed.result)
@@ -645,8 +619,7 @@ pub(super) fn execute(
             item.source = bytes;
             item.file_size = new_size;
             session.opened_bytes = session.opened_bytes - old_size + new_size;
-            item.saved_position = Some(item.position);
-            item.require_clean_copy = false;
+            item.history.mark_saved();
             Ok(
                 json!({"bytes": new_size, "document": item.summary(step.doc), "incremental": incremental, "path": item.path}),
             )
@@ -924,7 +897,7 @@ pub(super) fn execute(
             let remaining = Cell::new(MAX_OPEN_BYTES - session.opened_bytes);
             actions::run(
                 value,
-                |pdf, source| scripts::run_batch(pdf, source, session.js_enabled),
+                |pdf, source| scripts::run_batch(pdf, source, session.js_policy.enabled()),
                 |path| read_checked(root, path, &remaining),
                 |path| output_directory(root, path),
                 |path, bytes| {
@@ -1311,11 +1284,8 @@ pub(super) fn execute(
                 layers: Default::default(),
                 palette: None,
                 vm: Default::default(),
-                review: None,
-                history: Vec::new(),
-                position: 0,
-                saved_position: Some(0),
-                require_clean_copy: false,
+                review: Default::default(),
+                history: SessionHistory::new(SavePoint::At(0)),
             };
             let response = target.report(&item.pdf, item.summary(session.next_id + 1))?;
             session.opened_bytes += len;
@@ -1339,8 +1309,8 @@ pub(super) fn execute(
                     return false;
                 };
                 match command {
-                    "edit.undo" => item.position > 0,
-                    "edit.redo" => item.position < item.history.len(),
+                    "edit.undo" => item.history.target(HistoryDirection::Undo).is_some(),
+                    "edit.redo" => item.history.target(HistoryDirection::Redo).is_some(),
                     "file.close" | "file.save" => true,
                     "page.delete" | "page.reverse" => {
                         item.require_permission(ReaderOperation::Assemble).is_ok()
@@ -1558,11 +1528,8 @@ pub(super) fn execute(
                     layers: Default::default(),
                     palette: None,
                     vm: Default::default(),
-                    review: None,
-                    history: Vec::new(),
-                    position: 0,
-                    saved_position: Some(0),
-                    require_clean_copy: false,
+                    review: Default::default(),
+                    history: SessionHistory::new(SavePoint::At(0)),
                 },
             ))
         }

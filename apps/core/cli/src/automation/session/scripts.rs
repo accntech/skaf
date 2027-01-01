@@ -309,14 +309,69 @@ impl Engine {
 }
 #[derive(Default)]
 pub(super) struct State {
-    vm: Option<Engine>,
+    realm: Realm,
     clock: f64,
-    page: Option<u32>,
+    page: PagePresence,
 }
+
+#[derive(Default)]
+enum Realm {
+    #[default]
+    Cold,
+    Resident(Engine),
+}
+
+#[derive(Clone, Copy, Default)]
+enum PagePresence {
+    #[default]
+    Outside,
+    On(u32),
+}
+
+impl PagePresence {
+    fn number(self) -> Option<u32> {
+        match self {
+            Self::Outside => None,
+            Self::On(page) => Some(page),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) enum Policy {
+    #[default]
+    Disabled,
+    Enabled,
+}
+
+impl Policy {
+    pub(super) fn enabled(self) -> bool {
+        matches!(self, Self::Enabled)
+    }
+}
+
 impl State {
     pub(super) fn reset(&mut self) {
-        self.vm = None;
-        self.page = None;
+        self.realm = Realm::Cold;
+        self.page = PagePresence::Outside;
+    }
+
+    fn start_if_cold(&mut self, pdf: &Document) -> Result<Vec<String>, String> {
+        match self.realm {
+            Realm::Resident(_) => Ok(Vec::new()),
+            Realm::Cold => {
+                let startup = scripts(pdf)?.into_values().collect();
+                self.realm = Realm::Resident(Engine::new()?);
+                Ok(startup)
+            }
+        }
+    }
+
+    fn dispatch(&mut self, request: Value) -> Result<Value, String> {
+        let Realm::Resident(engine) = &self.realm else {
+            return Err("the document script runtime is unavailable".into());
+        };
+        engine.dispatch(request).inspect_err(|_| self.reset())
     }
 }
 fn encode_action(pdf: &Document, arg: &Value) -> Result<Object, String> {
@@ -549,8 +604,9 @@ fn event_sources(
             };
             let current = page(n)?;
             if tool == "js_page" {
-                if state.page != Some(n) {
-                    for (p, key) in [(state.page, b"C"), (Some(n), b"O")] {
+                let previous = state.page.number();
+                if previous != Some(n) {
+                    for (p, key) in [(previous, b"C"), (Some(n), b"O")] {
                         if let Some(p) = p {
                             let aa = sub(pdf, page(p)?, b"AA")?;
                             if aa.has(key) {
@@ -623,14 +679,17 @@ pub(super) fn run(tool: &str, args: Value, session: &mut Session) -> Result<Valu
     }
     if tool == "js_enabled" {
         if let Some(enabled) = args.get("enabled") {
-            session.js_enabled = enabled.as_bool().ok_or("enabled must be boolean")?;
-            if !session.js_enabled {
-                for item in session.documents.values_mut() {
-                    item.vm.reset()
+            session.js_policy = match enabled.as_bool().ok_or("enabled must be boolean")? {
+                true => Policy::Enabled,
+                false => {
+                    for item in session.documents.values_mut() {
+                        item.vm.reset();
+                    }
+                    Policy::Disabled
                 }
-            }
+            };
         }
-        return Ok(json!({"enabled":session.js_enabled}));
+        return Ok(json!({"enabled":session.js_policy.enabled()}));
     }
     let id = document_id(tool, &args)?;
     let item = get_document(&mut session.documents, id)?;
@@ -642,7 +701,7 @@ pub(super) fn run(tool: &str, args: Value, session: &mut Session) -> Result<Valu
         "form_actions" | "form_set_actions" | "form_set_script" => {
             return field_actions(item, tool, &args);
         }
-        "js_run" | "link_run_javascript" if !session.js_enabled => {
+        "js_run" | "link_run_javascript" if !session.js_policy.enabled() => {
             return Err("JavaScript is turned off".into());
         }
         _ => {}
@@ -667,28 +726,11 @@ pub(super) fn run(tool: &str, args: Value, session: &mut Session) -> Result<Valu
     };
     let end = item.vm.clock + delta;
     let sources = event_sources(&item.pdf, &item.vm, tool, &args)?;
-    let mut reply = if session.js_enabled {
-        let startup = if item.vm.vm.is_none() {
-            let list = scripts(&item.pdf)?.into_values().collect::<Vec<_>>();
-            item.vm.vm = Some(Engine::new()?);
-            list
-        } else {
-            vec![]
-        };
+    let mut reply = if session.js_policy.enabled() {
+        let startup = item.vm.start_if_cold(&item.pdf)?;
         let fields = crate::automation::forms::list(&item.pdf)?;
         let request = json!({"args":args,"fields":fields,"start":item.vm.clock,"end":end,"advance":tool=="js_advance","pages":item.pdf.get_pages().len(),"startup":startup,"scripts":sources});
-        let engine = item
-            .vm
-            .vm
-            .as_ref()
-            .ok_or("the document script runtime is unavailable")?;
-        match engine.dispatch(request) {
-            Ok(v) => v,
-            Err(e) => {
-                item.vm.reset();
-                return Err(e);
-            }
-        }
+        item.vm.dispatch(request)?
     } else {
         json!({"errors":[],"alerts":[],"console":[],"requests":[],"ran":0,"stopped_early":false})
     };
@@ -702,7 +744,7 @@ pub(super) fn run(tool: &str, args: Value, session: &mut Session) -> Result<Valu
         item.record_applied(SessionEdit::ScriptFill(edit));
     }
     if tool == "js_page" {
-        item.vm.page = Some(page_number(&args)?)
+        item.vm.page = PagePresence::On(page_number(&args)?)
     }
     item.vm.clock = end;
     let mut result =

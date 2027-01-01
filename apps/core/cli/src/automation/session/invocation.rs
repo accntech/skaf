@@ -9,6 +9,19 @@ use crate::{Error, print_line};
 
 const MAX_STEPS: usize = 64;
 
+enum ScriptOutput {
+    Direct,
+    Report {
+        outcomes: Vec<Value>,
+        progress: ReportProgress,
+    },
+}
+
+enum ReportProgress {
+    Running,
+    Failed(String),
+}
+
 pub(crate) fn run(args: &[String]) -> Result<(), Error> {
     let mut session = Session::default();
     let mut script = None;
@@ -88,12 +101,22 @@ fn run_script(session: &mut Session, path: &str, report: bool) -> Result<(), Err
         return Err(format!("run: at most {MAX_STEPS} steps are supported").into());
     }
 
-    let mut outcomes = Vec::new();
-    let mut failure = None;
+    let mut output = if report {
+        ScriptOutput::Report {
+            outcomes: Vec::with_capacity(steps.len()),
+            progress: ReportProgress::Running,
+        }
+    } else {
+        ScriptOutput::Direct
+    };
     for (index, step) in steps.into_iter().enumerate() {
         let number = index + 1;
         let name = step.get("tool").and_then(Value::as_str);
-        if failure.is_some() {
+        if let ScriptOutput::Report {
+            outcomes,
+            progress: ReportProgress::Failed(_),
+        } = &mut output
+        {
             outcomes.push(json!({"step":number,"tool":name,"status":"skipped"}));
             continue;
         }
@@ -107,8 +130,8 @@ fn run_script(session: &mut Session, path: &str, report: bool) -> Result<(), Err
             .map_err(|error| format!("step {number} ({tool}): {error}")),
             None => Err(format!("step {number}: missing \"tool\"")),
         };
-        match result {
-            Ok(value) if report => {
+        match (&mut output, result) {
+            (ScriptOutput::Report { outcomes, .. }, Ok(value)) => {
                 let results = if name == Some("comment_image_preview") {
                     value
                 } else {
@@ -116,26 +139,34 @@ fn run_script(session: &mut Session, path: &str, report: bool) -> Result<(), Err
                 };
                 outcomes.push(json!({"step":number,"tool":name,"status":"ok","result":results}))
             }
-            Ok(Value::Array(parts)) if name == Some("comment_image_preview") => {
+            (ScriptOutput::Direct, Ok(Value::Array(parts)))
+                if name == Some("comment_image_preview") =>
+            {
                 for part in parts {
                     print_json(&part)?;
                 }
             }
-            Ok(value) => print_json(&value)?,
-            Err(error) if report => {
+            (ScriptOutput::Direct, Ok(value)) => print_json(&value)?,
+            (ScriptOutput::Report { outcomes, progress }, Err(error)) => {
                 outcomes.push(json!({"step":number,"tool":name,"status":"error","error":error}));
-                failure = Some(error);
+                *progress = ReportProgress::Failed(error);
             }
-            Err(error) => return Err(error.into()),
+            (ScriptOutput::Direct, Err(error)) => return Err(error.into()),
         }
     }
-    if report {
-        print_line(format_args!(
-            "{}",
-            json!({"steps":outcomes,"ok":failure.is_none()})
-        ))?;
+    match output {
+        ScriptOutput::Direct => Ok(()),
+        ScriptOutput::Report { outcomes, progress } => {
+            print_line(format_args!(
+                "{}",
+                json!({"steps":outcomes,"ok":matches!(progress, ReportProgress::Running)})
+            ))?;
+            match progress {
+                ReportProgress::Running => Ok(()),
+                ReportProgress::Failed(error) => Err(error.into()),
+            }
+        }
     }
-    failure.map_or(Ok(()), |error| Err(error.into()))
 }
 
 fn print_json(value: &Value) -> Result<(), Error> {

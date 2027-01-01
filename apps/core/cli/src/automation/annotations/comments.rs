@@ -1387,6 +1387,51 @@ fn xfdf_rect(attributes: &BTreeMap<String, String>) -> Result<[f32; 4], String> 
     Ok(b)
 }
 
+enum ClipboardRoot {
+    Before,
+    Open,
+    Finished,
+}
+
+enum ClipboardFrame {
+    Root,
+    Annotations,
+    File,
+    Annotation {
+        local: &'static [u8],
+        entry: ClipboardAnnotation,
+    },
+    Contents,
+    Popup,
+    Appearance,
+}
+
+impl ClipboardFrame {
+    fn local_name(&self) -> &[u8] {
+        match self {
+            Self::Root => b"xfdf",
+            Self::Annotations => b"annots",
+            Self::File => b"f",
+            Self::Annotation { local, .. } => local,
+            Self::Contents => b"contents",
+            Self::Popup => b"popup",
+            Self::Appearance => b"appearance",
+        }
+    }
+}
+
+fn xfdf_contents(stack: &mut [ClipboardFrame]) -> Option<&mut String> {
+    let [
+        ..,
+        ClipboardFrame::Annotation { entry, .. },
+        ClipboardFrame::Contents,
+    ] = stack
+    else {
+        return None;
+    };
+    entry.contents.as_mut()
+}
+
 fn xfdf_parse(xml: &str) -> Result<Vec<ClipboardAnnotation>, String> {
     use quick_xml::events::Event;
     if xml.len() > MAX_XFDF {
@@ -1394,26 +1439,34 @@ fn xfdf_parse(xml: &str) -> Result<Vec<ClipboardAnnotation>, String> {
     }
     let mut reader = quick_xml::Reader::from_str(xml);
     let mut result = Vec::new();
-    let mut current: Option<ClipboardAnnotation> = None;
-    let mut stack: Vec<Vec<u8>> = Vec::new();
-    let mut saw_xfdf = false;
+    let mut stack = Vec::new();
+    let mut root = ClipboardRoot::Before;
     loop {
         let event = reader.read_event().map_err(explain)?;
         let empty = matches!(&event, Event::Empty(_));
         match event {
             Event::Start(start) | Event::Empty(start) => {
-                let local = start.local_name().as_ref().as_bytes().to_vec();
+                let name = start.local_name();
+                let local = name.as_ref().as_bytes();
                 if stack.len() > 32 {
                     return Err("XFDF nesting limit exceeded".into());
                 }
-                match (stack.last().map(Vec::as_slice), local.as_slice()) {
-                    (None, b"xfdf") if !saw_xfdf => saw_xfdf = true,
-                    (Some(b"xfdf"), b"annots" | b"f") => {}
-                    (Some(b"annots"), b"text" | b"square" | b"circle") => {
-                        let kind = match local.as_slice() {
-                            b"text" => "Text",
-                            b"square" => "Square",
-                            _ => "Circle",
+                let frame = match (stack.last_mut(), local) {
+                    (None, b"xfdf") if matches!(root, ClipboardRoot::Before) => {
+                        root = if empty {
+                            ClipboardRoot::Finished
+                        } else {
+                            ClipboardRoot::Open
+                        };
+                        ClipboardFrame::Root
+                    }
+                    (Some(ClipboardFrame::Root), b"annots") => ClipboardFrame::Annotations,
+                    (Some(ClipboardFrame::Root), b"f") => ClipboardFrame::File,
+                    (Some(ClipboardFrame::Annotations), b"text" | b"square" | b"circle") => {
+                        let (kind, local): (_, &'static [u8]) = match local {
+                            b"text" => ("Text", b"text"),
+                            b"square" => ("Square", b"square"),
+                            _ => ("Circle", b"circle"),
                         };
                         let entry = ClipboardAnnotation {
                             kind,
@@ -1423,71 +1476,62 @@ fn xfdf_parse(xml: &str) -> Result<Vec<ClipboardAnnotation>, String> {
                         };
                         if empty {
                             result.push(entry);
-                        } else {
-                            current = Some(entry);
+                            if result.len() >= MAX_COPIED {
+                                return Err("too many comments in XFDF".into());
+                            }
+                            continue;
                         }
                         if result.len() >= MAX_COPIED {
                             return Err("too many comments in XFDF".into());
                         }
+                        ClipboardFrame::Annotation { local, entry }
                     }
-                    (Some(b"text" | b"square" | b"circle"), b"contents") => {
-                        current.as_mut().ok_or("orphan XFDF contents")?.contents =
-                            Some(String::new());
+                    (Some(ClipboardFrame::Annotation { entry, .. }), b"contents") => {
+                        entry.contents = Some(String::new());
+                        ClipboardFrame::Contents
                     }
-                    (Some(b"text" | b"square" | b"circle"), b"popup") => {
-                        current.as_mut().ok_or("orphan XFDF popup")?.popup =
-                            Some(xfdf_attributes(&start)?);
+                    (Some(ClipboardFrame::Annotation { entry, .. }), b"popup") => {
+                        entry.popup = Some(xfdf_attributes(&start)?);
+                        ClipboardFrame::Popup
                     }
-                    (Some(b"text" | b"square" | b"circle"), b"appearance") => {}
+                    (Some(ClipboardFrame::Annotation { .. }), b"appearance") => {
+                        ClipboardFrame::Appearance
+                    }
                     _ => {
                         return Err(format!(
                             "unsupported XFDF element {}",
-                            String::from_utf8_lossy(&local)
+                            String::from_utf8_lossy(local)
                         ));
                     }
-                }
+                };
                 if !empty {
-                    stack.push(local);
+                    stack.push(frame);
                 }
             }
             Event::End(end) => {
-                let local = stack.pop().ok_or("unexpected XFDF end element")?;
-                if local.as_slice() != end.local_name().as_ref().as_bytes() {
+                let frame = stack.pop().ok_or("unexpected XFDF end element")?;
+                if frame.local_name() != end.local_name().as_ref().as_bytes() {
                     return Err("malformed XFDF element".into());
                 }
-                if matches!(local.as_slice(), b"text" | b"square" | b"circle") {
-                    result.push(current.take().ok_or("orphan XFDF comment")?);
+                match frame {
+                    ClipboardFrame::Root => root = ClipboardRoot::Finished,
+                    ClipboardFrame::Annotation { entry, .. } => result.push(entry),
+                    _ => {}
                 }
             }
-            Event::Text(text)
-                if stack
-                    .last()
-                    .is_some_and(|parent| parent.as_slice() == b"contents") =>
-            {
+            Event::Text(text) if matches!(stack.last(), Some(ClipboardFrame::Contents)) => {
                 let value = text.xml_content(quick_xml::XmlVersion::Implicit1_0);
-                current
-                    .as_mut()
-                    .and_then(|entry| entry.contents.as_mut())
+                xfdf_contents(&mut stack)
                     .ok_or("orphan XFDF text")?
                     .push_str(&value);
             }
-            Event::CData(text)
-                if stack
-                    .last()
-                    .is_some_and(|parent| parent.as_slice() == b"contents") =>
-            {
+            Event::CData(text) if matches!(stack.last(), Some(ClipboardFrame::Contents)) => {
                 let value = text.xml_content(quick_xml::XmlVersion::Implicit1_0);
-                current
-                    .as_mut()
-                    .and_then(|entry| entry.contents.as_mut())
+                xfdf_contents(&mut stack)
                     .ok_or("orphan XFDF text")?
                     .push_str(&value);
             }
-            Event::GeneralRef(entity)
-                if stack
-                    .last()
-                    .is_some_and(|parent| parent.as_slice() == b"contents") =>
-            {
+            Event::GeneralRef(entity) if matches!(stack.last(), Some(ClipboardFrame::Contents)) => {
                 let value = match entity.resolve_char_ref().map_err(explain)? {
                     Some(value) => value,
                     None => match entity
@@ -1502,9 +1546,7 @@ fn xfdf_parse(xml: &str) -> Result<Vec<ClipboardAnnotation>, String> {
                         _ => return Err("unsupported XFDF entity".into()),
                     },
                 };
-                current
-                    .as_mut()
-                    .and_then(|entry| entry.contents.as_mut())
+                xfdf_contents(&mut stack)
                     .ok_or("orphan XFDF entity")?
                     .push(value);
             }
@@ -1513,7 +1555,7 @@ fn xfdf_parse(xml: &str) -> Result<Vec<ClipboardAnnotation>, String> {
             _ => {}
         }
     }
-    if !saw_xfdf || !stack.is_empty() || result.is_empty() {
+    if !matches!(root, ClipboardRoot::Finished) || !stack.is_empty() || result.is_empty() {
         return Err("XFDF does not contain supported comments".into());
     }
     Ok(result)

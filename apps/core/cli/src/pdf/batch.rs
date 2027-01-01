@@ -142,13 +142,20 @@ pub(crate) fn report(args: &[String], session_root: Option<&Root>) -> Result<Val
         jobs.push((source, output));
     }
 
+    let mode = if dry {
+        BatchMode::Plan
+    } else if options.has("--stop-on-error") {
+        BatchMode::StopOnError
+    } else {
+        BatchMode::ContinueOnError
+    };
     let skipped = discovery.records.len();
     let mut records = discovery.records;
     let mut completed = 0;
     let mut failed = 0;
-    let mut stopped = false;
+    let mut completion = BatchCompletion::Drained;
     for (source, output) in jobs {
-        if dry {
+        if matches!(mode, BatchMode::Plan) {
             records.push(
                 json!({"path": source, "output": output, "status": "planned", "steps": steps}),
             );
@@ -162,8 +169,8 @@ pub(crate) fn report(args: &[String], session_root: Option<&Root>) -> Result<Val
             Err(error) => {
                 failed += 1;
                 records.push(json!({"path": source, "status": "error", "error": error}));
-                if options.has("--stop-on-error") {
-                    stopped = true;
+                if matches!(mode, BatchMode::StopOnError) {
+                    completion = BatchCompletion::StoppedOnError;
                     break;
                 }
             }
@@ -199,10 +206,22 @@ pub(crate) fn report(args: &[String], session_root: Option<&Root>) -> Result<Val
         files.write_output(&path, log.as_bytes(), log_identity.is_some())?;
     }
     let report = json!({
-        "completed": completed, "failed": failed, "skipped": skipped, "stopped": stopped,
+        "completed": completed, "failed": failed, "skipped": skipped,
+        "stopped": matches!(completion, BatchCompletion::StoppedOnError),
         "dry_run": dry, "files": records, "log": log,
     });
     Ok(report)
+}
+
+enum BatchMode {
+    Plan,
+    ContinueOnError,
+    StopOnError,
+}
+
+enum BatchCompletion {
+    Drained,
+    StoppedOnError,
 }
 
 fn validate_options(options: &Options<'_>, steps: &[&str]) -> Result<(), String> {

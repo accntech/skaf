@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use lopdf::{Document, IncrementalDocument, Object};
 
-use super::{MAX_OPEN_BYTES, SessionDocument, SessionEdit};
+use super::{MAX_OPEN_BYTES, SessionDocument};
 use crate::automation::filesystem::Root;
 use crate::automation::security::protection;
 
@@ -131,10 +131,7 @@ pub(super) fn document_bytes(
     if !full
         && !item.encrypted
         && !item.security_changed()
-        && !item
-            .history
-            .iter()
-            .any(|change| matches!(change, SessionEdit::Standards(_)))
+        && !item.history.requires_full_rewrite()
         && !item.pending_removal()
         && !item.source.is_empty()
     {
@@ -177,16 +174,21 @@ pub(super) fn document_bytes(
     Ok((output, false))
 }
 
+enum Publication {
+    Replace,
+    Create,
+}
+
 pub(super) fn write_document(path: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
     let explain = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
     let mut scratch = staged_file(path)?;
-    let replace = match fs::symlink_metadata(path) {
+    let publication = match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_file() => {
             scratch
                 .as_file()
                 .set_permissions(metadata.permissions())
                 .map_err(|error| explain(&error))?;
-            true
+            Publication::Replace
         }
         Ok(_) => {
             return Err(format!(
@@ -194,7 +196,7 @@ pub(super) fn write_document(path: &Path, bytes: &[u8]) -> Result<PathBuf, Strin
                 path.display()
             ));
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Publication::Create,
         Err(error) => return Err(explain(&error)),
     };
     scratch.write_all(bytes).map_err(|error| explain(&error))?;
@@ -202,13 +204,11 @@ pub(super) fn write_document(path: &Path, bytes: &[u8]) -> Result<PathBuf, Strin
         .as_file()
         .sync_all()
         .map_err(|error| explain(&error))?;
-    if replace {
-        scratch.persist(path).map_err(|error| explain(&error))?;
-    } else {
-        scratch
-            .persist_noclobber(path)
-            .map_err(|error| explain(&error))?;
+    match publication {
+        Publication::Replace => scratch.persist(path),
+        Publication::Create => scratch.persist_noclobber(path),
     }
+    .map_err(|error| explain(&error))?;
     Ok(path.to_owned())
 }
 

@@ -1164,24 +1164,50 @@ fn marked_texts(pdf: &Document, page: ObjectId) -> Result<BTreeMap<i64, String>,
 
 #[derive(Default)]
 struct Plan {
-    ranges: Vec<std::ops::Range<usize>>,
-    partitions: Vec<usize>,
+    ranges: Vec<ArtifactRange>,
     items: usize,
     unmanaged: bool,
+}
+
+struct ArtifactRange {
+    operations: std::ops::Range<usize>,
+    partition: usize,
 }
 
 impl Plan {
     fn add(&mut self, start: usize, end: usize, partition: usize) {
         self.items += 1;
-        if self.partitions.last() == Some(&partition)
-            && let Some(last) = self.ranges.last_mut()
+        if let Some(last) = self.ranges.last_mut()
+            && last.partition == partition
         {
-            last.end = end + 1;
+            last.operations.end = end + 1;
         } else {
-            self.ranges.push(start..end + 1);
-            self.partitions.push(partition);
+            self.ranges.push(ArtifactRange {
+                operations: start..end + 1,
+                partition,
+            });
         }
     }
+}
+
+enum ArtifactText {
+    Outside,
+    Open {
+        start: usize,
+        partition: usize,
+        eligible: bool,
+        paint: TextPaint,
+    },
+}
+
+enum TextPaint {
+    Empty,
+    Painted,
+}
+
+enum ArtifactPath {
+    Empty,
+    Building { start: usize, partition: usize },
 }
 
 fn artifact_plan(
@@ -1193,9 +1219,8 @@ fn artifact_plan(
     let mut plan = Plan::default();
     let mut scopes = Vec::new();
     let mut partition = 0;
-    let mut text = None;
-    let mut path = None;
-    let mut text_painted = false;
+    let mut text = ArtifactText::Outside;
+    let mut path = ArtifactPath::Empty;
     for (index, op) in stream.operations.iter().enumerate() {
         match op.operator.as_str() {
             "BMC" | "BDC" => {
@@ -1215,31 +1240,51 @@ fn artifact_plan(
                 partition += 1;
             }
             "BT" => {
-                if text.is_some() {
+                if !matches!(text, ArtifactText::Outside) {
                     return Err("nested text objects".into());
                 }
-                text = Some((index, partition, scopes.is_empty()));
-                text_painted = false;
+                text = ArtifactText::Open {
+                    start: index,
+                    partition,
+                    eligible: scopes.is_empty(),
+                    paint: TextPaint::Empty,
+                };
             }
             "Tj" | "TJ" | "'" | "\"" => {
-                text_painted = true;
+                if let ArtifactText::Open { paint, .. } = &mut text {
+                    *paint = TextPaint::Painted;
+                }
             }
             "ET" => {
-                let Some((start, part, eligible)) = text.take() else {
+                let ArtifactText::Open {
+                    start,
+                    partition: part,
+                    eligible,
+                    paint,
+                } = std::mem::replace(&mut text, ArtifactText::Outside)
+                else {
                     return Err("unpaired text object".into());
                 };
-                if eligible && part == partition && text_painted {
+                if eligible && part == partition && matches!(paint, TextPaint::Painted) {
                     plan.add(start, index, part);
                 }
             }
             "m" | "l" | "c" | "v" | "y" | "h" | "re" | "W" | "W*" => {
-                path.get_or_insert((index, partition));
+                if matches!(path, ArtifactPath::Empty) {
+                    path = ArtifactPath::Building {
+                        start: index,
+                        partition,
+                    };
+                }
             }
             "n" => {
-                path = None;
+                path = ArtifactPath::Empty;
             }
             "S" | "s" | "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" => {
-                if let Some((start, part)) = path.take()
+                if let ArtifactPath::Building {
+                    start,
+                    partition: part,
+                } = std::mem::replace(&mut path, ArtifactPath::Empty)
                     && scopes.is_empty()
                     && part == partition
                 {
@@ -1269,14 +1314,17 @@ fn artifact_plan(
             _ => {}
         }
     }
-    if !scopes.is_empty() || text.is_some() || path.is_some() {
+    if !scopes.is_empty()
+        || !matches!(text, ArtifactText::Outside)
+        || !matches!(path, ArtifactPath::Empty)
+    {
         return Err("content boundaries are unpaired within a stream".into());
     }
     Ok(plan)
 }
 
-fn wrap(mut operations: Vec<Operation>, ranges: &[std::ops::Range<usize>]) -> Vec<Operation> {
-    for range in ranges.iter().rev() {
+fn wrap(mut operations: Vec<Operation>, ranges: &[ArtifactRange]) -> Vec<Operation> {
+    for range in ranges.iter().rev().map(|entry| &entry.operations) {
         operations.insert(range.end, Operation::new("EMC", Vec::new()));
         operations.insert(range.start, artifact_open());
     }
@@ -1391,13 +1439,44 @@ struct TextPage {
     marked: bool,
 }
 
-#[derive(Default)]
-struct TextState {
+enum TextObject {
+    Outside,
+    Inside(OpenTextBlock),
+}
+
+struct OpenTextBlock {
+    block: TextBlock,
     line: [f32; 2],
     cursor: [f32; 2],
+}
+
+impl OpenTextBlock {
+    fn move_line(&mut self, delta: [f32; 2]) {
+        self.line[0] += delta[0];
+        self.line[1] += delta[1];
+        self.cursor = self.line;
+    }
+
+    fn next_line(&mut self, leading: f32) {
+        self.line[1] -= leading;
+        self.cursor = self.line;
+    }
+}
+
+#[derive(Default)]
+enum TextVisibility {
+    #[default]
+    Painted,
+    Invisible,
+}
+
+#[derive(Default)]
+struct TextParameters<'a> {
     leading: f32,
     size: f32,
     bold: bool,
+    encoding: Option<lopdf::Encoding<'a>>,
+    visibility: TextVisibility,
 }
 
 fn text_blocks(
@@ -1407,10 +1486,8 @@ fn text_blocks(
 ) -> Result<TextPage, String> {
     let fonts = pdf.get_page_fonts(page).map_err(string_error)?;
     let mut result = TextPage::default();
-    let mut block: Option<TextBlock> = None;
-    let mut state = TextState::default();
-    let mut encoding = None;
-    let mut visible = true;
+    let mut text = TextObject::Outside;
+    let mut parameters = TextParameters::default();
     for (index, op) in operations.iter().enumerate() {
         let number = |index: usize| {
             op.operands
@@ -1421,24 +1498,29 @@ fn text_blocks(
         };
         match op.operator.as_str() {
             "BT" => {
-                if block.is_some() {
+                if matches!(text, TextObject::Inside(_)) {
                     return Err("text objects are nested".into());
                 }
-                state.line = [0., 0.];
-                state.cursor = [0., 0.];
-                block = Some(TextBlock {
-                    first: index,
-                    last: index,
-                    text: String::new(),
-                    size: 0.,
-                    bold: false,
-                    rect: None,
+                text = TextObject::Inside(OpenTextBlock {
+                    block: TextBlock {
+                        first: index,
+                        last: index,
+                        text: String::new(),
+                        size: 0.,
+                        bold: false,
+                        rect: None,
+                    },
+                    line: [0., 0.],
+                    cursor: [0., 0.],
                 });
             }
             "ET" => {
-                let mut current = block
-                    .take()
-                    .ok_or("text object ends without an opening operator")?;
+                let TextObject::Inside(OpenTextBlock {
+                    block: mut current, ..
+                }) = std::mem::replace(&mut text, TextObject::Outside)
+                else {
+                    return Err("text object ends without an opening operator".into());
+                };
                 current.last = index;
                 if !current.text.trim().is_empty() {
                     result.blocks.push(current);
@@ -1456,43 +1538,53 @@ fn text_blocks(
                         .and_then(Object::as_name)
                         .ok()
                         .unwrap_or_default();
-                    state.bold = name.windows(4).any(|w| w.eq_ignore_ascii_case(b"bold"));
-                    encoding = font.get_font_encoding_with_limit(pdf, MAX_CONTENT).ok();
+                    parameters.bold = name.windows(4).any(|w| w.eq_ignore_ascii_case(b"bold"));
+                    parameters.encoding = font.get_font_encoding_with_limit(pdf, MAX_CONTENT).ok();
                 } else {
-                    encoding = None;
-                    state.bold = false;
+                    parameters.encoding = None;
+                    parameters.bold = false;
                 }
-                state.size = number(1)?.abs();
+                parameters.size = number(1)?.abs();
             }
             "Tm" => {
-                state.line = [number(4)?, number(5)?];
-                state.cursor = state.line;
+                let line = [number(4)?, number(5)?];
+                if let TextObject::Inside(current) = &mut text {
+                    current.line = line;
+                    current.cursor = line;
+                }
             }
             "TD" | "Td" => {
                 let y = number(1)?;
-                state.line[0] += number(0)?;
-                state.line[1] += y;
-                state.cursor = state.line;
+                let x = number(0)?;
+                if let TextObject::Inside(current) = &mut text {
+                    current.move_line([x, y]);
+                }
                 if op.operator == "TD" {
-                    state.leading = -y;
+                    parameters.leading = -y;
                 }
             }
-            "TL" => state.leading = number(0)?,
+            "TL" => parameters.leading = number(0)?,
             "T*" => {
-                state.line[1] -= state.leading;
-                state.cursor = state.line;
+                if let TextObject::Inside(current) = &mut text {
+                    current.next_line(parameters.leading);
+                }
             }
-            "Tr" => visible = number(0)? != 3.,
+            "Tr" => {
+                parameters.visibility = if number(0)? == 3. {
+                    TextVisibility::Invisible
+                } else {
+                    TextVisibility::Painted
+                };
+            }
             "Tj" | "TJ" | "'" | "\"" => {
-                let current = block
-                    .as_mut()
-                    .ok_or("text painting occurs outside a text object")?;
-                if !visible {
+                let TextObject::Inside(current) = &mut text else {
+                    return Err("text painting occurs outside a text object".into());
+                };
+                if matches!(parameters.visibility, TextVisibility::Invisible) {
                     continue;
                 }
                 if matches!(op.operator.as_str(), "'" | "\"") {
-                    state.line[1] -= state.leading;
-                    state.cursor = state.line;
+                    current.next_line(parameters.leading);
                 }
                 let mut bytes = Vec::new();
                 if let Some(value) = op.operands.last() {
@@ -1513,18 +1605,18 @@ fn text_blocks(
                 if bytes.is_empty() {
                     continue;
                 }
-                let value = if let Some(encoding) = &encoding {
+                let value = if let Some(encoding) = &parameters.encoding {
                     Document::decode_text(encoding, &bytes).map_err(string_error)?
                 } else {
                     String::from_utf8(bytes).map_err(string_error)?
                 };
-                if !current.text.is_empty() {
-                    current.text.push(' ');
+                if !current.block.text.is_empty() {
+                    current.block.text.push(' ');
                 }
-                current.text.push_str(&value);
-                if state.size > current.size {
-                    current.size = state.size;
-                    current.bold = state.bold;
+                current.block.text.push_str(&value);
+                if parameters.size > current.block.size {
+                    current.block.size = parameters.size;
+                    current.block.bold = parameters.bold;
                 }
                 let advance = value
                     .chars()
@@ -1535,15 +1627,15 @@ fn text_blocks(
                         _ => 0.53,
                     })
                     .sum::<f32>()
-                    * state.size;
+                    * parameters.size;
                 let rect = [
-                    state.cursor[0],
-                    state.cursor[1] - state.size * 0.25,
-                    state.cursor[0] + advance,
-                    state.cursor[1] + state.size * 0.9,
+                    current.cursor[0],
+                    current.cursor[1] - parameters.size * 0.25,
+                    current.cursor[0] + advance,
+                    current.cursor[1] + parameters.size * 0.9,
                 ];
-                current.rect = Some(current.rect.map_or(rect, |old| union(old, rect)));
-                state.cursor[0] += advance;
+                current.block.rect = Some(current.block.rect.map_or(rect, |old| union(old, rect)));
+                current.cursor[0] += advance;
             }
             "BDC" | "BMC" | "EMC" => result.marked = true,
             "Do" => {
@@ -1565,7 +1657,7 @@ fn text_blocks(
             _ => {}
         }
     }
-    if block.is_some() {
+    if matches!(text, TextObject::Inside(_)) {
         return Err("text object is missing its end operator".into());
     }
     Ok(result)

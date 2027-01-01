@@ -94,6 +94,24 @@ pub(crate) fn findings(document: &Document) -> Result<Vec<Value>, String> {
     Ok(findings)
 }
 
+#[derive(Default)]
+struct TextCursor {
+    x: f32,
+    y: f32,
+    line_x: f32,
+    font_size: Option<f32>,
+}
+
+enum TextPhase {
+    Outside,
+    Open(TextCursor),
+}
+
+enum PathPhase {
+    Empty,
+    Rectangle(Rect),
+}
+
 fn audit_page(
     doc: &Document,
     page: ObjectId,
@@ -115,39 +133,42 @@ fn audit_page(
     let operations = Content::decode(&contents).map_err(format)?;
     let mut output = Vec::new();
     let mut text = Vec::new();
-    let mut rect = None;
+    let mut path = PathPhase::Empty;
     let mut fill = Fill::Black;
     let mut saved_fill = Vec::new();
-    let (mut x, mut y, mut line_x, mut size) = (0.0, 0.0, 0.0, 0.0);
-    let mut in_text = false;
+    let mut phase = TextPhase::Outside;
 
     for instruction in operations.operations {
         let operands = &instruction.operands;
-        match instruction.operator.as_str() {
-            "q" if !in_text && saved_fill.len() < 64 => saved_fill.push(fill),
-            "Q" if !in_text => fill = saved_fill.pop().ok_or("unmatched graphics state restore")?,
-            "g" => {
+        match (instruction.operator.as_str(), &mut phase) {
+            ("q", TextPhase::Outside) if saved_fill.len() < 64 => saved_fill.push(fill),
+            ("Q", TextPhase::Outside) => {
+                fill = saved_fill.pop().ok_or("unmatched graphics state restore")?
+            }
+            ("g", _) => {
                 let [gray] = numbers(operands)?;
                 fill = Fill::rgb([gray; 3]);
             }
-            "rg" => fill = Fill::rgb(numbers(operands)?),
-            "re" if rect.is_none() && !in_text => {
+            ("rg", _) => fill = Fill::rgb(numbers(operands)?),
+            ("re", TextPhase::Outside) if matches!(path, PathPhase::Empty) => {
                 let [x, y, width, height] = numbers(operands)?;
-                rect = Some(Rect::new(x, y, x + width, y + height));
+                path = PathPhase::Rectangle(Rect::new(x, y, x + width, y + height));
             }
-            "f" | "F" | "f*" => {
-                let shape = rect.take().ok_or("only rectangular fills are supported")?;
+            ("f" | "F" | "f*", _) => {
+                let PathPhase::Rectangle(shape) = std::mem::replace(&mut path, PathPhase::Empty)
+                else {
+                    return Err("only rectangular fills are supported".to_owned());
+                };
                 if let Some(kind) = fill.kind() {
                     add_finding(&mut output, &text, shape, page_box, number, kind)?;
                 }
             }
-            "n" | "s" | "S" if rect.is_some() => rect = None,
-            "BT" if !in_text => {
-                in_text = true;
-                (x, y, line_x, size) = (0.0, 0.0, 0.0, 0.0);
+            ("n" | "s" | "S", _) if matches!(path, PathPhase::Rectangle(_)) => {
+                path = PathPhase::Empty
             }
-            "ET" if in_text => in_text = false,
-            "Tf" if in_text && operands.len() == 2 => {
+            ("BT", TextPhase::Outside) => phase = TextPhase::Open(TextCursor::default()),
+            ("ET", TextPhase::Open(_)) => phase = TextPhase::Outside,
+            ("Tf", TextPhase::Open(cursor)) if operands.len() == 2 => {
                 let name = operands[0].as_name().map_err(format)?;
                 let font = fonts.get(name).ok_or("missing font resource")?;
                 let family = font
@@ -170,25 +191,35 @@ fn audit_page(
                 {
                     return Err("the text font has an unsupported encoding".to_owned());
                 }
-                [size] = numbers(&operands[1..])?;
+                let [size] = numbers(&operands[1..])?;
                 if size <= 0.0 {
                     return Err("invalid text size".to_owned());
                 }
+                cursor.font_size = Some(size);
             }
-            "Td" if in_text => {
+            ("Td", TextPhase::Open(cursor)) => {
                 let [dx, dy] = numbers(operands)?;
-                line_x += dx;
-                x = line_x;
-                y += dy;
+                cursor.line_x += dx;
+                cursor.x = cursor.line_x;
+                cursor.y += dy;
             }
-            "Tm" if in_text => {
+            ("Tm", TextPhase::Open(cursor)) => {
                 let [a, b, c, d, origin_x, origin_y] = numbers(operands)?;
                 if [a, b, c, d] != [1.0, 0.0, 0.0, 1.0] {
                     return Err("only translated text matrices are supported".to_owned());
                 }
-                (x, line_x, y) = (origin_x, origin_x, origin_y);
+                (cursor.x, cursor.line_x, cursor.y) = (origin_x, origin_x, origin_y);
             }
-            "Tj" if in_text && size > 0.0 && operands.len() == 1 => {
+            (
+                "Tj",
+                TextPhase::Open(TextCursor {
+                    x,
+                    y,
+                    font_size: Some(size),
+                    ..
+                }),
+            ) if operands.len() == 1 => {
+                let size = *size;
                 let bytes = operands[0].as_str().map_err(format)?;
                 if !bytes.iter().all(|byte| (32..=126).contains(byte)) {
                     return Err("only ASCII text is supported".to_owned());
@@ -196,21 +227,24 @@ fn audit_page(
                 let decoded = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
                 let advance = bytes.len() as f32 * size * 0.6;
                 if !decoded.trim().is_empty() {
-                    let box_ = Rect::new(x, y - size * 0.2, x + advance, y + size * 0.75);
+                    let box_ = Rect::new(*x, *y - size * 0.2, *x + advance, *y + size * 0.75);
                     text.push(Text {
                         rect: box_,
                         text: decoded.to_owned(),
                     });
                 }
-                x += advance;
+                *x += advance;
             }
-            operator => return Err(format!("unsupported PDF audit operator {operator:?}")),
+            (operator, _) => return Err(format!("unsupported PDF audit operator {operator:?}")),
         }
         if text.len() > MAX_EVENTS || output.len() > MAX_EVENTS {
             return Err("too many audit operations on one page".to_owned());
         }
     }
-    if in_text || !saved_fill.is_empty() || rect.is_some() {
+    if matches!(phase, TextPhase::Open(_))
+        || !saved_fill.is_empty()
+        || matches!(path, PathPhase::Rectangle(_))
+    {
         return Err("unfinished PDF drawing sequence".to_owned());
     }
 

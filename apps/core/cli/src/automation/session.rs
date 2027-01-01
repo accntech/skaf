@@ -55,7 +55,7 @@ struct Session {
     clipboard: Option<content::objects::Clipboard>,
     trust: security::signatures::Trust,
     dates: dates::DateStyle,
-    js_enabled: bool,
+    js_policy: scripts::Policy,
     root: Option<Root>,
     documents: BTreeMap<usize, SessionDocument>,
     next_id: usize,
@@ -76,11 +76,113 @@ struct SessionDocument {
     layers: layers::Visibility,
     palette: Option<preview::Palette>,
     vm: scripts::State,
-    review: Option<(usize, ocr::Recognition)>,
-    history: Vec<SessionEdit>,
+    review: recognition::ReviewSlot,
+    history: SessionHistory,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SavePoint {
+    Missing,
+    At(usize),
+}
+
+#[derive(Default)]
+enum SaveRequirement {
+    #[default]
+    Ordinary,
+    NewFullCopy,
+}
+
+#[derive(Clone, Copy)]
+enum HistoryDirection {
+    Undo,
+    Redo,
+}
+
+struct SessionHistory {
+    entries: Vec<SessionEdit>,
     position: usize,
-    saved_position: Option<usize>,
-    require_clean_copy: bool,
+    saved: SavePoint,
+    requirement: SaveRequirement,
+}
+
+impl SessionHistory {
+    fn new(saved: SavePoint) -> Self {
+        Self {
+            entries: Vec::new(),
+            position: 0,
+            saved,
+            requirement: SaveRequirement::default(),
+        }
+    }
+
+    fn applied(&self) -> &[SessionEdit] {
+        &self.entries[..self.position]
+    }
+
+    fn since_save(&self) -> &[SessionEdit] {
+        let saved = match self.saved {
+            SavePoint::Missing => 0,
+            SavePoint::At(position) => position,
+        };
+        &self.entries[self.position.min(saved)..self.position.max(saved)]
+    }
+
+    fn requires_full_rewrite(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|change| matches!(change, SessionEdit::Standards(_)))
+    }
+
+    fn dirty(&self) -> bool {
+        self.saved != SavePoint::At(self.position)
+    }
+
+    fn mark_saved(&mut self) {
+        self.saved = SavePoint::At(self.position);
+        self.requirement = SaveRequirement::Ordinary;
+    }
+
+    fn record(&mut self, edit: SessionEdit) {
+        if matches!(self.saved, SavePoint::At(saved) if saved > self.position) {
+            self.saved = SavePoint::Missing;
+        }
+        if edit.changes_private_data() {
+            self.requirement = SaveRequirement::NewFullCopy;
+        }
+        self.entries.truncate(self.position);
+        self.entries.push(edit);
+        self.position += 1;
+    }
+
+    fn target(&self, direction: HistoryDirection) -> Option<usize> {
+        match direction {
+            HistoryDirection::Undo => self.position.checked_sub(1),
+            HistoryDirection::Redo => (self.position < self.entries.len()).then_some(self.position),
+        }
+    }
+
+    fn next_label(&self, direction: HistoryDirection) -> Option<&str> {
+        self.target(direction)
+            .map(|index| self.entries[index].label())
+    }
+
+    fn step(&mut self, pdf: &mut Document, direction: HistoryDirection) -> Result<String, String> {
+        let target = self.target(direction).ok_or_else(|| {
+            String::from(match direction {
+                HistoryDirection::Undo => "nothing to undo",
+                HistoryDirection::Redo => "nothing to redo",
+            })
+        })?;
+        let edit = &self.entries[target];
+        let forward = matches!(direction, HistoryDirection::Redo);
+        edit.apply(pdf, forward)?;
+        if edit.changes_private_data() {
+            self.requirement = SaveRequirement::NewFullCopy;
+        }
+        self.position = target + usize::from(forward);
+        Ok(edit.label().to_owned())
+    }
 }
 
 struct RotationChange {
@@ -218,7 +320,8 @@ impl SessionEdit {
 
 impl SessionDocument {
     fn protection(&self) -> Option<&Opened> {
-        self.history[..self.position]
+        self.history
+            .applied()
             .iter()
             .rev()
             .find_map(|edit| match edit {
@@ -228,8 +331,8 @@ impl SessionDocument {
             .unwrap_or(self.initial_security.as_ref())
     }
     fn security_changed(&self) -> bool {
-        let saved = self.saved_position.unwrap_or(0);
-        self.history[self.position.min(saved)..self.position.max(saved)]
+        self.history
+            .since_save()
             .iter()
             .any(|e| matches!(e, SessionEdit::Security(_)))
     }
@@ -256,17 +359,17 @@ impl SessionDocument {
             "encrypted": self.protection().is_some(),
             "editable": true,
             "read_only_reason": null,
-            "redo": self.history.get(self.position).map(SessionEdit::label),
-            "undo": self.position.checked_sub(1).map(|index| self.history[index].label()),
+            "redo": self.history.next_label(HistoryDirection::Redo),
+            "undo": self.history.next_label(HistoryDirection::Undo),
         })
     }
 
     fn dirty(&self) -> bool {
-        self.saved_position != Some(self.position)
+        self.history.dirty()
     }
 
     fn pending_removal(&self) -> bool {
-        self.require_clean_copy
+        matches!(self.history.requirement, SaveRequirement::NewFullCopy)
     }
 
     fn allow_document_access(&self) -> Result<(), String> {
@@ -281,18 +384,17 @@ impl SessionDocument {
     }
 
     fn record_applied(&mut self, change: SessionEdit) {
-        self.require_clean_copy |= change.changes_private_data();
+        self.history.record(change);
         self.generation += 1;
-        self.review = None;
-        if self
-            .saved_position
-            .is_some_and(|saved| saved > self.position)
-        {
-            self.saved_position = None;
-        }
-        self.history.truncate(self.position);
-        self.history.push(change);
-        self.position += 1;
+        self.review.invalidate();
+    }
+
+    fn step_history(&mut self, direction: HistoryDirection) -> Result<String, String> {
+        let label = self.history.step(&mut self.pdf, direction)?;
+        self.generation += 1;
+        self.vm.reset();
+        self.review.invalidate();
+        Ok(label)
     }
 }
 
@@ -336,11 +438,8 @@ fn new_document_result(
                 layers: Default::default(),
                 palette: None,
                 vm: Default::default(),
-                review: None,
-                history: Vec::new(),
-                position: 0,
-                saved_position: None,
-                require_clean_copy: false,
+                review: Default::default(),
+                history: SessionHistory::new(SavePoint::Missing),
             },
         );
     }

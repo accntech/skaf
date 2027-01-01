@@ -570,25 +570,52 @@ fn hidden_text_count(pdf: &Document) -> Result<usize, String> {
 }
 
 fn hidden_operations(bytes: &[u8]) -> Result<usize, String> {
-    let mut state = 0;
+    #[derive(Clone, Copy, Default)]
+    enum TextVisibility {
+        #[default]
+        Visible,
+        Hidden,
+    }
+
+    let mut visibility = TextVisibility::Visible;
     let mut history = Vec::new();
     let mut count = 0;
     for operation in Content::decode(bytes).map_err(explain)?.operations {
         match operation.operator.as_str() {
             "Tr" => {
-                state = operation
+                let mode = operation
                     .operands
                     .first()
-                    .and_then(|value| value.as_i64().ok())
-                    .unwrap_or_default()
+                    .and_then(|value| value.as_i64().ok());
+                visibility = match mode {
+                    Some(3 | 7) => TextVisibility::Hidden,
+                    _ => TextVisibility::Visible,
+                };
             }
-            "q" => history.push(state),
-            "Q" => state = history.pop().unwrap_or_default(),
-            "Tj" | "TJ" | "'" | "\"" if matches!(state, 3 | 7) => count += 1,
+            "q" => history.push(visibility),
+            "Q" => visibility = history.pop().unwrap_or_default(),
+            "Tj" | "TJ" | "'" | "\"" if matches!(visibility, TextVisibility::Hidden) => count += 1,
             _ => {}
         }
     }
     Ok(count)
+}
+
+#[cfg(test)]
+mod hidden_text_tests {
+    use super::hidden_operations;
+
+    #[test]
+    fn hidden_text_visibility_is_restored_with_the_graphics_state() {
+        let operations = br#"
+            BT
+            (visible) Tj 3 Tr (hidden) Tj
+            q 0 Tr (visible) Tj q 7 Tr (hidden) Tj Q (visible) Tj Q
+            (hidden) Tj
+            ET
+        "#;
+        assert_eq!(hidden_operations(operations).unwrap(), 3);
+    }
 }
 
 fn remove_standard(pdf: &mut Document, args: RemoveId) -> Result<&'static str, String> {

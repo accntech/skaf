@@ -43,6 +43,11 @@ struct Batch {
     stop_on_error: Option<bool>,
 }
 
+enum OnFailure {
+    Stop,
+    Continue,
+}
+
 pub(crate) fn list(
     registry: &[Value],
     args: Value,
@@ -101,6 +106,11 @@ pub(crate) fn batch(
     if batch.steps.len() > MAX_COMMANDS {
         return Err(format!("command_batch accepts up to {MAX_COMMANDS} steps"));
     }
+    let on_failure = if batch.stop_on_error.unwrap_or(true) {
+        OnFailure::Stop
+    } else {
+        OnFailure::Continue
+    };
     let mut completed = 0;
     let mut failed = 0;
     let mut results = Vec::with_capacity(batch.steps.len());
@@ -113,8 +123,9 @@ pub(crate) fn batch(
             Err(error) => {
                 failed += 1;
                 results.push(json!({"ok":false,"error":error}));
-                if batch.stop_on_error.unwrap_or(true) {
-                    break;
+                match on_failure {
+                    OnFailure::Stop => break,
+                    OnFailure::Continue => {}
                 }
             }
         }
