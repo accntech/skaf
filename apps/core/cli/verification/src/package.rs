@@ -176,10 +176,35 @@ pub fn stage(work: &Path, target: &str, binary: Option<&Path>) -> Result<(PathBu
     Ok((staged, report))
 }
 
+fn complete_tool_outcomes(snapshot: &Value, tools: &BTreeMap<String, Value>) -> bool {
+    let Some(rows) = snapshot["tool_outcomes"].as_array() else {
+        return false;
+    };
+    rows.len() == tools.len()
+        && rows.iter().zip(tools.keys()).all(|(row, name)| {
+            let Some(row) = row.as_array() else {
+                return false;
+            };
+            row.len() == 5
+                && row[0].as_str() == Some(name.as_str())
+                && row[1..]
+                    .iter()
+                    .all(|count| count.as_u64().is_some_and(|n| n > 0))
+        })
+}
+
 fn check_release(snapshot: &Value, target: &str, package: &Value) -> Result<()> {
+    let baseline = crate::baseline::Baseline::load()?;
     let identity = &snapshot["identity"];
     ensure!(
         identity["target"] == target
+            && target == baseline.target
+            && identity["reference_sha256"] == baseline.reference_sha256
+            && snapshot["baseline"] == baseline.identity()
+            && snapshot["provenance"] == baseline.provenance()
+            && snapshot["source_inventory"] == contract::source_inventory()?
+            && snapshot["reviewed_commands"] == json!(baseline.reviewed_commands)
+            && snapshot["identical_tool_descriptions"] == json!([])
             && identity["lockfile_sha256"] == digest(root().join("Cargo.lock"))?
             && identity["candidate_sha256"].is_string()
             && identity["candidate_sha256"] == package["binary_sha256"]
@@ -190,6 +215,7 @@ fn check_release(snapshot: &Value, target: &str, package: &Value) -> Result<()> 
             && snapshot["changed_tool_contracts"] == json!([])
             && snapshot["keychain"]["passed"] == true
             && snapshot["registered_tools"] == 233
+            && complete_tool_outcomes(snapshot, &baseline.tools()?)
             && ["reference", "candidate"]
                 .iter()
                 .all(|side| ["distinct_success", "distinct_error"]
@@ -392,7 +418,12 @@ mod tests {
     #[test]
     fn release_requires_qualified_payload_and_complete_results() -> Result<()> {
         let mut snapshot: Value = serde_json::from_str(include_str!("../../QUALIFICATION.json"))?;
-        // Model a qualification for the current dependency graph in the test fixture.
+        // Model a qualification for the current inputs in the test fixture.
+        let baseline = crate::baseline::Baseline::load()?;
+        snapshot["baseline"] = baseline.identity();
+        snapshot["provenance"] = baseline.provenance();
+        snapshot["source_inventory"] = contract::source_inventory()?;
+        snapshot["identity"]["reference_sha256"] = json!(baseline.reference_sha256);
         snapshot["identity"]["lockfile_sha256"] = json!(digest(root().join("Cargo.lock"))?);
         let target = snapshot["identity"]["target"].as_str().unwrap();
         let package = &snapshot["package"];
@@ -402,9 +433,20 @@ mod tests {
             changed[key] = json!("wrong");
             assert!(check_release(&snapshot, target, &changed).is_err());
         }
+        for key in ["baseline", "provenance", "source_inventory"] {
+            let mut missing_evidence = snapshot.clone();
+            missing_evidence.as_object_mut().unwrap().remove(key);
+            assert!(check_release(&missing_evidence, target, package).is_err());
+        }
+        let mut stale_reference = snapshot.clone();
+        stale_reference["identity"]["reference_sha256"] = json!("wrong");
+        assert!(check_release(&stale_reference, target, package).is_err());
         let mut incomplete = snapshot.clone();
         incomplete["outcomes"]["reference"]["distinct_error"] = json!(232);
         assert!(check_release(&incomplete, target, package).is_err());
+        let mut missing_case = snapshot.clone();
+        missing_case["tool_outcomes"][0][4] = json!(0);
+        assert!(check_release(&missing_case, target, package).is_err());
         let mut stale = snapshot.clone();
         stale["identity"]["lockfile_sha256"] = json!("wrong");
         assert!(check_release(&stale, target, package).is_err());

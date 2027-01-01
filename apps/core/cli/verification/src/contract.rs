@@ -1,5 +1,5 @@
 //! Compare public commands and wire schemas against the pinned executable.
-use crate::{checked, digest, renderer, repo_root, root, run};
+use crate::{baseline::Baseline, checked, compare_sources, digest, renderer, repo_root, root, run};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -10,8 +10,6 @@ use std::{
 };
 use walkdir::WalkDir;
 
-pub const REFERENCE_SHA256: &str =
-    "0b9712bf59ef86114f5dd94cea3363d925212325ed529f063d2d9068d728ec3c";
 const REGISTRY: &str = "registry+https://github.com/rust-lang/crates.io-index";
 
 // Scan for project-specific provenance. The CLI itself exposes automation
@@ -123,13 +121,17 @@ fn verify_identity(
 }
 
 pub fn help_commands(executable: &Path) -> Result<BTreeSet<String>> {
+    help_commands_for(executable, "skaf-cli")
+}
+
+fn help_commands_for(executable: &Path, name: &str) -> Result<BTreeSet<String>> {
     let output = run(Command::new(executable).arg("--help"))?;
     let commands: BTreeSet<_> = output
         .lines()
         .filter_map(|line| {
             let mut words = line.split_whitespace();
             let (program, command) = (words.next()?, words.next()?);
-            (program == "skaf-cli" && !command.starts_with('-')).then(|| command.to_owned())
+            (program == name && !command.starts_with('-')).then(|| command.to_owned())
         })
         .collect();
     ensure!(!commands.is_empty(), "Empty CLI help inventory");
@@ -210,7 +212,6 @@ pub fn source_inventory() -> Result<Value> {
     let mut files = vec![
         root().join("Cargo.toml"),
         root().join("Cargo.lock"),
-        root().join("QUALIFICATION.json"),
         renderer::directory().join(renderer::CODEC),
     ];
     for folder in ["src", "tests", "examples"] {
@@ -334,17 +335,83 @@ pub fn dependency_check(target: &str) -> Result<Value> {
     )
 }
 
-pub fn verify(reference: &Path, candidate: &Path, target: &str) -> Result<Value> {
-    let identity = verify_identity(reference, candidate, target, REFERENCE_SHA256, || {
-        build_candidate(target, true)
-    })?;
+pub fn verify(
+    reference: &Path,
+    candidate: &Path,
+    upstream: &Path,
+    upstream_source: &Path,
+    target: &str,
+) -> Result<Value> {
+    let baseline = Baseline::load()?;
+    ensure!(
+        baseline.target == target,
+        "Target does not match the approved baseline"
+    );
+    let identity = verify_identity(
+        reference,
+        candidate,
+        target,
+        &baseline.reference_sha256,
+        || build_candidate(target, true),
+    )?;
     let original_commands = help_commands(reference)?;
     let candidate_commands = help_commands(candidate)?;
-    let baseline = entries(reference)?;
+    ensure!(
+        original_commands == baseline.reviewed_commands,
+        "Regression reference commands changed"
+    );
+    let original = index(&entries(reference)?)?;
     let supplied = entries(candidate)?;
-    let original = index(&baseline)?;
     let current = index(&supplied)?;
-    let descriptions: BTreeSet<_> = baseline
+    let mut reviewed = baseline.tools()?;
+    for tool in reviewed.values_mut() {
+        wire_schema(
+            tool.get_mut("input_schema")
+                .context("Missing reviewed schema")?,
+        )?;
+    }
+    ensure!(
+        current == reviewed && original == reviewed,
+        "CLI tools differ from the approved contract"
+    );
+
+    ensure!(
+        digest(upstream)? == baseline.upstream_sha256,
+        "Unrecognized upstream comparison executable"
+    );
+    let upstream_commands = help_commands_for(upstream, "pdfcraft-cli")?;
+    ensure!(
+        upstream_commands
+            == baseline
+                .reviewed_commands
+                .union(&baseline.upstream_only_commands)
+                .cloned()
+                .collect(),
+        "Unexpected upstream command differences"
+    );
+    let upstream_entries = entries(upstream)?;
+    let mut upstream_tools = index(&upstream_entries)?;
+    for name in &baseline.skaf_author_defaults {
+        let author = upstream_tools
+            .get_mut(name)
+            .and_then(|tool| tool.pointer_mut("/input_schema/properties/author"))
+            .and_then(Value::as_object_mut)
+            .with_context(|| format!("Missing upstream author schema for {name}"))?;
+        ensure!(
+            author.insert("default".to_owned(), json!("User")).is_none(),
+            "Upstream author default changed for {name}"
+        );
+    }
+    ensure!(
+        upstream_tools == reviewed,
+        "Unexpected upstream schema differences"
+    );
+    compare_sources::compare(upstream_source)?;
+    ensure!(
+        digest(upstream)? == baseline.upstream_sha256,
+        "Upstream executable changed during verification"
+    );
+    let descriptions: BTreeSet<_> = upstream_entries
         .iter()
         .map(|entry| {
             entry["description"]
@@ -421,7 +488,7 @@ pub fn verify(reference: &Path, candidate: &Path, target: &str) -> Result<Value>
         repeated.len()
     );
     Ok(
-        json!({"identity":identity,"source_inventory":sources,"repeated_tool_descriptions":repeated,
+        json!({"identity":identity,"baseline":baseline.identity(),"provenance":baseline.provenance(),"source_inventory":sources,"repeated_tool_descriptions":repeated,
         "candidate_tools":current.keys().collect::<Vec<_>>(),"reference_commands":original_commands,
         "missing_commands":missing_commands,"extra_commands":extra_commands,"reference_tool_count":original.len(),
         "candidate_tool_count":current.len(),"missing_tools":missing_tools,"extra_tools":extra_tools,

@@ -1,4 +1,5 @@
 //! Release and compatibility tooling. This crate never links into skaf-cli.
+mod baseline;
 mod compare_sources;
 mod contract;
 mod fonts;
@@ -60,6 +61,10 @@ enum Action {
         #[arg(long)]
         candidate: PathBuf,
         #[arg(long)]
+        upstream: PathBuf,
+        #[arg(long)]
+        upstream_source: PathBuf,
+        #[arg(long)]
         target: String,
         #[arg(long)]
         output: Option<PathBuf>,
@@ -69,6 +74,10 @@ enum Action {
     Preflight {
         #[arg(long)]
         reference: PathBuf,
+        #[arg(long)]
+        upstream: PathBuf,
+        #[arg(long)]
+        upstream_source: PathBuf,
         #[arg(long)]
         output: PathBuf,
         /// Compare public identity lists in memory. Only pass/fail and counts are saved.
@@ -233,12 +242,16 @@ fn main() -> Result<()> {
         Action::VerifyContract {
             reference,
             candidate,
+            upstream,
+            upstream_source,
             target,
             output,
         } => {
             let report = contract::verify(
                 &reference.canonicalize()?,
                 &candidate.canonicalize()?,
+                &upstream.canonicalize()?,
+                &upstream_source,
                 &target,
             )?;
             if let Some(path) = output {
@@ -250,9 +263,17 @@ fn main() -> Result<()> {
         #[cfg(unix)]
         Action::Preflight {
             reference,
+            upstream,
+            upstream_source,
             output,
             compare_keychain,
-        } => preflight::execute(&reference, &output, compare_keychain),
+        } => preflight::execute(
+            &reference,
+            &upstream,
+            &upstream_source,
+            &output,
+            compare_keychain,
+        ),
         #[cfg(unix)]
         Action::ExerciseMatrix {
             preflight,

@@ -2,11 +2,11 @@ use crate::support::{FixtureDirectory, invoke, successful_stdout};
 use serde_json::Value;
 
 // This is a local regression fixture. The release verifier independently
-// checks the original executable and its digest before promotion.
+// checks the qualified regression reference and its digest before promotion.
 #[test]
 fn candidate_commands_and_wire_contracts_match_the_checked_in_inventory() {
-    let qualification: Value =
-        serde_json::from_str(include_str!("../../../QUALIFICATION.json")).unwrap();
+    let baseline: Value =
+        serde_json::from_str(include_str!("../../../verification/BASELINE.json")).unwrap();
     let output = invoke(&["--help"], None);
     let commands: std::collections::BTreeSet<_> = successful_stdout(&output)
         .lines()
@@ -18,7 +18,7 @@ fn candidate_commands_and_wire_contracts_match_the_checked_in_inventory() {
         .collect();
     assert_eq!(
         serde_json::json!(commands),
-        qualification["reviewed_commands"]
+        baseline["reviewed_commands"]
     );
 
     let expected: std::collections::BTreeMap<String, Value> =

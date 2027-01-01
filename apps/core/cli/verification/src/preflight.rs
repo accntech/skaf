@@ -1,7 +1,8 @@
 //! Run the same integration test executables against both builds and the isolated package.
 
 use crate::{
-    capture, checked, contract, digest, package, renderer, repo_root, root, run, write_json,
+    baseline::Baseline, capture, checked, contract, digest, package, renderer, repo_root, root,
+    run, write_json,
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -244,7 +245,7 @@ fn provider(name: &str) -> Option<PathBuf> {
         })
 }
 
-fn provider_inventory() -> Result<Value> {
+pub(crate) fn provider_inventory() -> Result<Value> {
     let mut inventory = json!({});
     for name in ["tesseract", "openssl", "lpstat", "lp", "security"] {
         let Some(path) = provider(name) else {
@@ -400,14 +401,21 @@ pub(crate) fn package_summary(package: &Value) -> Result<Value> {
     Ok(Value::Object(summary))
 }
 
-pub fn execute(reference: &Path, output: &Path, compare_keychain: bool) -> Result<()> {
+pub fn execute(
+    reference: &Path,
+    upstream: &Path,
+    upstream_source: &Path,
+    output: &Path,
+    compare_keychain: bool,
+) -> Result<()> {
+    let baseline = Baseline::load()?;
     ensure!(
         env::var_os("SKAF_OPENSSL").is_none() && env::var_os("SKAF_TESSERACT").is_none(),
         "For release verification, select providers through PATH so both executables use the same recorded tools."
     );
     let reference = reference.canonicalize()?;
     ensure!(
-        digest(&reference)? == contract::REFERENCE_SHA256,
+        digest(&reference)? == baseline.reference_sha256,
         "Unrecognized reference executable"
     );
     let target = run(Command::new("rustc").args(["--print", "host-tuple"]))?;
@@ -428,7 +436,13 @@ pub fn execute(reference: &Path, output: &Path, compare_keychain: bool) -> Resul
     let work = scratch.path().canonicalize()?;
     let inputs = contract::source_inventory()?;
     let (binary, package) = package::stage(&work, target, None)?;
-    let comparison = contract::verify(&reference, &binary, target)?;
+    let comparison = contract::verify(
+        &reference,
+        &binary,
+        &upstream.canonicalize()?,
+        upstream_source,
+        target,
+    )?;
     let programs = drivers(target)?;
     let mut report = json!({
         "numeric_codec":numeric_codec, "package":package, "contract":comparison, "all_targets":sources,
@@ -442,7 +456,7 @@ pub fn execute(reference: &Path, output: &Path, compare_keychain: bool) -> Resul
     }
     ensure!(
         package["binary_sha256"] == digest(&binary)?
-            && digest(&reference)? == contract::REFERENCE_SHA256,
+            && digest(&reference)? == baseline.reference_sha256,
         "Tested executable changed during verification"
     );
     renderer::verify_tree()?;

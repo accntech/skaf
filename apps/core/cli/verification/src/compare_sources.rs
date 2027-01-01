@@ -1,5 +1,5 @@
 //! Compare authored files with a Git archive without extracting upstream sources.
-use crate::{renderer, root};
+use crate::{baseline::Baseline, renderer, root};
 use anyhow::{Context, Result, ensure};
 use regex::Regex;
 use serde_json::json;
@@ -13,8 +13,6 @@ use std::{
 };
 use walkdir::WalkDir;
 
-const UPSTREAM: &str = "b28a7e4f52e6f4cc1f3f7e4fd0884a89f85b4035";
-const REVIEWED: &str = "78ec6cad61afcdc532f02a57e9daeacf211c363b96d72433870b5d1bf71fa5e6";
 type Feature = (&'static str, String);
 
 fn is_source(path: &Path) -> bool {
@@ -111,6 +109,7 @@ fn scan(reader: impl Read, mut check: impl FnMut(&[u8])) -> Result<usize> {
 }
 
 pub fn compare(repo: &Path) -> Result<()> {
+    let baseline = Baseline::load()?;
     let quoted = Regex::new(r#""([^"\n]{25,})""#)?;
     let paths = authored()?;
     let mut local: HashMap<Feature, BTreeSet<&Path>> = HashMap::new();
@@ -123,7 +122,7 @@ pub fn compare(repo: &Path) -> Result<()> {
     let mut git = Command::new("git")
         .arg("-C")
         .arg(repo)
-        .args(["archive", UPSTREAM])
+        .args(["archive", &baseline.upstream_revision])
         .stdout(Stdio::piped())
         .spawn()?;
     let output = git.stdout.take().context("Missing archive stream")?;
@@ -144,7 +143,7 @@ pub fn compare(repo: &Path) -> Result<()> {
     }
     println!(
         "{}",
-        json!({"revision":UPSTREAM,"authored":paths.len(),"upstream":scanned,"shared":shared})
+        json!({"revision":baseline.upstream_revision,"authored":paths.len(),"upstream":scanned,"shared":shared})
     );
     // Print only local paths and evidence. Never export the reference text.
     for key in &hits {
@@ -154,7 +153,7 @@ pub fn compare(repo: &Path) -> Result<()> {
     let actual = fingerprint(&hits)?;
     println!("Reviewed overlap fingerprint {actual}");
     ensure!(
-        actual == REVIEWED,
+        actual == baseline.upstream_overlap_sha256,
         "Overlaps changed and require source review"
     );
     Ok(())

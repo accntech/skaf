@@ -1,0 +1,45 @@
+{
+  "id": "skaf-cli-regression-v2",
+  "target": "aarch64-apple-darwin",
+  "reference_commit": "1bc8f322",
+  "reference_sha256": "8d88aba536e0daf2f260d2e8290b35cdab8ab2979c08e95bc02c5b22ecb2b212",
+  "reference_lockfile_sha256": "6d8b45b15b6a7ec91daf595a90a6ac23b9e5c60ca73febaeff27cac7081d6e4c",
+  "reference_archive_sha256": "78a08260bf1863d40c884f0507e4d2ed485d5e33e7bd0de2a37c2bc6c16d7637",
+  "upstream_revision": "b28a7e4f52e6f4cc1f3f7e4fd0884a89f85b4035",
+  "upstream_sha256": "239dc26699e9566c221f6375889764d4eaa3322de1ec6e77d8a95aa79bcb8093",
+  "upstream_overlap_sha256": "78ec6cad61afcdc532f02a57e9daeacf211c363b96d72433870b5d1bf71fa5e6",
+  "tools_sha256": "450ba1758e27472ffbb8fe43cdf664bbf72f39c1f2784f489f8ec6620af91fa8",
+  "reviewed_commands": [
+    "audit",
+    "batch",
+    "check",
+    "combine",
+    "edit",
+    "extract",
+    "info",
+    "render",
+    "run",
+    "split",
+    "text",
+    "tools"
+  ],
+  "upstream_only_commands": [
+    "mcp",
+    "ui"
+  ],
+  "skaf_author_defaults": [
+    "comment_add",
+    "comment_mark",
+    "comment_reply",
+    "comment_set_status",
+    "fill_sign_add",
+    "measure_angle",
+    "measure_area",
+    "measure_diameter",
+    "measure_distance",
+    "measure_perimeter",
+    "measure_radius",
+    "redact_mark",
+    "stamp_custom"
+  ]
+}

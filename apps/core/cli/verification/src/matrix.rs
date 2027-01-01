@@ -1,6 +1,6 @@
 //! Measure only explicit tool outcomes, separately from uninstrumented acceptance.
 
-use crate::{contract, digest, package, preflight, run, write_json};
+use crate::{baseline::Baseline, contract, digest, package, preflight, run, write_json};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -148,6 +148,9 @@ fn qualification(report: &Value, stats: &Value) -> Result<Value> {
         "release_promoted":false,
         "prior_notice_retained":package["member_hashes"].get("notices/legacy-MIT.txt").is_some(),
         "identity":contract["identity"],
+        "baseline":contract["baseline"],
+        "provenance":contract["provenance"],
+        "source_inventory":contract["source_inventory"],
         "toolchain":package["inventory"]["rust"],
         "first_party_files":contract["source_inventory"]["sha256"].as_object().context("Missing source hashes")?.len(),
         "marker_findings":contract["source_inventory"]["findings"],
@@ -288,6 +291,7 @@ pub fn execute(
     summary: Option<&Path>,
     archive: Option<&Path>,
 ) -> Result<()> {
+    let baseline = Baseline::load()?;
     let report: Value = serde_json::from_slice(&fs::read(preflight)?)?;
     let identity = &report["contract"]["identity"];
     let target = run(Command::new("rustc").args(["--print", "host-tuple"]))?;
@@ -295,7 +299,14 @@ pub fn execute(
     ensure!(
         report["preflight_passed"] == true
             && report["failed_drivers"] == json!([])
-            && identity["reference_sha256"] == contract::REFERENCE_SHA256
+            && target == baseline.target
+            && identity["reference_sha256"] == baseline.reference_sha256
+            && report["contract"]["baseline"] == baseline.identity()
+            && report["contract"]["provenance"] == baseline.provenance()
+            && report["providers"] == preflight::provider_inventory()?
+            && env::var_os("SKAF_OPENSSL").is_none()
+            && env::var_os("SKAF_TESSERACT").is_none()
+            && contract::passed(&report["contract"])
             && identity["target"] == target
             && report["contract"]["source_inventory"] == contract::source_inventory()?
             && preflight::failed_drivers(&report)?.is_empty(),

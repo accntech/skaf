@@ -83,16 +83,20 @@ Distribute the verified CLI archive `dist/skaf-cli-macos.tar.gz` or keep the exe
 
 For everyday compatibility checks, run `cargo test --locked --manifest-path cli/Cargo.toml --test compatibility candidate_commands_and_wire_contracts`. This compares the command list with the reviewed list and checks all 233 tool names, command IDs, read-only flags and input schemas against [the local development snapshot](../apps/core/cli/tests/automation/session/tools.json). The snapshot records the current candidate and runs without a reference executable or sandbox. Review each affected entry when changing a public contract. Release qualification still checks the pinned original independently.
 
-Run CLI release qualification on macOS with the native Rust toolchain, Xcode command-line tools, and the exact reference executable listed by SHA-256 in the qualification record. The verifier uses an offline Cargo build. Fetch the locked dependencies before running it. It also uses macOS's `sandbox-exec` for its isolated acceptance tests. Make OpenSSL and Tesseract available on `PATH` for the workflows that use them.
+The approved [CLI baseline](../apps/core/cli/verification/BASELINE.json) uses the exact candidate from the previous qualification as the regression reference. The original qualification is preserved at commit `1bc8f322`. If the reference needs to be recovered, build the standalone CLI from that commit with its locked verifier. Check the executable and archive against the recorded hashes before using it. The separately pinned upstream build and source revision supply the provenance comparison.
 
-From `apps/core`, run preflight with your local reference path and a path for the report.
+Run qualification on native macOS using the pinned Rust toolchain and Xcode tools. Fetch the locked dependencies before running the offline build. Put the recorded OpenSSL and Tesseract executables first on `PATH` and unset `SKAF_OPENSSL` and `SKAF_TESSERACT` for both binaries. The verifier uses `sandbox-exec` for isolated acceptance. The live keychain check compares identities in memory and reports only the result and counts.
+
+From `apps/core`, run preflight with the qualified reference, the pinned upstream executable, and the upstream Git checkout.
 
 ```sh
 cargo run --locked --manifest-path cli/verification/Cargo.toml -- \
-  preflight --reference /path/to/pinned/reference --output /path/to/preflight.json
+  preflight --reference /path/to/qualified/skaf-cli \
+  --upstream /path/to/upstream-cli --upstream-source /path/to/upstream-checkout \
+  --output /path/to/preflight.json --compare-keychain
 ```
 
-Then run `exercise-matrix` with the passing report, the same reference, and a release candidate whose binary digest matches the report. Use `--summary` to write the resulting qualification record to a separate path for review. Use `package-macos release --check` in the verifier to check an assembled release against the reviewed record without installing it.
+Run `exercise-matrix` with the passing report, the same reference, and the release candidate whose binary digest matches the report. Use `--summary` to write the new qualification record to a separate path for review and `--archive` to export the verified release archive. After reviewing and adopting the generated record, run `package-macos release --check` to verify the exact package without installing it.
 
 ### GPUI hot reload
 
