@@ -6,7 +6,7 @@ use gpui::{
     TouchDragEvent, TouchPhase, VisualTestContext, point, px, size,
 };
 
-use super::{FORMULA_BAR_MAX, FORMULA_BAR_MIN, FORMULA_BAR_STEP};
+use super::{FORMULA_BAR_MIN, FORMULA_BAR_STEP, NAME_BOX_MIN_WIDTH};
 use crate::{OfficeView, PreparedOffice, Root, Target};
 use skaf_sheets_engine::{CellValue, WorkbookSession};
 
@@ -308,6 +308,9 @@ fn formula_bar_resizes_without_changing_the_selection_or_draft() -> anyhow::Resu
         render(cx, window)
     };
     assert_eq!(bar_height(&mut visual), FORMULA_BAR_MIN);
+    let function = visual.debug_bounds("sheets-insert-function").unwrap();
+    let field = visual.debug_bounds("sheets-formula-field").unwrap();
+    assert_eq!(field.left() - function.right(), px(4.));
     let divider = visual.debug_bounds("sheets-formula-resize").unwrap();
     let start = point(divider.center().x, divider.bottom() - px(1.));
     capture(&mut cx)?;
@@ -321,20 +324,23 @@ fn formula_bar_resizes_without_changing_the_selection_or_draft() -> anyhow::Resu
         }),
     )?;
     capture(&mut cx)?;
-    for step in 1..=16 {
+    let drag_steps = 24;
+    let drag_step = px(8.);
+    for step in 1..=drag_steps {
         dispatch(
             &mut cx,
             PlatformInput::MouseMove(MouseMoveEvent {
-                position: point(start.x, start.y + px(4. * step as f32)),
+                position: point(start.x, start.y + drag_step * step as f32),
                 pressed_button: Some(MouseButton::Left),
                 modifiers: Default::default(),
             }),
         )?;
         capture(&mut cx)?;
     }
-    let restored_height = FORMULA_BAR_MIN + px(64.);
+    let drag_distance = drag_step * drag_steps as f32;
+    let restored_height = FORMULA_BAR_MIN + drag_distance;
     assert_eq!(bar_height(&mut visual), restored_height);
-    let end = point(start.x + px(80.), start.y + px(64.));
+    let end = point(start.x + px(80.), start.y + drag_distance);
     dispatch(
         &mut cx,
         PlatformInput::MouseUp(MouseUpEvent {
@@ -397,10 +403,6 @@ fn formula_bar_resizes_without_changing_the_selection_or_draft() -> anyhow::Resu
     key(&mut cx, "down")?;
     assert_eq!(bar_height(&mut visual), restored_height + FORMULA_BAR_STEP);
     capture(&mut cx)?;
-    key(&mut cx, "end")?;
-    key(&mut cx, "down")?;
-    assert_eq!(bar_height(&mut visual), FORMULA_BAR_MAX);
-    capture(&mut cx)?;
     key(&mut cx, "home")?;
     assert_eq!(bar_height(&mut visual), FORMULA_BAR_MIN);
     capture(&mut cx)?;
@@ -431,6 +433,171 @@ fn formula_bar_resizes_without_changing_the_selection_or_draft() -> anyhow::Resu
         assert_eq!(editor.selection, Some(target));
         assert_eq!(editor.input.read(cx).value().as_ref(), DRAFT);
         assert!(editor.sheets.formula_resize_origin.is_none());
+    })?;
+    Ok(())
+}
+
+#[test]
+fn name_box_drag_resizes_without_disrupting_formula_editing() -> anyhow::Result<()> {
+    const DRAFT: &str = "=ROUND(C4*1.12, 2)";
+    let output = std::env::var_os("SKAF_SHEETS_NAME_BOX_CAPTURE").map(PathBuf::from);
+    if let Some(output) = &output {
+        std::fs::create_dir_all(output)?;
+    }
+    let mut cx = HeadlessAppContext::with_platform(
+        gpui_platform::current_text_system(),
+        Arc::new(ui::SolarIcons),
+        if output.is_some() {
+            gpui_platform::current_headless_renderer
+        } else {
+            || Ok(None)
+        },
+    );
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        ui::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let mut editor = None;
+    let window: AnyWindowHandle = cx
+        .open_window(size(px(640.), px(420.)), |w, cx| {
+            let book = cx.new(|cx| {
+                let mut book = OfficeView::workbook_tab(None, w, cx);
+                book.show_navigation = false;
+                book.show_inspector = false;
+                book
+            });
+            editor = Some(book.clone());
+            cx.new(|cx| Root::new(book, w, cx))
+        })?
+        .into();
+    let editor = editor.unwrap();
+    let target = Target::Cell(0, 23, 4);
+    render(&mut cx, window)?;
+    cx.update_window(window, |_, w, cx| {
+        editor.update(cx, |book, cx| {
+            book.select(target, w, cx);
+            assert_eq!(book.selection, Some(target));
+            book.input.update(cx, |input, cx| {
+                input.set_value(DRAFT, w, cx);
+                input.focus(w, cx);
+            });
+        });
+    })?;
+    render(&mut cx, window)?;
+    let mut selector_app = TestAppContext::single();
+    selector_app.app = cx.app.clone();
+    let mut visual = VisualTestContext::from_window(window, &selector_app);
+    let name_width =
+        |view: &mut VisualTestContext| view.debug_bounds("sheets-formula-name").unwrap().size.width;
+    let formula_width = |view: &mut VisualTestContext| {
+        view.debug_bounds("sheets-formula-field")
+            .unwrap()
+            .size
+            .width
+    };
+    let handle = |view: &mut VisualTestContext| {
+        view.debug_bounds("sheets-name-box-resize")
+            .unwrap()
+            .center()
+    };
+    let dispatch = |cx: &mut HeadlessAppContext, event: PlatformInput| -> anyhow::Result<()> {
+        cx.update_window(window, |_, w, cx| w.dispatch_event(event, cx))?;
+        render(cx, window)
+    };
+    let press = |cx: &mut HeadlessAppContext, position| {
+        dispatch(
+            cx,
+            PlatformInput::MouseDown(MouseDownEvent {
+                position,
+                button: MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }),
+        )
+    };
+    let move_pointer = |cx: &mut HeadlessAppContext, position, pressed_button| {
+        dispatch(
+            cx,
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position,
+                pressed_button,
+                modifiers: Default::default(),
+            }),
+        )
+    };
+    let release = |cx: &mut HeadlessAppContext, position| {
+        dispatch(
+            cx,
+            PlatformInput::MouseUp(MouseUpEvent {
+                position,
+                button: MouseButton::Left,
+                click_count: 1,
+                modifiers: Default::default(),
+            }),
+        )
+    };
+    let mut frame = 0;
+    let mut capture = |cx: &mut HeadlessAppContext| -> anyhow::Result<()> {
+        if let Some(output) = &output {
+            cx.capture_screenshot(window)?
+                .save(output.join(format!("{frame:03}.png")))?;
+            frame += 1;
+        }
+        Ok(())
+    };
+
+    let initial_width = name_width(&mut visual);
+    let initial_formula_width = formula_width(&mut visual);
+    let start = handle(&mut visual);
+    capture(&mut cx)?;
+    press(&mut cx, start)?;
+    capture(&mut cx)?;
+    for delta in (12..=180).step_by(12) {
+        move_pointer(
+            &mut cx,
+            point(start.x + px(delta as f32), start.y),
+            Some(MouseButton::Left),
+        )?;
+        capture(&mut cx)?;
+    }
+    let wide = name_width(&mut visual);
+    assert_eq!(wide, initial_width + px(180.));
+    assert_eq!(formula_width(&mut visual), initial_formula_width - px(180.));
+    let end = point(start.x + px(180.), start.y + px(40.));
+    release(&mut cx, end)?;
+    move_pointer(&mut cx, point(end.x + px(40.), end.y), None)?;
+    assert_eq!(name_width(&mut visual), wide);
+    capture(&mut cx)?;
+
+    visual.simulate_resize(size(px(300.), px(420.)));
+    render(&mut cx, window)?;
+    assert!(name_width(&mut visual) < wide);
+    assert!(formula_width(&mut visual) >= px(50.));
+    visual.simulate_resize(size(px(640.), px(420.)));
+    render(&mut cx, window)?;
+    assert_eq!(name_width(&mut visual), wide);
+
+    let start = handle(&mut visual);
+    press(&mut cx, start)?;
+    capture(&mut cx)?;
+    for delta in (15..=225).step_by(15) {
+        move_pointer(
+            &mut cx,
+            point(start.x - px(delta as f32), start.y),
+            Some(MouseButton::Left),
+        )?;
+        capture(&mut cx)?;
+    }
+    assert_eq!(name_width(&mut visual), NAME_BOX_MIN_WIDTH);
+    release(&mut cx, point(start.x - px(225.), start.y))?;
+    capture(&mut cx)?;
+    cx.update_window(window, |_, w, cx| {
+        let editor = editor.read(cx);
+        let input = editor.input.read(cx);
+        assert_eq!(editor.selection, Some(target));
+        assert_eq!(input.value().as_ref(), DRAFT);
+        assert!(input.focus_handle(cx).is_focused(w));
     })?;
     Ok(())
 }

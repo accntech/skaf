@@ -5,6 +5,7 @@ use desktop_shell::controls::{PAGE_TOOLBAR_HEIGHT, flyout, property_section, sec
 use desktop_shell::motion;
 use desktop_shell::sidebar::{Sidebar, Widths};
 use gpui::{prelude::*, *};
+use gpui_base::{ResizeHandleState, resize_handle};
 use gpui_component::{
     ActiveTheme as _, Icon, Side, Sizable as _,
     command::{Command, CommandItem, CommandState},
@@ -56,10 +57,12 @@ const NAVIGATION_ROW_INSET: Pixels = px(9.);
 const SHEET_COMMANDS_WIDTH: Pixels = px(1080.);
 const FORMULA_BAR_MIN: Pixels = px(32.);
 const FORMULA_BAR_DEFAULT_EXPANDED: Pixels = px(72.);
-const FORMULA_BAR_MAX: Pixels = px(152.);
 const FORMULA_BAR_STEP: Pixels = px(16.);
 const FORMULA_BAR_PADDING: Pixels = px(4.);
 const FORMULA_FIELD_RADIUS: Pixels = px(4.);
+const NAME_BOX_MIN_WIDTH: Pixels = px(60.);
+// Leave room for the formula controls and part of the text field.
+const FORMULA_BAR_WIDTH_RESERVE: Pixels = px(150.);
 const MIN_ACTIVE_TAB_WIDTH: Pixels = px(80.);
 const MAX_SHEET_TAB_WIDTH: Pixels = px(230.);
 const CELL_TYPES: [(CellKind, &str, &str); 3] = [
@@ -215,6 +218,14 @@ struct FormulaResize {
     touch_origin: Option<Point<Pixels>>,
 }
 
+struct NameBoxDrag;
+
+impl Render for NameBoxDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
 pub(crate) struct SheetsChrome {
     navigation_query: Entity<InputState>,
     navigation_highlight: Option<NavigatorTarget>,
@@ -245,6 +256,8 @@ pub(crate) struct SheetsChrome {
     search: SheetSearch,
     focus: bool,
     focus_inspector: bool,
+    name_box_width: Option<Pixels>,
+    name_box_drag_origin: Option<(Pixels, Pixels)>,
     formula_bar_height: Pixels,
     formula_expanded_height: Pixels,
     formula_resize_focus: FocusHandle,
@@ -337,6 +350,8 @@ impl SheetsChrome {
             search: SheetSearch::Idle,
             focus: false,
             focus_inspector: false,
+            name_box_width: None,
+            name_box_drag_origin: None,
             formula_bar_height: FORMULA_BAR_MIN,
             formula_expanded_height: FORMULA_BAR_DEFAULT_EXPANDED,
             formula_resize_focus: cx.focus_handle().tab_stop(true),
@@ -1079,7 +1094,7 @@ impl OfficeView {
     }
 
     fn set_formula_bar_height(&mut self, height: Pixels, cx: &mut Context<Self>) {
-        let height = height.clamp(FORMULA_BAR_MIN, FORMULA_BAR_MAX);
+        let height = height.max(FORMULA_BAR_MIN);
         if height != self.sheets.formula_bar_height {
             self.sheets.formula_bar_height = height;
             if height > FORMULA_BAR_MIN && self.sheets.formula_resize_origin.is_none() {
@@ -1222,7 +1237,6 @@ impl OfficeView {
             .aria_orientation(Orientation::Horizontal)
             .aria_numeric_value(f64::from(f32::from(self.sheets.formula_bar_height)))
             .aria_min_numeric_value(f64::from(f32::from(FORMULA_BAR_MIN)))
-            .aria_max_numeric_value(f64::from(f32::from(FORMULA_BAR_MAX)))
             .aria_numeric_value_step(f64::from(f32::from(FORMULA_BAR_STEP)))
             .track_focus(focus)
             .absolute()
@@ -1250,7 +1264,6 @@ impl OfficeView {
                     "up" => height - FORMULA_BAR_STEP,
                     "down" => height + FORMULA_BAR_STEP,
                     "home" => FORMULA_BAR_MIN,
-                    "end" => FORMULA_BAR_MAX,
                     _ => return,
                 };
                 view.set_formula_bar_height(next, cx);
@@ -1312,15 +1325,22 @@ impl OfficeView {
         let field_border = c.controls.border;
         let bar_bg = if c.dark { c.bg } else { rgb(0xffffff) };
         let border_color = if c.dark { c.line } else { rgb(0xd4d4d4) };
-        let address_width = if let Some(Target::Cell(_, row, column)) = self.selection {
-            let address_len = column_label(column).len() + (row + 1).ilog10() as usize + 1;
-            px(28. + address_len as f32 * 7.)
-        } else {
-            px(60.)
-        };
-        let name_width = (width - px(260.))
-            .clamp(px(60.), px(96.))
-            .max(address_width);
+        let max_name_width = (width - FORMULA_BAR_WIDTH_RESERVE).max(NAME_BOX_MIN_WIDTH);
+        let name_width = self
+            .sheets
+            .name_box_width
+            .unwrap_or_else(|| {
+                let address_width = if let Some(Target::Cell(_, row, column)) = self.selection {
+                    let address_len = column_label(column).len() + (row + 1).ilog10() as usize + 1;
+                    px(28. + address_len as f32 * 7.)
+                } else {
+                    NAME_BOX_MIN_WIDTH
+                };
+                (width - px(260.))
+                    .clamp(NAME_BOX_MIN_WIDTH, px(96.))
+                    .max(address_width)
+            })
+            .min(max_name_width);
         let name_focused = self.go_to.read(cx).focus_handle(cx).is_focused(window);
 
         let ranges_editor = cx.weak_entity();
@@ -1355,15 +1375,58 @@ impl OfficeView {
                 menu
             });
 
-        let divider = || {
-            div()
-                .w(px(1.))
-                .h(px(16.))
-                .mt(px(4.))
-                .flex_none()
-                .bg(border_color)
+        let resize_name_box = move |view: &mut Self, x: Pixels, cx: &mut Context<Self>| {
+            if let Some((start_x, start_width)) = view.sheets.name_box_drag_origin {
+                let width = (start_width + x - start_x).clamp(NAME_BOX_MIN_WIDTH, max_name_width);
+                let current = view
+                    .sheets
+                    .name_box_width
+                    .unwrap_or(name_width)
+                    .min(max_name_width);
+                if width != current {
+                    view.sheets.name_box_width = Some(width);
+                    cx.notify();
+                }
+            }
         };
-
+        let editor = cx.weak_entity();
+        // The shared handle's grab area extends into the gaps beside this line.
+        let name_box_divider = div()
+            .relative()
+            .w(px(1.))
+            .h(px(16.))
+            .mt(px(4.))
+            .flex_none()
+            .child(
+                resize_handle("sheets-name-box-resize", Axis::Horizontal)
+                    .debug_selector(|| "sheets-name-box-resize".into())
+                    .with_appearance(Rc::new(move |handle, _, _| {
+                        let color = if handle.state() == ResizeHandleState::Idle {
+                            border_color
+                        } else {
+                            c.ring
+                        };
+                        Some(div().size_full().bg(color).into_any_element())
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |view, event: &MouseDownEvent, _, _| {
+                            view.sheets.name_box_drag_origin = Some((event.position.x, name_width));
+                        }),
+                    )
+                    .on_drag(NameBoxDrag, move |_, _, w, cx| {
+                        let _ = editor.update(cx, |view, cx| {
+                            resize_name_box(view, w.mouse_position().x, cx);
+                        });
+                        cx.new(|_| NameBoxDrag)
+                    })
+                    .on_drag_move(cx.listener(
+                        move |view, event: &DragMoveEvent<NameBoxDrag>, _, cx| {
+                            resize_name_box(view, event.event.position.x, cx);
+                            cx.stop_propagation();
+                        },
+                    )),
+            );
         let toggle_label = if expanded {
             "Collapse formula bar"
         } else {
@@ -1433,7 +1496,7 @@ impl OfficeView {
                     )
                     .child(name_dropdown),
             )
-            .child(divider())
+            .child(name_box_divider)
             .child(
                 row()
                     .h(px(24.))
@@ -1510,7 +1573,6 @@ impl OfficeView {
                         ),
                     ),
             )
-            .child(divider())
             .child(
                 row()
                     .relative()
