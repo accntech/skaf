@@ -33,7 +33,12 @@ pub struct FontPicker {
     list: FontList,
     query: Entity<InputState>,
     scroll: UniformListScrollHandle,
-    active: usize,
+    cursor: ResultCursor,
+}
+
+enum ResultCursor {
+    NoMatches,
+    Highlighted(usize),
 }
 
 struct Family {
@@ -122,7 +127,7 @@ impl FontPicker {
             }
         })
         .detach();
-        let mut picker = Self { id, panel, layout, list, query, scroll: UniformListScrollHandle::new(), active: 0 };
+        let mut picker = Self { id, panel, layout, list, query, scroll: UniformListScrollHandle::new(), cursor: ResultCursor::NoMatches };
         picker.reset_cursor(true);
         picker
     }
@@ -130,17 +135,18 @@ impl FontPicker {
     fn reset_cursor(&mut self, show_current: bool) {
         let (index, strategy) =
             if show_current { (self.list.current_index().unwrap_or_default(), ScrollStrategy::Center) } else { (0, ScrollStrategy::Top) };
-        self.active = index;
+        self.cursor = if self.list.matches.is_empty() { ResultCursor::NoMatches } else { ResultCursor::Highlighted(index) };
         self.scroll.scroll_to_item_strict(index, strategy);
     }
 
     fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
         let count = self.list.matches.len();
-        if count == 0 {
+        let ResultCursor::Highlighted(active) = self.cursor else {
             return;
-        }
-        self.active = (self.active + if forward { 1 } else { count - 1 }) % count;
-        self.scroll.scroll_to_item(self.active, ScrollStrategy::Nearest);
+        };
+        let next = (active + if forward { 1 } else { count - 1 }) % count;
+        self.cursor = ResultCursor::Highlighted(next);
+        self.scroll.scroll_to_item(next, ScrollStrategy::Nearest);
         cx.notify();
     }
 
@@ -169,8 +175,9 @@ impl FontPicker {
             .text_size(size * (SAMPLE_WIDTH / preview.width.max(SAMPLE_WIDTH)))
             .line_height(px(26.))
             .when_else(preview.width > px(0.), |s| s.font_family(name.clone()).child(SAMPLE), |s| s.text_color(c.muted).child("–"));
-        let fill = if ix == self.active { c.tint.into() } else { transparent_black() };
-        let outline = if ix == self.active && !current { c.ring.into() } else { transparent_black() };
+        let highlighted = matches!(self.cursor, ResultCursor::Highlighted(index) if index == ix);
+        let fill = if highlighted { c.tint.into() } else { transparent_black() };
+        let outline = if highlighted && !current { c.ring.into() } else { transparent_black() };
         let option = self.selector(&format!("option-{ix}"));
         let label_id = self.selector(&format!("label-{ix}"));
         let active = self.selector("active");
@@ -180,7 +187,7 @@ impl FontPicker {
             .debug_selector(move || option.to_string())
             .role(Role::ListBoxOption)
             .aria_label(name.clone())
-            .aria_selected(ix == self.active)
+            .aria_selected(highlighted)
             .when(current, |s| s.aria_description("Current font"))
             .cursor_pointer()
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(name.clone())))
@@ -197,11 +204,11 @@ impl FontPicker {
             .child(
                 ::ui::surface::face(fill, outline)
                     .inset_0()
-                    .when(ix == self.active, |s| s.debug_selector(move || active.to_string()))
+                    .when(highlighted, |s| s.debug_selector(move || active.to_string()))
                     .when(!current, |s| s.hover(move |s| s.text_color(c.hover)))
                     .active(move |s| s.text_color(c.tint)),
             )
-            .when(current && ix != self.active, |s| s.child((cx.global::<MenuSurfaces>().current)(cx)))
+            .when(current && !highlighted, |s| s.child((cx.global::<MenuSurfaces>().current)(cx)))
             .child(div().min_w_0().flex_1().truncate().debug_selector(move || label_id.to_string()).child(label))
             .child(sample)
             .child(div().flex_none().when(current, |s| s.debug_selector(move || check.to_string())).child(choice::check(current)))
@@ -234,7 +241,9 @@ impl Render for FontPicker {
             .on_action(cx.listener(|s, _: &SelectUp, _, cx| s.step(false, cx)))
             .on_action(cx.listener(|s, _: &SelectDown, _, cx| s.step(true, cx)))
             .on_action(cx.listener(|s, _: &Confirm, _, cx| {
-                if let Some(m) = s.list.matches.get(s.active) {
+                if let ResultCursor::Highlighted(index) = s.cursor
+                    && let Some(m) = s.list.matches.get(index)
+                {
                     cx.emit(s.list.families[m.index].name.clone());
                 }
             }))

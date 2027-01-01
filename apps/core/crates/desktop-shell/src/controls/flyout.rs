@@ -25,11 +25,34 @@ pub struct Picker {
     pub menu: BuildMenu,
 }
 
+#[derive(Default)]
 pub struct Flyout {
-    open: bool,
-    hold: Option<Task<()>>,
-    dragging: bool,
-    menu: Option<Entity<PopupMenu>>,
+    state: FlyoutState,
+    hold: HoldState,
+}
+
+#[derive(Default)]
+enum FlyoutState {
+    #[default]
+    Closed,
+    Open {
+        selection: MenuSelection,
+        menu: Option<Entity<PopupMenu>>,
+    },
+}
+
+enum MenuSelection {
+    Click,
+    Drag,
+}
+
+#[derive(Default)]
+enum HoldState {
+    #[default]
+    Idle,
+    Waiting {
+        _timer: Task<()>,
+    },
 }
 
 /// Keep the task until release. Dropping it cancels a short press.
@@ -42,19 +65,43 @@ pub fn after_hold<T: 'static>(cx: &mut Context<T>, open: impl FnOnce(&mut T, &mu
 }
 
 impl Flyout {
+    fn is_open(&self) -> bool {
+        matches!(self.state, FlyoutState::Open { .. })
+    }
+
     fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.hold = None;
-        self.open = open;
-        self.dragging = false;
-        self.menu = None;
+        self.transition(if open { FlyoutState::Open { selection: MenuSelection::Click, menu: None } } else { FlyoutState::Closed }, cx);
+    }
+
+    fn transition(&mut self, state: FlyoutState, cx: &mut Context<Self>) {
+        self.cancel_hold();
+        self.state = state;
         cx.notify();
     }
 
     fn start_hold(&mut self, cx: &mut Context<Self>) {
-        self.hold = Some(after_hold(cx, |menu, cx| {
-            menu.set_open(true, cx);
-            menu.dragging = true;
-        }));
+        let timer = after_hold(cx, |menu, cx| {
+            menu.transition(FlyoutState::Open { selection: MenuSelection::Drag, menu: None }, cx);
+        });
+        self.hold = HoldState::Waiting { _timer: timer };
+    }
+
+    fn cancel_hold(&mut self) {
+        self.hold = HoldState::Idle;
+    }
+
+    fn release(&mut self) {
+        self.cancel_hold();
+        if let FlyoutState::Open { selection, .. } = &mut self.state {
+            *selection = MenuSelection::Click;
+        }
+    }
+
+    fn menu(&self) -> Option<&Entity<PopupMenu>> {
+        match &self.state {
+            FlyoutState::Closed => None,
+            FlyoutState::Open { menu, .. } => menu.as_ref(),
+        }
     }
 }
 
@@ -79,8 +126,8 @@ pub fn corner_button(button: Button, tip: impl Into<SharedString>) -> Button {
 impl RenderOnce for Picker {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
-        let state = window.use_keyed_state(format!("tool-flyout-{id}"), cx, |_, _| Flyout { open: false, hold: None, dragging: false, menu: None });
-        let open = state.read(cx).open;
+        let state = window.use_keyed_state(format!("tool-flyout-{id}"), cx, |_, _| Flyout::default());
+        let open = state.read(cx).is_open();
         let trigger = match self.trigger {
             Trigger::Dropdown(button) => {
                 return button.choice_menu(move |menu, w, cx| (self.menu)(menu, &state, w, cx)).into_any_element();
@@ -91,7 +138,7 @@ impl RenderOnce for Picker {
                     title,
                     window.listener_for(&state, move |menu, _: &ClickEvent, w, cx| {
                         cx.stop_propagation();
-                        if !menu.open {
+                        if !menu.is_open() {
                             if let Some(action) = &action {
                                 action(w, cx);
                             } else {
@@ -105,14 +152,8 @@ impl RenderOnce for Picker {
                 .h(px(32.))
                 .on_action(window.listener_for(&state, |menu, _: &gpui_component::menu::ShowContextMenu, _, cx| menu.set_open(true, cx)))
                 .on_mouse_down(MouseButton::Left, window.listener_for(&state, |m, _, _, cx| m.start_hold(cx)))
-                .on_mouse_up(
-                    MouseButton::Left,
-                    window.listener_for(&state, |m, _, _, _| {
-                        m.hold = None;
-                        m.dragging = false;
-                    }),
-                )
-                .on_mouse_up_out(MouseButton::Left, window.listener_for(&state, |m, _, _, _| m.hold = None));
+                .on_mouse_up(MouseButton::Left, window.listener_for(&state, |m, _, _, _| m.release()))
+                .on_mouse_up_out(MouseButton::Left, window.listener_for(&state, |m, _, _, _| m.cancel_hold()));
                 let label = format!("Choose {title}");
                 let corner = action_button(
                     SharedString::from(format!("{id}-corner")),
@@ -131,7 +172,7 @@ impl RenderOnce for Picker {
             }
         };
         gpui_base::Popover::new(format!("tool-popup-{id}"))
-            .open(state.read(cx).open)
+            .open(state.read(cx).is_open())
             .anchor(Anchor::TopLeft)
             .offset(px(4.))
             .mouse_button(MouseButton::Right)
@@ -139,12 +180,14 @@ impl RenderOnce for Picker {
             .trigger_with(move |_, _, _| trigger)
             .on_open_change(window.listener_for(&state, |m, open: &bool, _, cx| m.set_open(*open, cx)))
             .content(move |_, w, cx| {
-                if let Some(menu) = state.read(cx).menu.clone() {
+                if let Some(menu) = state.read(cx).menu().cloned() {
                     return menu;
                 }
                 let menu = PopupMenu::build(w, cx, |menu, w, cx| (self.menu)(menu, &state, w, cx));
                 state.update(cx, |flyout, cx| {
-                    flyout.menu = Some(menu.clone());
+                    if let FlyoutState::Open { menu: built, .. } = &mut flyout.state {
+                        *built = Some(menu.clone());
+                    }
                     cx.subscribe(&menu, |flyout, _, _: &DismissEvent, cx| {
                         flyout.set_open(false, cx);
                     })
@@ -174,7 +217,7 @@ pub fn item(
         let drag = drag.clone();
         content().id(name).debug_selector(|| name.to_string()).flex_1().h(px(28.)).on_mouse_up(MouseButton::Left, move |_, w, cx| {
             let _ = flyout.update(cx, |flyout, cx| {
-                if flyout.dragging {
+                if matches!(flyout.state, FlyoutState::Open { selection: MenuSelection::Drag, .. }) {
                     cx.stop_propagation();
                     flyout.set_open(false, cx);
                     drag(w, cx);

@@ -31,47 +31,91 @@ pub fn preset_index(sizes: &[f32], size: f32) -> Option<usize> {
 
 #[derive(Default)]
 pub struct Presets {
-    pub open: bool,
-    pub active: Option<usize>,
+    phase: PresetPhase,
     pub scroll: UniformListScrollHandle,
 }
 
+enum PresetPhase {
+    Closed(Option<usize>),
+    Open(Option<usize>),
+}
+
+impl Default for PresetPhase {
+    fn default() -> Self {
+        Self::Closed(None)
+    }
+}
+
 impl Presets {
+    pub fn is_open(&self) -> bool {
+        matches!(self.phase, PresetPhase::Open(_))
+    }
+
+    pub fn active(&self) -> Option<usize> {
+        match self.phase {
+            PresetPhase::Closed(active) | PresetPhase::Open(active) => active,
+        }
+    }
+
     pub fn show(&mut self, active: Option<usize>) {
-        self.open = true;
-        self.active = active;
+        self.phase = PresetPhase::Open(active);
         self.scroll.scroll_to_item_strict(active.unwrap_or(0), ScrollStrategy::Center);
     }
 
     pub fn dismiss(&mut self) {
-        self.open = false;
-        self.active = None;
+        self.phase = PresetPhase::Closed(None);
     }
 
     pub fn highlight(&mut self, active: Option<usize>) {
-        self.active = active;
-        if self.open
-            && let Some(active) = active
-        {
-            self.scroll.scroll_to_item(active, ScrollStrategy::Nearest);
+        match &mut self.phase {
+            PresetPhase::Closed(current) => *current = active,
+            PresetPhase::Open(current) => {
+                *current = active;
+                if let Some(active) = active {
+                    self.scroll.scroll_to_item(active, ScrollStrategy::Nearest);
+                }
+            }
         }
     }
 
     pub fn step(&mut self, sizes: &[f32], current: Option<f32>, forward: bool) -> Option<f32> {
         let count = sizes.len();
-        if !self.open {
+        let PresetPhase::Open(active) = self.phase else {
             let active =
                 current.map(|size| preset_index(sizes, size).unwrap_or_else(|| sizes.partition_point(|preset| *preset < size).min(count - 1)));
             self.show(active);
             return None;
-        }
-        let next = match self.active {
+        };
+        let next = match active {
             Some(index) => (index + if forward { 1 } else { count - 1 }) % count,
             None if forward => 0,
             None => count - 1,
         };
         self.highlight(Some(next));
         Some(sizes[next])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Presets;
+
+    #[test]
+    fn closed_highlight_is_replaced_when_the_menu_opens() {
+        let sizes = [8., 10., 12.];
+        let mut presets = Presets::default();
+        presets.highlight(Some(2));
+        assert!(!presets.is_open());
+        assert_eq!(presets.active(), Some(2));
+
+        assert_eq!(presets.step(&sizes, Some(9.), true), None);
+        assert!(presets.is_open());
+        assert_eq!(presets.active(), Some(1));
+        assert_eq!(presets.step(&sizes, Some(9.), true), Some(12.));
+
+        presets.dismiss();
+        assert!(!presets.is_open());
+        assert_eq!(presets.active(), None);
     }
 }
 

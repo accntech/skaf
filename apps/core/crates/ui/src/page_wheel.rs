@@ -3,10 +3,20 @@ use gpui::{ScrollEvent, TouchPhase, px};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
-pub struct PageWheel {
-    last: Option<Instant>,
-    distance: f32,
-    turned: bool,
+pub struct PageWheel(Gesture);
+
+#[derive(Default)]
+enum Gesture {
+    #[default]
+    Idle,
+    Accumulating {
+        last: Instant,
+        distance: f32,
+    },
+    Turned {
+        last: Instant,
+        distance: f32,
+    },
 }
 
 impl PageWheel {
@@ -40,22 +50,36 @@ impl PageWheel {
         if travel == 0. {
             return 0;
         }
-        if started
-            || self
-                .last
-                .is_none_or(|last| now.duration_since(last) > Duration::from_millis(170))
-            || self.distance.signum() != travel.signum()
-        {
-            self.distance = 0.;
-            self.turned = false;
-        }
-        self.last = Some(now);
-        self.distance += travel;
-        if self.turned || self.distance.abs() < 38. {
+        let continues = |last: Instant, distance: f32| {
+            !started
+                && now.duration_since(last) <= Duration::from_millis(170)
+                && distance.signum() == travel.signum()
+        };
+        let distance = match self.0 {
+            Gesture::Accumulating { last, distance } if continues(last, distance) => {
+                distance + travel
+            }
+            Gesture::Turned { last, distance } if continues(last, distance) => {
+                self.0 = Gesture::Turned {
+                    last: now,
+                    distance: distance + travel,
+                };
+                return 0;
+            }
+            _ => travel,
+        };
+        if distance.abs() < 38. {
+            self.0 = Gesture::Accumulating {
+                last: now,
+                distance,
+            };
             return 0;
         }
-        self.turned = true;
-        if self.distance < 0. { 1 } else { -1 }
+        self.0 = Gesture::Turned {
+            last: now,
+            distance,
+        };
+        if distance < 0. { 1 } else { -1 }
     }
 }
 

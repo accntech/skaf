@@ -44,14 +44,34 @@ pub struct TabInfo<Id> {
     pub pinned: bool,
 }
 
+enum Navigation<Id> {
+    Home,
+    Document(Id),
+}
+
+enum Quit<Id> {
+    Idle,
+    Closing(Vec<QuitTab<Id>>),
+}
+
+struct QuitTab<Id> {
+    id: Id,
+    state: QuitTabState,
+}
+
+enum QuitTabState {
+    Open,
+    Closed(Option<PathBuf>),
+}
+
 /// Owns the window's document collections and its single active tab.
 pub struct Workspace<Id, Primary = (), Secondary = ()> {
     pub primary: Primary,
     pub secondary: Secondary,
-    active: Option<Id>,
+    navigation: Navigation<Id>,
     pub strip: DocumentStrip<Id>,
     home_return: Option<Id>,
-    quitting: Option<Vec<(Id, Option<PathBuf>)>>,
+    quitting: Quit<Id>,
 }
 
 impl<Id, Primary: Default, Secondary: Default> Default for Workspace<Id, Primary, Secondary> {
@@ -62,18 +82,21 @@ impl<Id, Primary: Default, Secondary: Default> Default for Workspace<Id, Primary
 
 impl<Id, Primary, Secondary> Workspace<Id, Primary, Secondary> {
     pub fn new(primary: Primary, secondary: Secondary) -> Self {
-        Self { primary, secondary, active: None, strip: DocumentStrip::default(), home_return: None, quitting: None }
+        Self { primary, secondary, navigation: Navigation::Home, strip: DocumentStrip::default(), home_return: None, quitting: Quit::Idle }
     }
 
     pub fn active(&self) -> Option<Id>
     where
         Id: Copy,
     {
-        self.active
+        match self.navigation {
+            Navigation::Home => None,
+            Navigation::Document(tab) => Some(tab),
+        }
     }
 
     pub fn select(&mut self, active: Option<Id>) {
-        self.active = active;
+        self.navigation = active.map_or(Navigation::Home, Navigation::Document);
     }
 }
 
@@ -91,7 +114,7 @@ impl<Id: Copy + Eq + Hash, Primary, Secondary> Workspace<Id, Primary, Secondary>
     }
 
     pub fn leave_for_home(&mut self) {
-        if let Some(active) = self.active {
+        if let Navigation::Document(active) = self.navigation {
             self.home_return = Some(active);
         }
     }
@@ -102,20 +125,22 @@ impl<Id: Copy + Eq + Hash, Primary, Secondary> Workspace<Id, Primary, Secondary>
 
     /// Start a quit attempt with the original tab order. Repeated confirmations share it.
     pub fn begin_quit(&mut self, tabs: impl IntoIterator<Item = Id>) {
-        self.quitting.get_or_insert_with(|| tabs.into_iter().map(|id| (id, None)).collect());
+        if matches!(self.quitting, Quit::Idle) {
+            self.quitting = Quit::Closing(tabs.into_iter().map(|id| QuitTab { id, state: QuitTabState::Open }).collect());
+        }
     }
 
     pub fn cancel_quit(&mut self) {
-        self.quitting = None;
+        self.quitting = Quit::Idle;
     }
 
     /// The on-disk original remains eligible for restoration after a tab that
     /// participates in a quit attempt is saved or discarded.
     pub fn remember_closed(&mut self, id: Id, path: Option<PathBuf>) {
-        if let Some(tabs) = &mut self.quitting
-            && let Some((_, saved)) = tabs.iter_mut().find(|(tab, _)| *tab == id)
+        if let Quit::Closing(tabs) = &mut self.quitting
+            && let Some(tab) = tabs.iter_mut().find(|tab| tab.id == id)
         {
-            *saved = path;
+            tab.state = QuitTabState::Closed(path);
         }
     }
 
@@ -131,9 +156,13 @@ impl<Id: Copy + Eq + Hash, Primary, Secondary> Workspace<Id, Primary, Secondary>
                 paths.push(path.to_path_buf());
             }
         };
-        if let Some(quitting) = &self.quitting {
-            for (id, closed_path) in quitting {
-                if let Some(path) = path(*id).or(closed_path.as_deref()) {
+        if let Quit::Closing(tabs) = &self.quitting {
+            for tab in tabs {
+                let closed_path = match &tab.state {
+                    QuitTabState::Open => None,
+                    QuitTabState::Closed(path) => path.as_deref(),
+                };
+                if let Some(path) = path(tab.id).or(closed_path) {
                     include(path);
                 }
             }

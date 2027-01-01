@@ -90,8 +90,15 @@ pub fn footer(c: Colors, padding: Pixels, short: bool) -> Div {
 #[derive(Default)]
 struct Drag {
     offset: Cell<Point<Pixels>>,
-    pointer: Cell<Option<Point<Pixels>>>,
+    capture: Cell<DragCapture>,
     size: Cell<Size<Pixels>>,
+}
+
+#[derive(Clone, Copy, Default)]
+enum DragCapture {
+    #[default]
+    Idle,
+    Captured(Point<Pixels>),
 }
 
 /// Optional interactions for a centered dialog. The host still owns its
@@ -130,13 +137,13 @@ impl Draggable {
     pub fn handle(&self, header: Div) -> Div {
         let drag = self.drag.clone();
         header
-            .cursor(if drag.pointer.get().is_some() {
+            .cursor(if drag.is_captured() {
                 CursorStyle::ClosedHand
             } else {
                 CursorStyle::OpenHand
             })
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                drag.pointer.set(Some(event.position));
+                drag.capture.set(DragCapture::Captured(event.position));
                 window.prevent_default();
                 window.refresh();
                 cx.stop_propagation();
@@ -154,7 +161,7 @@ impl Draggable {
         drag.offset.set(offset);
         card.left(offset.x)
             .top(offset.y + rise)
-            .when(self.drag.pointer.get().is_some(), |dialog| {
+            .when(self.drag.is_captured(), |dialog| {
                 dialog.child(track_drag(self.drag.clone()))
             })
             .on_prepaint(move |bounds, window, _| {
@@ -167,6 +174,10 @@ impl Draggable {
 }
 
 impl Drag {
+    fn is_captured(&self) -> bool {
+        matches!(self.capture.get(), DragCapture::Captured(_))
+    }
+
     fn clamped(&self, viewport: Size<Pixels>) -> Point<Pixels> {
         let size = self.size.get();
         let limit = |space: Pixels| (space * 0.5 - px(8.)).max(px(0.));
@@ -187,15 +198,15 @@ fn track_drag(drag: Rc<Drag>) -> impl IntoElement {
                 if phase != DispatchPhase::Capture {
                     return;
                 }
-                if let Some(last) = movement.pointer.get() {
+                if let DragCapture::Captured(last) = movement.capture.get() {
                     if event.pressed_button == Some(MouseButton::Left) {
                         movement
                             .offset
                             .set(movement.offset.get() + (event.position - last));
-                        movement.pointer.set(Some(event.position));
+                        movement.capture.set(DragCapture::Captured(event.position));
                         cx.stop_propagation();
                     } else {
-                        movement.pointer.set(None);
+                        movement.capture.set(DragCapture::Idle);
                     }
                     window.refresh();
                 }
@@ -203,7 +214,7 @@ fn track_drag(drag: Rc<Drag>) -> impl IntoElement {
             window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                 if phase == DispatchPhase::Capture
                     && event.button == MouseButton::Left
-                    && drag.pointer.take().is_some()
+                    && matches!(drag.capture.take(), DragCapture::Captured(_))
                 {
                     cx.stop_propagation();
                     window.refresh();

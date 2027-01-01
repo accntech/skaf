@@ -10,10 +10,23 @@ pub enum DesktopAppearance {
 }
 
 #[cfg(any(target_os = "linux", test))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Observation {
+    AwaitingAnswer,
+    Unknown,
+    Known(DesktopAppearance),
+}
+
+#[cfg(any(target_os = "linux", test))]
+enum Notification {
+    FollowingDesktop,
+    Suppressed,
+}
+
+#[cfg(any(target_os = "linux", test))]
 struct State {
-    // Outer None means no answer has arrived. A reported None still wakes the UI once.
-    last_answer: Option<Option<DesktopAppearance>>,
-    active: bool,
+    observation: Observation,
+    notification: Notification,
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -25,17 +38,24 @@ struct Shared {
 #[cfg(any(target_os = "linux", test))]
 impl Shared {
     fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
-        Self { state: Mutex::new(State { last_answer: None, active: true }), wake: Box::new(wake) }
+        Self {
+            state: Mutex::new(State { observation: Observation::AwaitingAnswer, notification: Notification::FollowingDesktop }),
+            wake: Box::new(wake),
+        }
     }
 
     fn get(&self) -> Option<DesktopAppearance> {
-        self.state.lock().ok()?.last_answer.flatten()
+        match self.state.lock().ok()?.observation {
+            Observation::Known(appearance) => Some(appearance),
+            Observation::AwaitingAnswer | Observation::Unknown => None,
+        }
     }
 
     fn publish(&self, next: Option<DesktopAppearance>) {
         let notify = self.state.lock().is_ok_and(|mut state| {
-            let previous = state.last_answer.replace(next);
-            state.active && previous != Some(next)
+            let next = next.map_or(Observation::Unknown, Observation::Known);
+            let previous = std::mem::replace(&mut state.observation, next);
+            matches!(state.notification, Notification::FollowingDesktop) && previous != next
         });
         // The wake callback can read this cache itself.
         if notify {
@@ -91,7 +111,7 @@ impl DesktopTheme {
     pub fn set_active(&self, active: bool) {
         #[cfg(any(target_os = "linux", test))]
         if let Ok(mut state) = self.shared.state.lock() {
-            state.active = active;
+            state.notification = if active { Notification::FollowingDesktop } else { Notification::Suppressed };
         }
         #[cfg(not(any(target_os = "linux", test)))]
         let _ = active;

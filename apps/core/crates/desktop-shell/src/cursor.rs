@@ -277,14 +277,29 @@ mod mac {
     }
 
     #[derive(Default)]
+    enum CursorPhase {
+        #[default]
+        InWindow,
+        Custom(Hover),
+        Outside,
+    }
+
+    #[derive(Clone, Copy, Default)]
+    enum Precision {
+        #[default]
+        FollowCapsLock,
+        Standard,
+        Precise,
+    }
+
+    #[derive(Default)]
     struct State {
         // A mouse listener can outlive the tool that painted it until the
         // next frame. Reject that listener as soon as a shortcut is handled.
-        precision: Cell<Option<bool>>,
+        precision: Cell<Precision>,
         selected: Cell<Option<Pointer>>,
         note_glyph: Cell<Option<&'static str>>,
-        active: RefCell<Option<Hover>>,
-        exited: Cell<bool>,
+        cursor: RefCell<CursorPhase>,
     }
 
     #[derive(Clone, Default)]
@@ -299,7 +314,11 @@ mod mac {
         }
 
         pub fn set_precision(&self, precision: Option<bool>) {
-            self.0.precision.set(precision);
+            self.0.precision.set(match precision {
+                None => Precision::FollowCapsLock,
+                Some(false) => Precision::Standard,
+                Some(true) => Precision::Precise,
+            });
         }
 
         pub fn note_glyph(&self, glyph: &'static str) {
@@ -312,7 +331,24 @@ mod mac {
         }
 
         pub fn release(&self) {
-            if let Some(hover) = self.0.active.take() {
+            if self.is_inside() {
+                self.release_to(CursorPhase::InWindow);
+            }
+        }
+
+        fn is_inside(&self) -> bool {
+            !matches!(*self.0.cursor.borrow(), CursorPhase::Outside)
+        }
+
+        fn pointer_moved(&self) {
+            let mut state = self.0.cursor.borrow_mut();
+            if matches!(*state, CursorPhase::Outside) {
+                *state = CursorPhase::InWindow;
+            }
+        }
+
+        fn release_to(&self, next: CursorPhase) {
+            if let CursorPhase::Custom(hover) = self.0.cursor.replace(next) {
                 let last = hover.cursor.clone();
                 drop(hover);
                 if NSCursor::currentCursor() == last {
@@ -322,7 +358,11 @@ mod mac {
         }
 
         fn show(&self, tool: Pointer, precise: bool) {
-            let precise = self.0.precision.get().unwrap_or(precise);
+            let precise = match self.0.precision.get() {
+                Precision::FollowCapsLock => precise,
+                Precision::Standard => false,
+                Precision::Precise => true,
+            };
             let Some(mtm) = MainThreadMarker::new() else {
                 return;
             };
@@ -332,20 +372,22 @@ mod mac {
                 Pointer::Canvas(_) if precise => NSCursor::crosshairCursor(),
                 _ => cached(tool, self.0.note_glyph.get()),
             };
-            let mut active = self.0.active.borrow_mut();
-            if let Some(hover) = active.as_mut() {
-                hover.cursor = cursor.clone();
-            } else {
-                let Some(window) = NSApplication::sharedApplication(mtm).keyWindow() else {
-                    return;
-                };
-                if !window.areCursorRectsEnabled() {
-                    return;
+            let mut state = self.0.cursor.borrow_mut();
+            match &mut *state {
+                CursorPhase::Custom(hover) => hover.cursor = cursor.clone(),
+                CursorPhase::InWindow => {
+                    let Some(window) = NSApplication::sharedApplication(mtm).keyWindow() else {
+                        return;
+                    };
+                    if !window.areCursorRectsEnabled() {
+                        return;
+                    }
+                    // GPUI invalidates its whole-view cursor rect after dispatch.
+                    // Let the native icon win in this event, even over that reset.
+                    window.disableCursorRects();
+                    *state = CursorPhase::Custom(Hover { window, cursor: cursor.clone() });
                 }
-                // GPUI invalidates its whole-view cursor rect after dispatch.
-                // Let the native icon win in this event, even over that reset.
-                window.disableCursorRects();
-                *active = Some(Hover { window, cursor: cursor.clone() });
+                CursorPhase::Outside => return,
             }
             if cursor != NSCursor::currentCursor() {
                 cursor.set();
@@ -356,7 +398,7 @@ mod mac {
             let pointer = tool.map(Pointer::Canvas);
             self.0.selected.set(pointer);
             if let Some(pointer) = pointer {
-                if self.0.active.borrow().is_some() {
+                if matches!(*self.0.cursor.borrow(), CursorPhase::Custom(_)) {
                     self.show(pointer, precise);
                 } else if hotspot(pointer).is_some() && MainThreadMarker::new().is_some() {
                     // Prepare the image while the pointer is still in the toolbar.
@@ -373,7 +415,7 @@ mod mac {
             if self.0.selected.get() != Some(tool) {
                 return;
             }
-            if over && !self.0.exited.get() && w.is_window_active() && !cx.has_active_drag() {
+            if over && self.is_inside() && w.is_window_active() && !cx.has_active_drag() {
                 self.show(tool, w.capslock().on);
             } else {
                 self.release();
@@ -411,14 +453,13 @@ mod mac {
             let on_move = update.clone();
             window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
                 if phase == DispatchPhase::Capture {
-                    current.0.exited.set(false);
+                    current.pointer_moved();
                     on_move(&current, window, cx);
                 }
             });
             let current = self.clone();
             window.on_mouse_event(move |_: &MouseExitEvent, _, _, _| {
-                current.0.exited.set(true);
-                current.release();
+                current.release_to(CursorPhase::Outside);
             });
             let current = self.clone();
             window.defer(cx, move |window, cx| update(&current, window, cx));
@@ -430,14 +471,13 @@ mod mac {
             let on_exit = self.clone();
             window.on_mouse_event(move |_: &MouseExitEvent, _, _, _| {
                 // MouseExited leaves GPUI's last point on the paper.
-                on_exit.0.exited.set(true);
-                on_exit.release();
+                on_exit.release_to(CursorPhase::Outside);
             });
             let current = self.clone();
             let target = targets.clone();
             window.on_mouse_event(move |_: &MouseMoveEvent, phase, w, cx| {
                 if phase == DispatchPhase::Capture {
-                    current.0.exited.set(false);
+                    current.pointer_moved();
                     if let (Some(tool), Some(hits)) = (tool, &target) {
                         current.update(tool, hits.as_ref().iter().any(|hit| hit.is_hovered(w)), w, cx);
                     }

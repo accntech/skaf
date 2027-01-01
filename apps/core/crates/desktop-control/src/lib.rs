@@ -28,10 +28,19 @@ pub struct Request {
     reply: mpsc::SyncSender<Response>,
 }
 
+enum Dispatch {
+    Expired,
+    Ready { action: Action, reply: mpsc::SyncSender<Response> },
+}
+
 impl Request {
+    fn dispatch(self, now: Instant) -> Dispatch {
+        if now < self.expires { Dispatch::Ready { action: self.action, reply: self.reply } } else { Dispatch::Expired }
+    }
+
     pub fn handle(self, run: impl FnOnce(Action) -> Response) {
-        if Instant::now() < self.expires {
-            let _ = self.reply.try_send(run(self.action));
+        if let Dispatch::Ready { action, reply } = self.dispatch(Instant::now()) {
+            let _ = reply.try_send(run(action));
         }
     }
 }

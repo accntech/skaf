@@ -76,7 +76,8 @@ impl FindExcerpt {
         let mut text = String::new();
         let mut highlight: Option<Range<usize>> = None;
         let mut space = None::<bool>;
-        let mut started = false;
+        let content = source.trim_start();
+        let skipped = source.len() - content.len();
         let mut push = |ch: char, matched| {
             let start = text.len();
             text.push(ch);
@@ -84,18 +85,15 @@ impl FindExcerpt {
                 highlight.get_or_insert(start..start).end = text.len();
             }
         };
-        for (index, ch) in source.char_indices() {
-            let matched = matched.contains(&index);
+        for (index, ch) in content.char_indices() {
+            let matched = matched.contains(&(skipped + index));
             if ch.is_whitespace() {
-                if started {
-                    space = Some(space.unwrap_or(false) || matched);
-                }
+                space = Some(space.unwrap_or(false) || matched);
             } else {
                 if let Some(marked) = space.take() {
                     push(' ', marked);
                 }
                 push(ch, matched);
-                started = true;
             }
         }
         Self { text, matched: highlight }

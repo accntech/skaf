@@ -32,11 +32,36 @@ fn current_size(tab: &WordTab) -> f32 {
         .size
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Surface {
+    Toolbar,
+    Inspector,
+}
+
+impl Surface {
+    fn from_panel(panel: bool) -> Self {
+        if panel {
+            Self::Inspector
+        } else {
+            Self::Toolbar
+        }
+    }
+}
+
+enum Popup {
+    Closed,
+    Open(Surface),
+}
+
+enum Draft {
+    Idle,
+    Editing { surface: Surface, original: f32 },
+}
+
 pub(super) struct State {
     inputs: [Entity<InputState>; 2],
-    open: Option<bool>,
-    editing: Option<bool>,
-    original: f32,
+    popup: Popup,
+    draft: Draft,
     presets: shared::Presets,
     syncing: bool,
 }
@@ -66,9 +91,8 @@ impl State {
                     match event {
                         InputEvent::Focus => {
                             let size = current_size(tab);
-                            if tab.font_size.editing != Some(panel) {
-                                tab.font_size.editing = Some(panel);
-                                tab.font_size.original = size;
+                            if tab.font_size.original(panel).is_none() {
+                                tab.font_size.begin_edit(panel, size);
                             }
                             field.update(cx, |input, cx| input.select_all(w, cx));
                             cx.notify();
@@ -77,16 +101,16 @@ impl State {
                             if tab.font_size.syncing {
                                 return;
                             }
-                            if tab.font_size.editing != Some(panel) {
+                            if tab.font_size.original(panel).is_none() {
                                 if !field.focus_handle(cx).is_focused(w) {
                                     return;
                                 }
-                                tab.font_size.editing = Some(panel);
-                                tab.font_size.original = current_size(tab);
+                                let original = current_size(tab);
+                                tab.font_size.begin_edit(panel, original);
                             }
                             let value = field.read(cx).value();
                             let matched = parse_size(&value).and_then(preset_index);
-                            if tab.font_size.open == Some(panel) {
+                            if tab.font_size.is_open(panel) {
                                 tab.font_size.presets.highlight(matched);
                             }
                             cx.notify();
@@ -95,7 +119,7 @@ impl State {
                             editor.commit_font_size(panel, true, w, cx);
                         }
                         InputEvent::Blur => {
-                            if tab.font_size.editing == Some(panel) {
+                            if tab.font_size.original(panel).is_some() {
                                 editor.commit_font_size(panel, false, w, cx);
                             }
                         }
@@ -107,12 +131,31 @@ impl State {
         });
         Self {
             inputs,
-            open: None,
-            editing: None,
-            original: 12.,
+            popup: Popup::Closed,
+            draft: Draft::Idle,
             presets: shared::Presets::default(),
             syncing: false,
         }
+    }
+
+    fn begin_edit(&mut self, panel: bool, original: f32) {
+        self.draft = Draft::Editing {
+            surface: Surface::from_panel(panel),
+            original,
+        };
+    }
+
+    fn original(&self, panel: bool) -> Option<f32> {
+        match self.draft {
+            Draft::Editing { surface, original } if surface == Surface::from_panel(panel) => {
+                Some(original)
+            }
+            _ => None,
+        }
+    }
+
+    fn is_open(&self, panel: bool) -> bool {
+        matches!(self.popup, Popup::Open(surface) if surface == Surface::from_panel(panel))
     }
 
     fn input(&self, panel: bool) -> &Entity<InputState> {
@@ -121,7 +164,7 @@ impl State {
 
     pub(super) fn sync(&self, panel: bool, current: f32, w: &mut Window, cx: &mut App) {
         let field = self.input(panel);
-        if self.editing == Some(panel) || field.focus_handle(cx).is_focused(w) {
+        if self.original(panel).is_some() || field.focus_handle(cx).is_focused(w) {
             return;
         }
         let expected = format_size(current);
@@ -131,8 +174,8 @@ impl State {
     }
 
     pub(super) fn dismiss(&mut self) {
-        self.open = None;
-        self.editing = None;
+        self.popup = Popup::Closed;
+        self.draft = Draft::Idle;
         self.presets.dismiss();
     }
 
@@ -160,8 +203,7 @@ trait WordFontSizeExt: crate::Host {
         if tab.storage.read_only() {
             return;
         }
-        tab.font_size.editing = Some(panel);
-        tab.font_size.original = current;
+        tab.font_size.begin_edit(panel, current);
         let text = format_size(current);
         tab.font_size.set_value(panel, text, true, w, cx);
         tab.font_size.input(panel).update(cx, |input, cx| {
@@ -182,16 +224,15 @@ trait WordFontSizeExt: crate::Host {
         if tab.storage.read_only() {
             return;
         }
-        if tab.font_size.open == Some(panel) {
+        if tab.font_size.is_open(panel) {
             self.commit_font_size(panel, true, w, cx);
             return;
         }
         tab.font_picker = None;
         tab.font_color.dismiss();
         tab.lists.dismiss();
-        tab.font_size.open = Some(panel);
-        tab.font_size.editing = Some(panel);
-        tab.font_size.original = current;
+        tab.font_size.popup = Popup::Open(Surface::from_panel(panel));
+        tab.font_size.begin_edit(panel, current);
         let active = preset_index(current);
         tab.font_size.presets.show(active);
         let text = format_size(current);
@@ -228,11 +269,10 @@ trait WordFontSizeExt: crate::Host {
             tab.font_size.dismiss();
             return;
         }
-        let original = if tab.font_size.editing == Some(panel) {
-            tab.font_size.original
-        } else {
-            current_size(tab)
-        };
+        let original = tab
+            .font_size
+            .original(panel)
+            .unwrap_or_else(|| current_size(tab));
         let raw = tab.font_size.input(panel).read(cx).value().to_string();
         tab.font_size.dismiss();
         if let Some(size) = parse_size(&raw) {
@@ -254,11 +294,10 @@ trait WordFontSizeExt: crate::Host {
 
     fn cancel_font_size(&mut self, panel: bool, w: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.word_mut() else { return };
-        let original = if tab.font_size.editing == Some(panel) {
-            tab.font_size.original
-        } else {
-            current_size(tab)
-        };
+        let original = tab
+            .font_size
+            .original(panel)
+            .unwrap_or_else(|| current_size(tab));
         tab.font_size.dismiss();
         tab.font_size
             .set_value(panel, format_size(original), false, w, cx);
@@ -278,10 +317,9 @@ trait WordFontSizeExt: crate::Host {
             return;
         }
         let current = current_size(tab);
-        if tab.font_size.open != Some(panel) {
-            tab.font_size.open = Some(panel);
-            tab.font_size.editing = Some(panel);
-            tab.font_size.original = current;
+        if !tab.font_size.is_open(panel) {
+            tab.font_size.popup = Popup::Open(Surface::from_panel(panel));
+            tab.font_size.begin_edit(panel, current);
             tab.font_size.presets.dismiss();
         }
         if let Some(size) = tab.font_size.presets.step(SIZES, Some(current), forward) {
@@ -322,8 +360,8 @@ pub(super) fn control<Editor: crate::Host>(
         current: Some(current),
         width,
         enabled,
-        is_open: tab.font_size.open == Some(panel),
-        active: tab.font_size.presets.active,
+        is_open: tab.font_size.is_open(panel),
+        active: tab.font_size.presets.active(),
         scroll: tab.font_size.presets.scroll.clone(),
         sizes: SIZES,
         max_size: MAX_SIZE,
@@ -340,7 +378,7 @@ pub(super) fn control<Editor: crate::Host>(
                     if refocus
                         || editor
                             .word()
-                            .is_some_and(|tab| tab.font_size.open == Some(panel))
+                            .is_some_and(|tab| tab.font_size.is_open(panel))
                     {
                         editor.commit_font_size(panel, refocus, w, cx);
                     }

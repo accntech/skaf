@@ -4,12 +4,19 @@ use std::{cell::Cell, rc::Rc};
 
 #[derive(Clone, Default)]
 pub struct PaperCursor {
-    exited: Rc<Cell<bool>>,
+    presence: Rc<Cell<Presence>>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Presence {
+    #[default]
+    InWindow,
+    Outside,
 }
 
 impl PaperCursor {
     pub fn clear(&self) {
-        self.exited.set(false);
+        self.presence.set(Presence::InWindow);
     }
 }
 
@@ -43,7 +50,7 @@ pub(super) fn layers(
         move |bounds, _, window, cx| {
             let targets = targets.take();
             let hovered = hovered_target(&targets, window);
-            let painted = if cursor.exited.get() || !window.is_window_active() || cx.has_active_drag() {
+            let painted = if cursor.presence.get() == Presence::Outside || !window.is_window_active() || cx.has_active_drag() {
                 None
             } else if let Some((hit, pointer)) = hovered {
                 window.set_cursor_style(pointer.system_cursor(), hit);
@@ -58,7 +65,7 @@ pub(super) fn layers(
             let canvas_cursor = cursor.clone();
             window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
                 if phase == DispatchPhase::Capture {
-                    canvas_cursor.exited.set(false);
+                    canvas_cursor.presence.set(Presence::InWindow);
                     let pointer = if window.is_window_active() && !cx.has_active_drag() {
                         hovered_target(&targets, window).map(|(_, pointer)| pointer)
                     } else {
@@ -71,7 +78,7 @@ pub(super) fn layers(
             });
             window.on_mouse_event(move |_: &MouseExitEvent, phase, window, _| {
                 if phase == DispatchPhase::Capture {
-                    cursor.exited.set(true);
+                    cursor.presence.set(Presence::Outside);
                     if painted.is_some() {
                         window.refresh();
                     }
@@ -95,9 +102,13 @@ fn hovered_target<'a>(targets: &'a WorksheetTargets, window: &Window) -> Option<
 }
 
 fn paint_badge(pointer: WorksheetPointer, area: Bounds<Pixels>, window: &mut Window, cx: &App) {
-    let Some(bounds) = badge_bounds(window.mouse_position(), area) else { return };
+    let Some(bounds) = badge_bounds(window.mouse_position(), area) else {
+        return;
+    };
     let glyph = pointer.glyph();
-    let Some(svg) = worksheet_svg(glyph) else { return };
+    let Some(svg) = worksheet_svg(glyph) else {
+        return;
+    };
     window.paint_quad(quad(bounds, px(4.), white(), px(1.), rgb(0xaaaab0), BorderStyle::default()));
     let inset = px(2.);
     let icon = Bounds::new(bounds.origin + point(inset, inset), size(bounds.size.width - inset * 2., bounds.size.height - inset * 2.));
@@ -123,15 +134,15 @@ fn badge_bounds(position: Point<Pixels>, area: Bounds<Pixels>) -> Option<Bounds<
 
 #[cfg(test)]
 mod tests {
-    use super::{PaperCursor, WorksheetPointer, badge_bounds, layers};
+    use super::{PaperCursor, Presence, WorksheetPointer, badge_bounds, layers};
     use gpui::{Bounds, CursorStyle, point, px, size};
 
     #[test]
     fn fallback_layer_separates_hit_testing_from_badge_painting() {
         let cursor = PaperCursor::default();
-        cursor.exited.set(true);
+        cursor.presence.set(Presence::Outside);
         cursor.clear();
-        assert!(!cursor.exited.get());
+        assert!(cursor.presence.get() == Presence::InWindow);
         let (_, badge) = layers(cursor, |_, _, _| Vec::new());
         assert!(badge.is_some());
         assert!(!WorksheetPointer::Select.has_badge());

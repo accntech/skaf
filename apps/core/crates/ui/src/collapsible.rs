@@ -18,34 +18,60 @@ pub struct Collapsible {
     body: Div,
 }
 
+enum BodyMount {
+    Unmounted,
+    Clipped(f32),
+    Natural,
+}
+
+impl BodyMount {
+    fn from_motion(expanded: bool, status: MotionStatus, progress: f32) -> Self {
+        let progress = progress.clamp(0., 1.);
+        let animating = matches!(status, MotionStatus::Delayed | MotionStatus::Running);
+        if !expanded && !animating && progress <= 0. {
+            Self::Unmounted
+        } else if animating || progress < 1. {
+            Self::Clipped(progress)
+        } else {
+            Self::Natural
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum BodyHeight {
+    Unmeasured,
+    Measured(Pixels),
+}
+
+enum LayoutMode {
+    Natural,
+    Clipped(f32),
+}
+
 impl RenderOnce for Collapsible {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let scope = ElementId::NamedChild(self.id.into(), "collapsible".into());
         let (reveal, last_height) = window.with_element_namespace(scope.clone(), |window| {
             let reveal = motion::collapsible("reveal", self.expanded, window, cx);
-            let last_height = window.use_keyed_state("height", cx, |_, _| None::<Pixels>);
+            let last_height = window.use_keyed_state("height", cx, |_, _| BodyHeight::Unmeasured);
             (reveal, last_height)
         });
-        let progress = reveal.value.clamp(0., 1.);
-        let animating = matches!(reveal.status, MotionStatus::Delayed | MotionStatus::Running);
-
-        if !self.expanded && !animating && progress <= 0. {
-            return div().into_any_element();
-        }
-
-        let clipped = animating || progress < 1.;
-        let content = div()
-            .w_full()
-            .when(clipped, |d| d.opacity(progress))
-            .child(self.body)
-            .into_any_element();
+        let (layout, content) =
+            match BodyMount::from_motion(self.expanded, reveal.status, reveal.value) {
+                BodyMount::Unmounted => return div().into_any_element(),
+                BodyMount::Natural => (LayoutMode::Natural, div().w_full().child(self.body)),
+                BodyMount::Clipped(progress) => (
+                    LayoutMode::Clipped(progress),
+                    div().w_full().opacity(progress).child(self.body),
+                ),
+            };
 
         RevealFrame {
             id: ElementId::NamedChild(scope.into(), "frame".into()),
-            progress,
-            clipped,
+            layout,
             last_height,
-            child: content,
+            child: content.into_any_element(),
         }
         .into_any_element()
     }
@@ -53,9 +79,8 @@ impl RenderOnce for Collapsible {
 
 struct RevealFrame {
     id: ElementId,
-    progress: f32,
-    clipped: bool,
-    last_height: Entity<Option<Pixels>>,
+    layout: LayoutMode,
+    last_height: Entity<BodyHeight>,
     child: AnyElement,
 }
 
@@ -78,14 +103,14 @@ impl Element for RevealFrame {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        if !self.clipped {
+        let LayoutMode::Clipped(progress) = self.layout else {
             return (self.child.request_layout(window, cx), ());
-        }
+        };
         let mut style = Style::default();
         style.size.width = relative(1.).into();
         style.size.height = match *self.last_height.read(cx) {
-            Some(height) => (height * self.progress).into(),
-            None => px(0.).into(),
+            BodyHeight::Measured(height) => (height * progress).into(),
+            BodyHeight::Unmeasured => px(0.).into(),
         };
         (window.request_layout(style, None, cx), ())
     }
@@ -99,10 +124,11 @@ impl Element for RevealFrame {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        if !self.clipped {
-            if *self.last_height.read(cx) != Some(bounds.size.height) {
-                self.last_height
-                    .update(cx, |height, _| *height = Some(bounds.size.height));
+        if matches!(self.layout, LayoutMode::Natural) {
+            if *self.last_height.read(cx) != BodyHeight::Measured(bounds.size.height) {
+                self.last_height.update(cx, |height, _| {
+                    *height = BodyHeight::Measured(bounds.size.height)
+                });
             }
             self.child.prepaint(window, cx);
             return;
@@ -115,9 +141,10 @@ impl Element for RevealFrame {
             window,
             cx,
         );
-        if *self.last_height.read(cx) != Some(measured.height) {
-            self.last_height
-                .update(cx, |height, _| *height = Some(measured.height));
+        if *self.last_height.read(cx) != BodyHeight::Measured(measured.height) {
+            self.last_height.update(cx, |height, _| {
+                *height = BodyHeight::Measured(measured.height)
+            });
             window.request_animation_frame();
         }
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
@@ -135,12 +162,42 @@ impl Element for RevealFrame {
         window: &mut Window,
         cx: &mut App,
     ) {
-        if self.clipped {
+        if matches!(self.layout, LayoutMode::Clipped(_)) {
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
                 self.child.paint(window, cx);
             });
         } else {
             self.child.paint(window, cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BodyMount, MotionStatus};
+
+    #[test]
+    fn collapsible_body_mount_follows_motion_and_unmounts_after_exit() {
+        let mount = BodyMount::from_motion;
+        assert!(matches!(
+            mount(false, MotionStatus::Idle, 0.),
+            BodyMount::Unmounted
+        ));
+        assert!(matches!(
+            mount(true, MotionStatus::Delayed, 0.),
+            BodyMount::Clipped(0.)
+        ));
+        assert!(matches!(
+            mount(true, MotionStatus::Finished, 1.),
+            BodyMount::Natural
+        ));
+        assert!(matches!(
+            mount(false, MotionStatus::Running, 0.5),
+            BodyMount::Clipped(0.5)
+        ));
+        assert!(matches!(
+            mount(false, MotionStatus::Finished, 0.),
+            BodyMount::Unmounted
+        ));
     }
 }

@@ -161,7 +161,7 @@ impl SizeEditor {
     fn action(&mut self, action: font_size::Action, w: &mut Window, cx: &mut Context<Self>) {
         match action {
             font_size::Action::Focus => self.focus(w, cx),
-            font_size::Action::Toggle if self.presets.open => self.commit(true, w, cx),
+            font_size::Action::Toggle if self.presets.is_open() => self.commit(true, w, cx),
             font_size::Action::Toggle => {
                 self.presets.show(
                     self.current
@@ -259,8 +259,8 @@ impl RenderOnce for FontSizeControl {
             current: self.current,
             width: self.width,
             enabled: self.enabled,
-            is_open: editor.presets.open,
-            active: editor.presets.active,
+            is_open: editor.presets.is_open(),
+            active: editor.presets.active(),
             scroll: editor.presets.scroll.clone(),
             sizes: &FONT_SIZES,
             max_size: MAX_SIZE,

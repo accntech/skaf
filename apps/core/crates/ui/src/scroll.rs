@@ -10,7 +10,14 @@ use std::{
 
 /// One axis of discrete scrolling. Precise gestures already carry OS momentum.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct ScrollMotion(Option<Segment>);
+pub struct ScrollMotion(MotionPhase);
+
+#[derive(Clone, Debug, Default, PartialEq)]
+enum MotionPhase {
+    #[default]
+    Idle,
+    Animating(Segment),
+}
 
 #[derive(Clone, Debug, PartialEq)]
 struct Segment {
@@ -56,11 +63,11 @@ fn wheel_seconds(distance: f32) -> f32 {
 
 impl ScrollMotion {
     pub fn cancel(&mut self) {
-        self.0 = None;
+        self.0 = MotionPhase::Idle;
     }
 
     pub fn is_active(&self) -> bool {
-        self.0.is_some()
+        matches!(self.0, MotionPhase::Animating(_))
     }
 
     pub fn key_step(&mut self, offset: Pixels, limit: Pixels, delta: Pixels, now: Instant) {
@@ -75,7 +82,10 @@ impl ScrollMotion {
         now: Instant,
         duration: fn(f32) -> f32,
     ) {
-        let prior = self.0.as_ref().filter(|s| s.last == offset);
+        let prior = match &self.0 {
+            MotionPhase::Animating(segment) if segment.last == offset => Some(segment),
+            _ => None,
+        };
         let base = prior.map_or(offset, |s| s.target);
         let target = (base + delta).clamp(-limit, px(0.));
         if target == offset {
@@ -100,7 +110,7 @@ impl ScrollMotion {
         if speed > 0. {
             seconds = seconds.min(2.5 / speed);
         }
-        self.0 = Some(Segment {
+        self.0 = MotionPhase::Animating(Segment {
             from,
             target,
             last: offset,
@@ -111,7 +121,7 @@ impl ScrollMotion {
     }
 
     pub fn sample(&mut self, offset: Pixels, limit: Pixels, now: Instant) -> Pixels {
-        let Some(segment) = &mut self.0 else {
+        let MotionPhase::Animating(segment) = &mut self.0 else {
             return offset;
         };
         // A scrollbar drag, focus reveal or programmatic jump owns the new position.

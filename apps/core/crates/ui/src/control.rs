@@ -127,20 +127,26 @@ pub(super) fn reveal_in_viewport<E: ParentElement>(
     focus: FocusHandle,
     keyboard_only: bool,
 ) -> E {
-    struct FocusViewport(Option<Pixels>);
+    #[derive(Clone, Copy, Default, PartialEq)]
+    enum FocusViewport {
+        #[default]
+        Unfocused,
+        Focused(Pixels),
+    }
 
     let key = key.into();
     let scroll = scroll.clone();
     element.on_prepaint(move |bounds, w, _| {
         let viewport = scroll.bounds();
         let focused = focus.is_focused(w) && (!keyboard_only || w.last_input_was_keyboard());
-        let height = focused.then_some(viewport.size.height);
+        let next = if focused {
+            FocusViewport::Focused(viewport.size.height)
+        } else {
+            FocusViewport::Unfocused
+        };
         let changed = w.with_global_id(key, |id, w| {
             w.with_element_state(id, |previous: Option<FocusViewport>, _| {
-                (
-                    previous.and_then(|state| state.0) != height,
-                    FocusViewport(height),
-                )
+                (previous.unwrap_or_default() != next, next)
             })
         });
         if !focused || !changed || viewport.is_empty() {
