@@ -274,7 +274,7 @@ impl FileLogo {
     }
 }
 
-pub(super) fn file_extension_icon(extension: &str, accent: u32, list: bool, c: Colors) -> Div {
+fn file_extension_icon(extension: &str, accent: u32, list: bool, c: Colors) -> Div {
     let side = if list { 30. } else { 49. };
     let long = extension.chars().count() > 4;
     let font_size = side * if long { 0.21 } else { 0.25 };

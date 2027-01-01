@@ -160,23 +160,31 @@ fn combine_option_sections_toggle_independently_from_home(cx: &mut TestAppContex
 }
 
 #[test]
-fn capture_combine_dialogs() -> anyhow::Result<()> {
+fn capture_combine_workspace() -> anyhow::Result<()> {
     let Some(dir) = std::env::var_os("SKAF_PDF_SCREENSHOTS") else {
         return Ok(());
     };
     for (name, overlay, width, height, dark) in [
-        ("combine-options", Overlay::Options, 926., 880., false),
+        ("combine-empty", None, 926., 700., true),
+        ("combine-empty-compact", None, 390., 740., false),
+        ("combine-options", Some(Overlay::Options), 926., 880., false),
         (
             "combine-options-compact",
-            Overlay::Options,
+            Some(Overlay::Options),
             390.,
             740.,
             true,
         ),
-        ("combine-open-files", Overlay::OpenFiles, 926., 880., false),
+        (
+            "combine-open-files",
+            Some(Overlay::OpenFiles),
+            926.,
+            880.,
+            false,
+        ),
         (
             "combine-open-files-compact",
-            Overlay::OpenFiles,
+            Some(Overlay::OpenFiles),
             390.,
             740.,
             true,
@@ -200,7 +208,7 @@ fn capture_combine_dialogs() -> anyhow::Result<()> {
             let view = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
             view.update(cx, |e, cx| {
                 e.dispatch(Command::Pick(Pick::Combine), w, cx);
-                if overlay == Overlay::OpenFiles {
+                if overlay == Some(Overlay::OpenFiles) {
                     let bytes = document::session().create_blank(300., 400., 1).unwrap();
                     for name in ["First.pdf", "Second.pdf"] {
                         e.workspace
@@ -210,7 +218,9 @@ fn capture_combine_dialogs() -> anyhow::Result<()> {
                             .unwrap();
                     }
                 }
-                e.show_combine_overlay(overlay, w, cx);
+                if let Some(overlay) = overlay {
+                    e.show_combine_overlay(overlay, w, cx);
+                }
             });
             cx.new(|cx| Root::new(view, w, cx))
         })?;

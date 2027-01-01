@@ -299,14 +299,14 @@ fn combine_empty(
         .gap(px(if compact { 5. } else { 8. }))
         .children(
             [
-                FileLogo::Docs("DOCX".into()),
-                FileLogo::Sheets("XLSX".into()),
-                FileLogo::Slides("PPTX".into()),
+                ("DOCX", 0x17539b, 0x9acafa),
+                ("XLSX", 0x14623b, 0x8ad4a6),
+                ("PPTX", 0x934510, 0xffbb82),
             ]
-            .map(|logo| logo.view(compact, c)),
+            .map(|(label, light, dark)| format_page(label, light, dark, compact, c)),
         )
         .child(icon("arrow-right", if compact { 16. } else { 21. }).text_color(c.muted))
-        .child(file_extension_icon("PDF", 0xc43232, compact, c));
+        .child(format_page("PDF", 0xa22d37, 0xff9faa, compact, c));
     let actions = row()
         .w_full()
         .flex_wrap()
@@ -388,4 +388,84 @@ fn combine_empty(
         .child(card)
         .child(::ui::spacer());
     ::ui::smooth_scroll(area)
+}
+
+fn format_page(label: &'static str, light: u32, dark: u32, compact: bool, c: Colors) -> Div {
+    let scale = if compact { 0.82 } else { 1. };
+    let scaled = move |value: f32| px(value * scale);
+    let ink = rgb(if c.dark { dark } else { light });
+    let paper = c.bg.blend(ink.alpha(0.06));
+    let edge = paper.blend(ink.alpha(0.35));
+    let fold = paper.blend(ink.alpha(0.15));
+
+    div()
+        .relative()
+        .flex_none()
+        .w(scaled(42.))
+        .h(scaled(52.))
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let at = |x, y| bounds.origin + point(scaled(x), scaled(y));
+                    let outline = |mut path: PathBuilder| {
+                        path.move_to(at(6., 1.));
+                        path.line_to(at(27., 1.));
+                        path.line_to(at(41., 15.));
+                        path.line_to(at(41., 46.));
+                        path.curve_to(at(36., 51.), at(41., 51.));
+                        path.line_to(at(6., 51.));
+                        path.curve_to(at(1., 46.), at(1., 51.));
+                        path.line_to(at(1., 6.));
+                        path.curve_to(at(6., 1.), at(1., 1.));
+                        path.close();
+                        path.build()
+                    };
+                    if let Ok(path) = outline(PathBuilder::fill()) {
+                        window.paint_path(path, paper);
+                    }
+                    let mut corner = PathBuilder::fill();
+                    corner.move_to(at(27., 1.));
+                    corner.line_to(at(41., 15.));
+                    corner.line_to(at(30., 15.));
+                    corner.curve_to(at(27., 12.), at(27., 15.));
+                    corner.close();
+                    if let Ok(path) = corner.build() {
+                        window.paint_path(path, fold);
+                    }
+                    if let Ok(path) = outline(PathBuilder::stroke(scaled(1.25))) {
+                        window.paint_path(path, edge);
+                    }
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .child(
+            col()
+                .absolute()
+                .left(scaled(8.))
+                .top(scaled(16.))
+                .gap(scaled(4.))
+                .children(
+                    [13., 22.]
+                        .map(|width| div().w(scaled(width)).h(scaled(2.)).rounded_full().bg(edge)),
+                ),
+        )
+        .child(
+            row()
+                .absolute()
+                .left(scaled(5.))
+                .right(scaled(5.))
+                .bottom(scaled(5.))
+                .h(scaled(16.))
+                .justify_center()
+                .rounded(scaled(3.))
+                .bg(fold)
+                .text_color(ink)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(if compact { 9. } else { 10.5 }))
+                .line_height(scaled(16.))
+                .child(label),
+        )
 }
