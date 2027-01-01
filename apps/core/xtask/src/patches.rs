@@ -363,6 +363,35 @@ pub fn prepare(root: &Path, offline: bool, check: bool) -> Result<()> {
     Ok(())
 }
 
+enum PreviousTree {
+    Absent,
+    Stashed(PathBuf),
+}
+
+fn publish_tree(stage: &Path, output: &Path, workspace: tempfile::TempDir) -> Result<()> {
+    let previous = if output.exists() {
+        let backup = workspace.path().join("previous");
+        fs::rename(output, &backup)?;
+        PreviousTree::Stashed(backup)
+    } else {
+        PreviousTree::Absent
+    };
+    if let Err(error) = fs::rename(stage, output) {
+        if let PreviousTree::Stashed(backup) = previous
+            && backup.exists()
+            && fs::rename(&backup, output).is_err()
+        {
+            let retained = workspace.keep();
+            bail!(
+                "{error}. Could not restore previous output from {}",
+                retained.display()
+            );
+        }
+        return Err(error.into());
+    }
+    Ok(())
+}
+
 fn prepare_with_cache(root: &Path, cargo: &Path, offline: bool, check: bool) -> Result<bool> {
     let cache = root.join("vendor/.patch-cache");
     let output = root.join("vendor/.prepared");
@@ -423,20 +452,7 @@ fn prepare_with_cache(root: &Path, cargo: &Path, offline: bool, check: bool) -> 
         );
     }
     File::create(stage.join(MARKER))?;
-    let previous = temp.path().join("previous");
-    if output.exists() {
-        fs::rename(&output, &previous)?;
-    }
-    if let Err(error) = fs::rename(&stage, &output) {
-        if previous.exists() && fs::rename(&previous, &output).is_err() {
-            let backup = temp.keep();
-            bail!(
-                "{error}. Could not restore previous output from {}",
-                backup.display()
-            );
-        }
-        return Err(error.into());
-    }
+    publish_tree(&stage, &output, temp)?;
     eprintln!("Prepared {} verified packages.", packages.len());
     Ok(true)
 }
