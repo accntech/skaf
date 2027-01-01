@@ -35,7 +35,6 @@ on run argv
     set inputHfs to inputFile as text
     set outputHfs to outputFile as text
     set ownedDoc to missing value
-    set restoreNeeded to false
     set previousLevel to 0
     set conversionStage to "starting automation"
     if not cleanupOnly and ownershipPath is not "" and application id "__APP_ID__" is not running then
@@ -51,7 +50,6 @@ on run argv
                 try
                     set previousLevel to (my readState(statePath)) as integer
                 end try
-                set restoreNeeded to (previousLevel > 0)
             else
                 with timeout of timeoutSeconds seconds
                     set conversionStage to "reading macro settings"
@@ -67,7 +65,6 @@ on run argv
                     end if
                     set conversionStage to "recording macro settings"
                     my writeState(statePath, previousLevel as text)
-                    set restoreNeeded to (previousLevel > 0)
                     set conversionStage to "disabling macros"
                     set automation security to msoAutomationSecurityForceDisable
                     if automation security is not msoAutomationSecurityForceDisable then error "Office did not disable macros"
@@ -88,8 +85,7 @@ on run argv
                     end repeat
                     if ownedDoc is missing value then error "Opened Office document was not found by its staged path"
                     set conversionStage to "restoring macro settings"
-                    if restoreNeeded then set automation security to oldSecurity
-                    set restoreNeeded to false
+                    set automation security to oldSecurity
                     my writeState(statePath, "0")
                     set conversionStage to "exporting PDF"
                     __SAVE__
@@ -105,7 +101,8 @@ on run argv
         if cleanupOnly then
             set restoreError to ""
             with timeout of 5 seconds
-                if restoreNeeded then
+                -- A positive stored level identifies settings that still need restoring.
+                if previousLevel > 0 then
                     try
                         if previousLevel is 1 then
                             set automation security to msoAutomationSecurityLow

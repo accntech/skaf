@@ -208,6 +208,49 @@ impl Drop for StagedFiles {
     }
 }
 
+enum ConversionOutcome {
+    Exported,
+    Failed { reason: String, recovery: ConversionRecovery },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ConversionRecovery {
+    None,
+    RetryColdLaunch,
+    RestoreOffice,
+}
+
+enum ScriptCommand<'a> {
+    Convert(&'a StagedFiles),
+    Cleanup,
+}
+
+impl ConversionOutcome {
+    fn from_run(result: io::Result<Run>, log: &Path, state: &Path, timeout: Duration) -> Self {
+        let (reason, disconnected) = match result {
+            Ok(Run::Exited(status)) if status.success() => return Self::Exported,
+            Ok(Run::Exited(status)) => {
+                let log = log_message(log);
+                let disconnected = log.ends_with("(-609)");
+                let reason = if log.is_empty() { format!("couldn't export a PDF ({status})") } else { format!("couldn't export a PDF: {log}") };
+                (reason, disconnected)
+            }
+            Ok(Run::TimedOut) => (format!("didn't finish within {} seconds", timeout.as_secs()), false),
+            Ok(Run::TooLarge) => (format!("export was stopped because {}", oversized()), false),
+            Err(err) => (format!("couldn't complete AppleScript automation: {err}"), false),
+        };
+        // The script writes this file before changing settings or opening a document.
+        let recovery = if state.is_file() {
+            ConversionRecovery::RestoreOffice
+        } else if disconnected && !state.exists() {
+            ConversionRecovery::RetryColdLaunch
+        } else {
+            ConversionRecovery::None
+        };
+        Self::Failed { reason, recovery }
+    }
+}
+
 pub(super) fn convert(
     app: Application,
     extension: &str,
@@ -242,18 +285,18 @@ pub(super) fn convert(
     let marker = if batch.is_some() { ownership.as_path() } else { Path::new("") };
     let args = [&script as &Path, &staged.input, &staged.output, &state, marker];
     let started = Instant::now();
-    let mut result = run_script(args, &log, timeout, "convert", Some(&staged));
-    if matches!(&result, Ok(Run::Exited(status)) if !status.success()) && !state.exists() && log_message(&log).ends_with("(-609)") {
+    let attempt = |budget| ConversionOutcome::from_run(run_script(args, &log, budget, ScriptCommand::Convert(&staged)), &log, &state, timeout);
+    let mut outcome = attempt(timeout);
+    if matches!(outcome, ConversionOutcome::Failed { recovery: ConversionRecovery::RetryColdLaunch, .. }) {
         // A cold Office launch can disconnect before the first Apple event is delivered.
-        // Retry only before the script has changed settings or opened a document.
         std::thread::sleep(Duration::from_millis(750));
         let remaining = timeout.saturating_sub(started.elapsed());
         if !remaining.is_zero() {
-            result = run_script(args, &log, remaining, "convert", Some(&staged));
+            outcome = attempt(remaining);
         }
     }
-    let reason = match result {
-        Ok(Run::Exited(status)) if status.success() => {
+    let (reason, recovery) = match outcome {
+        ConversionOutcome::Exported => {
             if let Some(batch) = batch {
                 batch.record_launch(app, &cache, &ownership);
             }
@@ -262,17 +305,10 @@ pub(super) fn convert(
             }
             return if staged.excel { collect_excel(&staged.output, error).map(Some) } else { read_pdf(&staged.output, error).map(Some) };
         }
-        Ok(Run::Exited(status)) => {
-            let log = log_message(&log);
-            if log.is_empty() { format!("couldn't export a PDF ({status})") } else { format!("couldn't export a PDF: {log}") }
-        }
-        Ok(Run::TimedOut) => format!("didn't finish within {} seconds", timeout.as_secs()),
-        Ok(Run::TooLarge) => format!("export was stopped because {}", oversized()),
-        Err(err) => format!("couldn't complete AppleScript automation: {err}"),
+        ConversionOutcome::Failed { reason, recovery } => (reason, recovery),
     };
-    // The state file is created before changing settings or opening a document.
-    if state.is_file()
-        && !matches!(run_script(args, &directory.join("cleanup.log"), Duration::from_secs(5), "cleanup", None), Ok(Run::Exited(status)) if status.success())
+    if recovery == ConversionRecovery::RestoreOffice
+        && !matches!(run_script(args, &directory.join("cleanup.log"), Duration::from_secs(5), ScriptCommand::Cleanup), Ok(Run::Exited(status)) if status.success())
     {
         if let Some(batch) = batch {
             batch.preserve(app);
@@ -292,7 +328,11 @@ pub(super) fn convert(
     Err(error(reason))
 }
 
-fn run_script(paths: [&Path; 5], log: &Path, timeout: Duration, mode: &str, staged: Option<&StagedFiles>) -> io::Result<Run> {
+fn run_script(paths: [&Path; 5], log: &Path, timeout: Duration, task: ScriptCommand<'_>) -> io::Result<Run> {
+    let (mode, staged) = match task {
+        ScriptCommand::Convert(files) => ("convert", Some(files)),
+        ScriptCommand::Cleanup => ("cleanup", None),
+    };
     let log = File::create(log)?;
     let mut command = Command::new(OSASCRIPT);
     command.args(paths).arg(timeout.as_secs().max(1).to_string()).arg(mode).stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
@@ -362,6 +402,32 @@ end run"#
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), "0");
     assert_eq!(fs::read_to_string(&state)?, "0");
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn office_conversion_uses_the_state_file_to_choose_recovery() -> io::Result<()> {
+    use std::os::unix::process::ExitStatusExt;
+
+    let work = WorkDir::new()?;
+    let state = work.0.join("state");
+    let log = work.0.join("log");
+    let failed = || Ok(Run::Exited(std::process::ExitStatus::from_raw(1 << 8)));
+    let recover = |result| match ConversionOutcome::from_run(result, &log, &state, Duration::from_secs(1)) {
+        ConversionOutcome::Exported => panic!("expected a failed conversion"),
+        ConversionOutcome::Failed { recovery, .. } => recovery,
+    };
+
+    fs::write(&log, "connection is invalid (-609)")?;
+    assert_eq!(recover(failed()), ConversionRecovery::RetryColdLaunch);
+    assert_eq!(recover(Ok(Run::TimedOut)), ConversionRecovery::None);
+    fs::create_dir(&state)?;
+    assert_eq!(recover(failed()), ConversionRecovery::None);
+    fs::remove_dir(&state)?;
+    fs::write(&state, "3")?;
+    assert_eq!(recover(failed()), ConversionRecovery::RestoreOffice);
+    assert_eq!(recover(Ok(Run::TimedOut)), ConversionRecovery::RestoreOffice);
     Ok(())
 }
 

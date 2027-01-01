@@ -1,12 +1,36 @@
 use std::env;
 use std::fs::{self, File};
 use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use super::super::native::{OUTPUT_LIMIT, Run, WorkDir, oversized, read_pdf, run_bounded};
 use super::{Application, CreateError, log_message};
+
+enum ConversionOutcome {
+    Unavailable,
+    Exported,
+    Failed(String),
+    RetainForRecovery(String),
+}
+
+impl ConversionOutcome {
+    fn from_run(result: std::io::Result<Run>, log: &Path, recovery: &Path, timeout: Duration) -> Self {
+        let reason = match result {
+            Ok(Run::Exited(status)) if status.code() == Some(42) => return Self::Unavailable,
+            Ok(Run::Exited(status)) if status.success() => return Self::Exported,
+            Ok(Run::Exited(status)) => {
+                let log = log_message(log);
+                if log.is_empty() { format!("couldn't export a PDF ({status})") } else { format!("couldn't export a PDF: {log}") }
+            }
+            Ok(Run::TimedOut) => format!("didn't finish within {} seconds", timeout.as_secs()),
+            Ok(Run::TooLarge) => format!("export was stopped because {}", oversized()),
+            Err(err) => format!("couldn't complete PowerShell automation: {err}"),
+        };
+        if recovery.is_file() { Self::RetainForRecovery(reason) } else { Self::Failed(reason) }
+    }
+}
 
 pub(super) fn convert(
     app: Application,
@@ -43,20 +67,13 @@ pub(super) fn convert(
         .creation_flags(0x0800_0000);
     // COM may reuse an Office process with a user's open work. Stop only the automation worker.
     let result = run_bounded(command, timeout, Some((&output_dir, OUTPUT_LIMIT)), false);
-    let reason = match result {
-        Ok(Run::Exited(status)) if status.code() == Some(42) => return Ok(None),
-        Ok(Run::Exited(status)) if status.success() => return read_pdf(&output, error).map(Some),
-        Ok(Run::Exited(status)) => {
-            let log = log_message(&log_path);
-            if log.is_empty() { format!("couldn't export a PDF ({status})") } else { format!("couldn't export a PDF: {log}") }
+    match ConversionOutcome::from_run(result, &log_path, &recovery, timeout) {
+        ConversionOutcome::Unavailable => Ok(None),
+        ConversionOutcome::Exported => read_pdf(&output, error).map(Some),
+        ConversionOutcome::Failed(reason) => Err(error(reason)),
+        ConversionOutcome::RetainForRecovery(reason) => {
+            job.retain();
+            Err(error(format!("{reason}. Office settings and the staged copy were retained at {}", job.0.display())))
         }
-        Ok(Run::TimedOut) => format!("didn't finish within {} seconds", timeout.as_secs()),
-        Ok(Run::TooLarge) => format!("export was stopped because {}", oversized()),
-        Err(err) => format!("couldn't complete PowerShell automation: {err}"),
-    };
-    if recovery.is_file() {
-        job.retain();
-        return Err(error(format!("{reason}. Office settings and the staged copy were retained at {}", job.0.display())));
     }
-    Err(error(reason))
 }

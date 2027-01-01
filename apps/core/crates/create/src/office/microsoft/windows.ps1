@@ -6,13 +6,11 @@ $appName = $env:SKAF_OFFICE_APP
 $inputPath = $env:SKAF_OFFICE_INPUT
 $outputPath = $env:SKAF_OFFICE_OUTPUT
 $recoveryPath = $env:SKAF_OFFICE_RECOVERY
-$application = $null
-$documents = $null
-$document = $null
+$office = $null
+$access = @{ Kind = 'Unavailable' }
 $mutex = $null
 $locked = $false
-$state = $null
-$mayQuit = $false
+$originalSettings = $null
 $failure = $null
 $cleanupOk = $true
 
@@ -39,22 +37,26 @@ try {
     # Word and Excel create separate automation instances. PowerPoint may reuse
     # an existing process, which must never be quit by this worker.
     $powerPointWasRunning = @(Get-Process -Name POWERPNT -ErrorAction SilentlyContinue).Count -gt 0
-    $application = [Activator]::CreateInstance($comType)
-    $mayQuit = ($appName -ne 'PowerPoint') -or (-not $powerPointWasRunning)
+    $ownership = if ($appName -eq 'PowerPoint' -and $powerPointWasRunning) { 'Shared' } else { 'Owned' }
+    $office = @{ Ownership = $ownership; Application = [Activator]::CreateInstance($comType) }
+    $application = $office.Application
     switch ($appName) {
         'Word' { $documents = $application.Documents }
         'Excel' { $documents = $application.Workbooks }
         'PowerPoint' { $documents = $application.Presentations }
     }
-    $state = [ordered]@{
+    if ($null -ne $documents) {
+        $access = @{ Kind = 'Collection'; Collection = $documents }
+    }
+    $originalSettings = [ordered]@{
         Application = $appName
         StagedInput = $inputPath
         AutomationSecurity = $application.AutomationSecurity
         DisplayAlerts = $application.DisplayAlerts
     }
-    if ($appName -eq 'Excel') { $state.EnableEvents = $application.EnableEvents }
+    if ($appName -eq 'Excel') { $originalSettings.EnableEvents = $application.EnableEvents }
     # Retain original settings if an unresponsive COM call prevents finally.
-    $state | ConvertTo-Json | Set-Content -LiteralPath $recoveryPath -Encoding UTF8
+    $originalSettings | ConvertTo-Json | Set-Content -LiteralPath $recoveryPath -Encoding UTF8
     $application.AutomationSecurity = 3 # msoAutomationSecurityForceDisable
     switch ($appName) {
         'Word' { $application.DisplayAlerts = 0 }
@@ -71,33 +73,36 @@ try {
             # Read-only, no recent-file entry, no conversion dialog, hidden.
             $document = $documents.Open($inputPath, $false, $true, $false,
                 '', '', $false, '', '', $missing, $missing, $false)
-            $document.ExportAsFixedFormat($outputPath, 17, $false) # wdExportFormatPDF
         }
         'Excel' {
             # Disable link updates, open read-only, ignore read-only advice,
             # suppress password prompting and omit the recent-file entry.
             $document = $documents.Open($inputPath, 0, $true, $missing,
                 '', '', $true, $missing, $missing, $true, $false, $missing, $false)
+        }
+        'PowerPoint' { $document = $documents.Open($inputPath, -1, 0, 0) } # read-only, no window
+    }
+    if ($null -ne $document) { $access = @{ Kind = 'Open'; Collection = $documents; Document = $document } }
+    switch ($appName) {
+        'Word' { $document.ExportAsFixedFormat($outputPath, 17, $false) } # wdExportFormatPDF
+        'Excel' {
             # Export the workbook, honoring saved print areas and pagination.
             $document.ExportAsFixedFormat(0, $outputPath, 0, $false, $false,
                 $missing, $missing, $false) # xlTypePDF, standard quality
         }
-        'PowerPoint' {
-            $document = $documents.Open($inputPath, -1, 0, 0) # read-only, no window
-            $document.SaveAs($outputPath, 32) # ppSaveAsPDF
-        }
+        'PowerPoint' { $document.SaveAs($outputPath, 32) } # ppSaveAsPDF
     }
 } catch {
     $failure = $_.Exception.Message
 } finally {
     # Open can throw after creating the document. Recover only our exact staged
     # path, never an arbitrary active document or a user's existing document.
-    if ($null -eq $document -and $null -ne $documents) {
+    if ($access.Kind -eq 'Collection') {
         try {
-            for ($index = $documents.Count; $index -ge 1; $index--) {
-                $candidate = $documents.Item($index)
+            for ($index = $access.Collection.Count; $index -ge 1; $index--) {
+                $candidate = $access.Collection.Item($index)
                 if ($candidate.FullName -eq $inputPath -or $candidate.FullName -eq $outputPath) {
-                    $document = $candidate
+                    $access = @{ Kind = 'Open'; Collection = $access.Collection; Document = $candidate }
                     break
                 }
                 [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($candidate)
@@ -107,26 +112,26 @@ try {
             [Console]::Error.WriteLine("Could not locate staged document for cleanup: $($_.Exception.Message)")
         }
     }
-    if ($null -ne $document) {
+    if ($access.Kind -eq 'Open') {
         try {
             if ($appName -eq 'PowerPoint') {
-                $document.Saved = -1
-                $document.Close()
+                $access.Document.Saved = -1
+                $access.Document.Close()
             } elseif ($appName -eq 'Word') {
-                $document.Close(0) # wdDoNotSaveChanges
+                $access.Document.Close(0) # wdDoNotSaveChanges
             } else {
-                $document.Close($false)
+                $access.Document.Close($false)
             }
         } catch {
             $cleanupOk = $false
             [Console]::Error.WriteLine("Could not close staged document: $($_.Exception.Message)")
         }
     }
-    if ($null -ne $application -and $null -ne $state) {
+    if ($null -ne $originalSettings) {
         # Restore independently so one failed setter does not skip the others.
         foreach ($property in @('AutomationSecurity', 'DisplayAlerts', 'EnableEvents')) {
-            if ($state.Contains($property)) {
-                try { $application.$property = $state[$property] }
+            if ($originalSettings.Contains($property)) {
+                try { $office.Application.$property = $originalSettings[$property] }
                 catch {
                     $cleanupOk = $false
                     [Console]::Error.WriteLine("Could not restore ${property}: $($_.Exception.Message)")
@@ -134,16 +139,21 @@ try {
             }
         }
     }
-    if ($mayQuit -and $null -ne $documents -and $cleanupOk) {
+    if ($null -ne $office -and $office.Ownership -eq 'Owned' -and $access.Kind -ne 'Unavailable' -and $cleanupOk) {
         try {
             # Never close other documents, including anything opened meanwhile.
-            if ($documents.Count -eq 0) { $application.Quit() }
+            if ($access.Collection.Count -eq 0) { $office.Application.Quit() }
         } catch {
             $cleanupOk = $false
             [Console]::Error.WriteLine("Could not close automation instance: $($_.Exception.Message)")
         }
     }
-    foreach ($reference in @($document, $documents, $application)) {
+    $references = @(
+        if ($access.Kind -eq 'Open') { ,$access.Document }
+        if ($access.Kind -ne 'Unavailable') { ,$access.Collection }
+        if ($null -ne $office) { ,$office.Application }
+    )
+    foreach ($reference in $references) {
         if ($null -ne $reference -and [Runtime.InteropServices.Marshal]::IsComObject($reference)) {
             try { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($reference) }
             catch { $cleanupOk = $false }
