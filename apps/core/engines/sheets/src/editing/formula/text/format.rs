@@ -1,31 +1,6 @@
 //! Locale-independent numeric formats used by Excel formulas.
 use super::super::Scalar;
-
-pub(super) fn general(n: f64) -> String {
-    if n == 0. {
-        return "0".into();
-    }
-    let scientific = format!("{:.14e}", n);
-    let Some((mantissa, exp)) = scientific.split_once('e') else {
-        return n.to_string();
-    };
-    let Ok(exp) = exp.parse::<i32>() else {
-        return n.to_string();
-    };
-    if !(-9..11).contains(&exp) {
-        return format!(
-            "{}E{:+03}",
-            mantissa.trim_end_matches('0').trim_end_matches('.'),
-            exp
-        );
-    }
-    let decimal = format!("{:.*}", (14 - exp) as usize, n);
-    if decimal.contains('.') {
-        decimal.trim_end_matches('0').trim_end_matches('.').into()
-    } else {
-        decimal
-    }
-}
+use super::general_number;
 
 fn group(digits: &str) -> String {
     let mut result = String::new();
@@ -78,7 +53,7 @@ fn fixed(n: f64, places: usize) -> String {
 
 pub(super) fn numeric_text(n: f64, code: &str) -> Result<String, Scalar> {
     if code.eq_ignore_ascii_case("general") {
-        return Ok(general(n));
+        return Ok(general_number(n));
     }
     let sections: Vec<_> = code.split(';').collect();
     let index = if n < 0. && sections.len() >= 2 {

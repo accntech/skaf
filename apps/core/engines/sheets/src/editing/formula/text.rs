@@ -1,4 +1,5 @@
 //! Excel string functions and serial date/time functions.
+use super::super::style::general_number;
 use super::{Arg, Scalar};
 
 mod dates;
@@ -13,7 +14,7 @@ pub(super) fn parse_number(source: &str) -> Result<f64, Scalar> {
 
 pub(super) fn display(value: &Scalar) -> Result<String, Scalar> {
     Ok(match value {
-        Scalar::Number(n) => format::general(*n),
+        Scalar::Number(n) => general_number(*n),
         Scalar::Boolean(b) => if *b { "TRUE" } else { "FALSE" }.into(),
         Scalar::Blank => String::new(),
         Scalar::Text(s) => s.clone(),

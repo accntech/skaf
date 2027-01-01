@@ -1098,7 +1098,7 @@ pub(super) fn format_code(raw: &str, kind: CellKind, code: &str, date_1904: bool
     cell
 }
 
-fn general_number(n: f64) -> String {
+pub(super) fn general_number(n: f64) -> String {
     if n == 0.0 {
         return "0".to_owned();
     }
@@ -1116,7 +1116,7 @@ fn general_number(n: f64) -> String {
             exp
         );
     }
-    let decimal = format!("{n:.*}", (14 - exp).max(0) as usize);
+    let decimal = format!("{n:.*}", (14 - exp) as usize);
     if decimal.contains('.') {
         decimal
             .trim_end_matches('0')
