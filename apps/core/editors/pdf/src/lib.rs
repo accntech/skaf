@@ -55,7 +55,10 @@ use gpui_component::{
 use navigation::OpenDocument;
 mod office_tabs;
 use panels::Panel;
-use preferences::{Preferences, theme::ThemeMode};
+use preferences::{
+    Preferences,
+    theme::{ThemeMode, ThemeProfile},
+};
 use preview::Preview;
 use skaf_pdf_engine::build_info::APP_NAME;
 use skaf_pdf_engine::render::PageText;
@@ -506,6 +509,7 @@ struct Editor {
     pub(crate) recovery: crate::settings::Recovery,
     system_reduce_motion: bool,
     colors: Colors,
+    appearance_profile: ThemeProfile,
     left: bool,
     bookmarks: bool,
     panel: Option<Panel>,
@@ -622,15 +626,11 @@ impl Editor {
         let left = prefs.reading.show_sidebar;
         let panel = prefs.reading.show_tools.then_some(Panel::Tools);
         let markup = markup::Markup::from_preferences(&prefs.editing);
-        let colors = crate::ui::appearance::apply(&mut prefs, window, cx);
+        let appearance_profile = prefs.theme(None);
+        let colors = crate::ui::appearance::apply(&prefs, appearance_profile, window, cx);
         ::ui::chrome::set_toolbar_alignment(prefs.toolbar_alignment, cx);
-        cx.observe_window_appearance(window, |editor, window, cx| {
-            if editor.prefs.follow_system {
-                editor.colors = crate::ui::appearance::sync_system(&mut editor.prefs, window, cx);
-                cx.notify();
-            }
-        })
-        .detach();
+        cx.observe_window_appearance(window, Self::system_appearance_changed)
+            .detach();
         Self::install_input_keys(window, cx);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -676,6 +676,7 @@ impl Editor {
             recovery: Default::default(),
             system_reduce_motion,
             colors,
+            appearance_profile,
             left,
             bookmarks: false,
             panel,

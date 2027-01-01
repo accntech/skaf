@@ -2478,7 +2478,7 @@ impl GridFrame {
             fills: Vec::new(),
             borders: Vec::new(),
             comments: Vec::new(),
-            comment_color: accent,
+            comment_color: colors.comment_ink(sheet_bg),
             selection_rect: raw_selection_rect.and_then(clamp_to_viewport),
             selection_is_range: self.range.is_some(),
             fill_preview_rect: table_preview,

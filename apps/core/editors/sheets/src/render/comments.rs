@@ -9,7 +9,6 @@ use gpui_component::{
 use skaf_sheets_engine::{CellComment, CommentMessage};
 use ui::{Button, Colors, action_button, col, icon};
 
-use super::grid::selection_accent;
 use crate::{
     OfficeView,
     document::{Edits, Target, column_label},
@@ -424,11 +423,12 @@ impl SheetCommentCard {
             return None;
         };
         let address = format!("{}{}", column_label(c), r + 1);
-        let (background, border) = if colors.dark {
-            (colors.bg, colors.primary)
+        let background = if colors.dark {
+            colors.bg
         } else {
-            (rgb(super::SHEET_BACKGROUND), selection_accent(colors))
+            rgb(super::SHEET_BACKGROUND)
         };
+        let border = colors.comment_ink(background);
         let edit = editor.clone();
         let close = editor.clone();
         let text = comment.root.text.clone();

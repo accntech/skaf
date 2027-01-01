@@ -277,7 +277,7 @@ impl Editor {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         for (label, color, items) in tools() {
-            let color = if self.prefs.dark {
+            let color = if self.colors().dark {
                 rgb(color).blend(rgba(0xffffff55))
             } else {
                 rgb(color)

@@ -35,6 +35,8 @@ pub struct Preferences {
     pub follow_system: bool,
     #[serde(default)]
     pub themes: theme::Themes,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) editor_themes: Option<theme::EditorThemes>,
     pub font_family: String,
     #[serde(default)]
     pub toolbar_alignment: ::ui::chrome::ToolbarAlignment,
@@ -70,6 +72,7 @@ impl Default for Preferences {
             dark: false,
             follow_system: true,
             themes: Default::default(),
+            editor_themes: Some(Default::default()),
             font_family: DEFAULT_FONT_FAMILY.into(),
             toolbar_alignment: Default::default(),
             comment_author: String::new(),

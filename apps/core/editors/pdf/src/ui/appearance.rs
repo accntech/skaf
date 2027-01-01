@@ -2,34 +2,47 @@
 use super::*;
 use ::ui::theme::set_theme;
 
-pub(crate) fn apply(prefs: &mut Preferences, window: &mut Window, cx: &mut App) -> Colors {
-    if prefs.follow_system {
-        cx.set_window_appearance(None);
-        return sync_system(prefs, window, cx);
-    }
-    cx.set_window_appearance(Some(if prefs.dark {
-        WindowAppearance::Dark
-    } else {
-        WindowAppearance::Light
-    }));
-    install(prefs, window, cx)
-}
-
-pub(crate) fn sync_system(prefs: &mut Preferences, window: &mut Window, cx: &mut App) -> Colors {
-    prefs.dark = matches!(
-        cx.window_appearance(),
-        WindowAppearance::Dark | WindowAppearance::VibrantDark
-    );
-    install(prefs, window, cx)
-}
-
-fn install(prefs: &Preferences, window: &mut Window, cx: &mut App) -> Colors {
-    let values = if prefs.dark {
-        prefs.themes.dark
-    } else {
-        prefs.themes.light
+pub(crate) fn apply(
+    prefs: &Preferences,
+    profile: ThemeProfile,
+    window: &mut Window,
+    cx: &mut App,
+) -> Colors {
+    let native = match profile.mode {
+        ThemeMode::System => None,
+        ThemeMode::Light => Some(WindowAppearance::Light),
+        ThemeMode::Dark => Some(WindowAppearance::Dark),
     };
-    let mut colors = values.colors(prefs.dark);
+    cx.set_window_appearance(native);
+    install(
+        prefs,
+        profile,
+        is_dark(native.unwrap_or_else(|| cx.window_appearance())),
+        window,
+        cx,
+    )
+}
+
+fn is_dark(appearance: WindowAppearance) -> bool {
+    matches!(
+        appearance,
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    )
+}
+
+fn install(
+    prefs: &Preferences,
+    profile: ThemeProfile,
+    dark: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Colors {
+    let values = if dark {
+        profile.palettes.dark
+    } else {
+        profile.palettes.light
+    };
+    let mut colors = values.colors(dark);
     if let Some(canvas) = prefs.canvas_color {
         colors.canvas = rgb(canvas);
     }
@@ -44,6 +57,38 @@ fn install(prefs: &Preferences, window: &mut Window, cx: &mut App) -> Colors {
 }
 
 impl Editor {
+    pub(crate) fn theme_format(&self) -> Option<FileFormat> {
+        if self.combine_open() {
+            Some(FileFormat::Pdf)
+        } else {
+            self.active_document().map(|tab| tab.format(self))
+        }
+    }
+
+    pub(crate) fn apply_appearance(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let profile = self.prefs.theme(self.theme_format());
+        self.colors = apply(&self.prefs, profile, w, cx);
+        self.appearance_profile = profile;
+    }
+
+    pub(crate) fn sync_appearance(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.appearance_profile != self.prefs.theme(self.theme_format()) {
+            self.apply_appearance(w, cx);
+        }
+    }
+
+    pub(crate) fn system_appearance_changed(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let profile = self.prefs.theme(self.theme_format());
+        let dark = is_dark(cx.window_appearance());
+        if profile == self.appearance_profile
+            && profile.mode == ThemeMode::System
+            && dark != self.colors.dark
+        {
+            self.colors = install(&self.prefs, profile, dark, w, cx);
+            cx.notify();
+        }
+    }
+
     pub(crate) fn save_appearance(
         &mut self,
         mode: ThemeMode,
@@ -56,8 +101,8 @@ impl Editor {
         let mut prefs = self.prefs.clone();
         prefs.set_theme_mode(mode);
         prefs.persist()?;
-        self.colors = apply(&mut prefs, w, cx);
         self.prefs = prefs;
+        self.apply_appearance(w, cx);
         cx.notify();
         Ok(())
     }

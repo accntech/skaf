@@ -407,8 +407,10 @@ impl Editor {
             below + room > vertical.bottom() && above - vertical.top() > vertical.bottom() - below;
         let border = if draft.displayed_error().is_some() {
             c.danger
-        } else {
+        } else if is_qr {
             c.ring
+        } else {
+            c.comment_ink(c.bg)
         };
         Some(
             col()
@@ -492,7 +494,8 @@ impl Editor {
                         .child(
                             button("submit-comment", submit, Command::Accept, cx)
                                 .size(px(32.))
-                                .primary()
+                                .when(is_qr, |b| b.primary())
+                                .when(!is_qr, |b| b.comment_primary())
                                 .enabled(enabled)
                                 .tip(format!("{submit}  Enter"))
                                 .child(icon("arrow-up", 16.)),

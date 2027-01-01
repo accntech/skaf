@@ -66,7 +66,7 @@ fn input_rings_fit_in_both_themes(cx: &mut TestAppContext) {
                 editor.update(cx, |s, cx| {
                     s.prefs.follow_system = false;
                     s.prefs.dark = dark;
-                    s.colors = crate::ui::appearance::apply(&mut s.prefs, w, cx);
+                    s.apply_appearance(w, cx);
                     s.panel = None;
                     cx.notify();
                 });

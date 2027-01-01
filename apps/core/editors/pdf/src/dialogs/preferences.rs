@@ -61,6 +61,7 @@ enum PreferenceWrite {
 impl Setup {
     pub(super) fn new(
         prefs: &Preferences,
+        theme_format: Option<FileFormat>,
         section: Section,
         w: &mut Window,
         cx: &mut Context<Editor>,
@@ -108,7 +109,7 @@ impl Setup {
                 "Theme default",
                 false,
             ),
-            appearance: appearance::Setup::new(prefs, w, cx),
+            appearance: appearance::Setup::new(prefs, theme_format, w, cx),
             reset_styles: false,
             confirm: None,
             nav_focus,
@@ -163,7 +164,7 @@ impl Setup {
                 p.reading.show_sidebar = defaults.reading.show_sidebar;
                 p.reading.show_tools = defaults.reading.show_tools;
             }
-            Appearance => self.appearance = appearance::Setup::new(&defaults, w, cx),
+            Appearance => self.appearance.reset(&defaults, w, cx),
             Reading => {
                 p.reading.zoom = defaults.reading.zoom;
                 p.reading.continuous = defaults.reading.continuous;
@@ -215,6 +216,29 @@ fn change(
 }
 
 impl Editor {
+    pub(super) fn select_theme_editor(
+        &mut self,
+        format: Option<FileFormat>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(error) = self.apply_settings(w, cx) {
+            self.error(error, w, cx);
+            return;
+        }
+        if let Some(dialog) = self.dialog.as_mut()
+            && let Some(setup) = dialog.body.settings_mut()
+            && setup.appearance.format != format
+        {
+            setup.confirm = None;
+            setup
+                .appearance
+                .load_palettes(format, self.prefs.palettes(format), w, cx);
+            dialog.error = None;
+            cx.notify();
+        }
+    }
+
     pub(crate) fn select_settings_section(
         &mut self,
         section: Section,
@@ -263,6 +287,7 @@ impl Editor {
     }
 
     pub(super) fn apply_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        let format = self.theme_format();
         let Some(dialog) = self.dialog.as_mut() else {
             return Ok(());
         };
@@ -286,16 +311,11 @@ impl Editor {
         let toolbar_alignment_changed = prefs.toolbar_alignment != self.prefs.toolbar_alignment;
         let autocorrect_changed = prefs.editing.autocorrect != self.prefs.editing.autocorrect;
         let recents_changed = prefs.recent != self.prefs.recent;
-        let theme_changed = prefs.follow_system != self.prefs.follow_system
-            || prefs.dark != self.prefs.dark
-            || prefs.themes != self.prefs.themes
+        let theme_changed = prefs.theme(format) != self.prefs.theme(format)
             || prefs.font_family != self.prefs.font_family
             || prefs.increase_contrast != self.prefs.increase_contrast
             || prefs.canvas_color != self.prefs.canvas_color;
         prefs.persist()?;
-        if theme_changed {
-            self.colors = crate::ui::appearance::apply(&mut prefs, w, cx);
-        }
         if toolbar_alignment_changed {
             ::ui::chrome::set_toolbar_alignment(prefs.toolbar_alignment, cx);
         }
@@ -303,6 +323,9 @@ impl Editor {
         setup.reset_styles = false;
         dialog.error = None;
         self.prefs = prefs;
+        if theme_changed {
+            self.apply_appearance(w, cx);
+        }
         if autocorrect_changed {
             self.workspace
                 .secondary

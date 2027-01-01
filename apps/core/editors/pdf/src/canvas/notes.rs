@@ -87,13 +87,18 @@ struct NoteTip(SharedString);
 impl Render for NoteTip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        let colors = ::ui::palette(cx);
         div().child(
             gpui_base::Tooltip::new("note-message")
                 .m(px(12.))
                 .max_w(px(304.))
                 .px(px(11.))
                 .py(px(8.))
-                .squircle_frame(::ui::surface::CONTROL, theme.popover, theme.border)
+                .squircle_frame(
+                    ::ui::surface::CONTROL,
+                    theme.popover,
+                    colors.comment_ink(colors.bg),
+                )
                 .shadow_md()
                 .font_family(theme.font_family.clone())
                 .text_color(theme.popover_foreground)

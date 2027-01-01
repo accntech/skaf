@@ -175,7 +175,7 @@ fn word_ruler_and_scrollbar_follow_theme_changes(cx: &mut TestAppContext) {
                 e.prefs.themes.dark.background = 0x202540;
                 e.prefs.themes.dark.accent = 0x97bcfe;
                 e.prefs.themes.light.accent = 0x5934aa;
-                e.colors = crate::ui::appearance::apply(&mut e.prefs, w, cx);
+                e.apply_appearance(w, cx);
                 cx.notify();
             });
             w.draw(cx).clear(cx);
@@ -462,13 +462,17 @@ fn word_comment_card_capture() -> anyhow::Result<()> {
         cx.set_reduce_motion(true);
     });
     let mut editor = None;
+    let format = Some(crate::FileFormat::Docs);
     let window: gpui::AnyWindowHandle = cx.open_window(size(px(1100.), px(730.)), |w, cx| {
         let mut prefs = Preferences {
             dark: true, follow_system: false, ..Default::default()
         };
-        prefs.themes.dark = ::ui::theme::ThemeValues {
+        let mut palettes = prefs.palettes(format);
+        palettes.dark = ::ui::theme::ThemeValues {
             accent: 0xe4aa65, background: 0x1e1e2e, foreground: 0xe9e9f0, contrast: 50,
+            ..palettes.dark
         };
+        prefs.set_palettes(format, palettes);
         let view = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
         view.update(cx, |editor, cx| {
             let text = "Sales review
@@ -514,27 +518,31 @@ Desk sales rose in the west region this quarter. The team will review the order 
     capture_fade(&mut cx, "fade-in")?;
     cx.update(|cx| cx.set_reduce_motion(true));
     frame(&mut cx, "02-comment")?;
-    let (revision, amber_page) = cx.update(|cx| {
+    let (revision, purple_page) = cx.update(|cx| {
         let tab = editor.read(cx).word().unwrap();
         (tab.session().rev(), tab.rendered_word_page(0))
     });
-    let apply_accent = |cx: &mut gpui::HeadlessAppContext, accent| {
+    let apply_comment_accent = |cx: &mut gpui::HeadlessAppContext, accent| {
         cx.update_window(window, |_, w, cx| {
             editor.update(cx, |editor, cx| {
-                editor.prefs.themes.dark.accent = accent;
-                editor.colors = crate::ui::appearance::apply(&mut editor.prefs, w, cx);
+                let mut palettes = editor.prefs.palettes(format);
+                palettes.dark.comment_accent = accent;
+                editor.prefs.set_palettes(format, palettes);
+                editor.apply_appearance(w, cx);
                 cx.notify();
             });
         })
     };
-    apply_accent(&mut cx, 0x62cdc9)?;
+    apply_comment_accent(&mut cx, 0x62cdc9)?;
     frame(&mut cx, "02-comment-teal")?;
     cx.update(|cx| {
-        let tab = editor.read(cx).word().unwrap();
+        let editor = editor.read(cx);
+        let tab = editor.word().unwrap();
         assert_eq!(tab.session().rev(), revision);
-        assert!(amber_page.as_bytes(0) != tab.rendered_word_page(0).as_bytes(0));
+        assert_eq!(editor.colors().button_primary, gpui::rgb(0xe4aa65));
+        assert!(purple_page.as_bytes(0) != tab.rendered_word_page(0).as_bytes(0));
     });
-    apply_accent(&mut cx, 0xe4aa65)?;
+    apply_comment_accent(&mut cx, ::ui::theme::ThemeValues::base(true).comment_accent)?;
     frame(&mut cx, "02-comment")?;
     let actions = view
         .debug_bounds("word-comment-preview-options-0")

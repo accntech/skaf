@@ -25,7 +25,7 @@ fn screen_options(markup: bool, marks: bool, comment_accent: Rgb) -> render::Ren
 }
 
 pub(super) fn comment_accent(cx: &App) -> Rgb {
-    let [r, g, b, _] = u32::from(::ui::palette(cx).primary).to_be_bytes();
+    let [r, g, b, _] = u32::from(::ui::palette(cx).comment_ink(rgb(0xffffff))).to_be_bytes();
     Rgb(r, g, b)
 }
 

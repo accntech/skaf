@@ -202,7 +202,7 @@ fn dialog_buttons_keep_their_variant_on_hover(cx: &mut TestAppContext) {
             editor.update(cx, |s, cx| {
                 s.prefs.follow_system = false;
                 s.prefs.dark = dark;
-                s.colors = crate::ui::appearance::apply(&mut s.prefs, w, cx);
+                s.apply_appearance(w, cx);
                 s.dispatch(Command::New(crate::FileFormat::Pdf), w, cx);
             });
         });

@@ -221,6 +221,7 @@ impl Editor {
                             )) => this.show(Form::Unlock(path), window, cx),
                             Err(FileOpenError::Pdf(error)) => this.error(error, window, cx),
                         }
+                        this.sync_appearance(window, cx);
                         cx.notify();
                     })
                 });

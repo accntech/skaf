@@ -16,8 +16,8 @@ fn avatar(name: &str, size: Pixels, colors: Colors) -> Div {
         .justify_center()
         .size(size)
         .rounded_full()
-        .bg(colors.button_primary)
-        .text_color(colors.button_primary_fg)
+        .bg(colors.comment_accent)
+        .text_color(colors.comment_foreground())
         .text_xs()
         .font_weight(FontWeight::SEMIBOLD)
         .child(initial)
@@ -68,5 +68,5 @@ pub fn cancel(id: impl Into<ElementId>, enabled: bool, listener: impl Fn(&ClickE
 
 pub fn submit(id: impl Into<ElementId>, editing: bool, enabled: bool, listener: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Button {
     let label = if editing { "Save" } else { "Reply" };
-    action_button(id, label, listener).labeled("", label).h(px(27.)).primary().enabled(enabled)
+    action_button(id, label, listener).labeled("", label).h(px(27.)).comment_primary().enabled(enabled)
 }

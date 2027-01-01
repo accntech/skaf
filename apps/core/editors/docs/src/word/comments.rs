@@ -452,7 +452,7 @@ pub(super) fn targets<Editor: crate::Host>(
     w: &mut Window,
     cx: &mut Context<Editor>,
 ) -> Vec<AnyElement> {
-    let accent = ::ui::palette(cx).primary;
+    let accent = ::ui::palette(cx).comment_ink(rgb(0xffffff));
     let mut targets = Vec::new();
     for (&key, &bounds) in anchors.bounds.iter().filter(|(key, _)| key.page == page) {
         let focus = (anchors.first.get(&key.thread) == Some(&key)).then(|| {
@@ -671,7 +671,7 @@ fn render_note<Editor: crate::Host>(
         .p_3()
         .bg(colors.bg)
         .border_1()
-        .border_color(colors.primary)
+        .border_color(colors.comment_ink(colors.bg))
         .rounded(px(8.))
         .shadow_md()
         .text_color(colors.fg)

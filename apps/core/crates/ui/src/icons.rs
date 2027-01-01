@@ -277,6 +277,7 @@ const ICON_PATHS: &[(&str, &str)] = &[
     ("icons/replace.svg", "transfer-horizontal-linear.svg"),
     ("icons/reply.svg", "undo-left-linear.svg"),
     ("icons/reset.svg", "rotate-anticlockwise-linear.svg"),
+    ("icons/restart.svg", "restart-linear.svg"),
     ("icons/rotate-ccw.svg", "picture-rotate-left-linear.svg"),
     ("icons/rotate-cw.svg", "picture-rotate-right-linear.svg"),
     ("icons/rotate-handle.svg", "restart-linear.svg"),

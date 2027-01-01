@@ -409,6 +409,7 @@ impl Editor {
             }
             Form::Settings(section) => DialogBody::Settings(Box::new(preferences::Setup::new(
                 &self.prefs,
+                self.theme_format(),
                 *section,
                 w,
                 cx,

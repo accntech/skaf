@@ -96,7 +96,7 @@ impl Editor {
                             Command::Mode(Tool::Note),
                             cx,
                         )
-                        .primary()
+                        .comment_primary()
                         .enabled(can_annotate)
                         .tip("Add sticky note  N"),
                     ),
@@ -188,7 +188,7 @@ impl Editor {
                     .pt(px(20.))
                     .gap(px(6.))
                     .text_color(c.muted)
-                    .child(icon("message-square", 22.))
+                    .child(icon("message-square", 22.).text_color(c.comment_ink(c.bg)))
                     .child(
                         div()
                             .font_weight(FontWeight::MEDIUM)
@@ -246,10 +246,10 @@ impl Editor {
                     .justify_center()
                     .squircle(
                         ::ui::surface::CONTROL,
-                        c.bg.blend(color.alpha(if self.prefs.dark { 0.24 } else { 0.14 })),
+                        c.bg.blend(color.alpha(if self.colors().dark { 0.24 } else { 0.14 })),
                     )
                     .child(icon(symbol, 15.).text_color(
-                        color.blend(c.fg.alpha(if self.prefs.dark { 0.5 } else { 0.38 })),
+                        color.blend(c.fg.alpha(if self.colors().dark { 0.5 } else { 0.38 })),
                     )),
             )
             .child(
@@ -339,15 +339,16 @@ impl Editor {
                 s.border_l_2().border_color(c.line).pl(px(4.))
             })
             .child(
-                ::ui::active(
-                    bind(
-                        format!("comment-{}-{}", a.page, a.index),
-                        description,
-                        Command::SelectComment(root.0, root.1),
-                        cx,
-                    ),
+                bind(
+                    format!("comment-{}-{}", a.page, a.index),
+                    description,
+                    Command::SelectComment(root.0, root.1),
+                    cx,
+                )
+                .without_pressed_fill()
+                .when(
                     self.markup.selected_comment(self.doc(), self.page()) == Some(row_key),
-                    c,
+                    |b| b.surface(c.comment_tint(), None).text_color(c.fg).aria_selected(true),
                 )
                 .debug_selector(move || format!("comment-{}-{}", row_key.0, row_key.1))
                 .w_full()

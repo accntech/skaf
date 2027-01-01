@@ -269,6 +269,7 @@ impl Editor {
 
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_appearance(window, cx);
         if std::mem::take(&mut self.exit_slideshow_fullscreen) && window.is_fullscreen() {
             window.toggle_fullscreen();
         }

@@ -48,7 +48,7 @@ impl Setup {
                 .h(px(32.))
                 .px(px(7.))
                 .gap(px(6.))
-                .when(width >= 500., |b| b.child(icon("refresh-cw", 15.)))
+                .when(width >= 500., |b| b.child(icon("restart", 15.)))
                 .child(label)
                 .tip("Restore defaults for this section"),
             )
@@ -59,7 +59,8 @@ impl Setup {
         &self,
         c: Colors,
         width: f32,
-        cx: &Context<Editor>,
+        w: &mut Window,
+        cx: &mut Context<Editor>,
     ) -> Stateful<Div> {
         let compact = width < 700.;
         let title = SECTIONS
@@ -175,7 +176,7 @@ impl Setup {
         };
         let content = match self.section {
             General => panel.general(),
-            Appearance => self.appearance.view(c, available, &self.draft, cx),
+            Appearance => self.appearance.view(c, available, &self.draft, w, cx),
             Reading => panel.reading(),
             Editing => panel.editing(),
             Saving => panel.saving(),

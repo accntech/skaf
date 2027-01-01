@@ -1,5 +1,6 @@
 //! Each color editor keeps incomplete values local until they are valid.
 use super::*;
+use crate::preferences::theme::{Themes, default_palettes};
 use ::ui::chrome::ToolbarAlignment;
 use ::ui::color::parse_hex;
 use ::ui::theme::{DEFAULT_FONT_FAMILY, ThemeValues, system_font_names};
@@ -7,6 +8,7 @@ use desktop_shell::controls::font_family;
 use gpui_component::slider::{Slider, SliderState};
 
 pub(super) struct Setup {
+    pub(super) format: Option<FileFormat>,
     mode: ThemeMode,
     toolbar_alignment: ToolbarAlignment,
     font_family: String,
@@ -17,39 +19,103 @@ pub(super) struct Setup {
 
 struct Card {
     dark: bool,
-    inputs: [Entity<InputState>; 3],
+    inputs: [Entity<InputState>; 4],
     contrast: Entity<SliderState>,
     copied: bool,
 }
 
 impl Setup {
-    pub(super) fn new(prefs: &Preferences, w: &mut Window, cx: &mut Context<Editor>) -> Self {
+    pub(super) fn new(
+        prefs: &Preferences,
+        format: Option<FileFormat>,
+        w: &mut Window,
+        cx: &mut Context<Editor>,
+    ) -> Self {
         let mut font_names = system_font_names(cx);
         font_names.push(DEFAULT_FONT_FAMILY.into());
+        let palettes = prefs.palettes(format);
         Self {
+            format,
             mode: prefs.theme_mode(),
             toolbar_alignment: prefs.toolbar_alignment,
             font_family: prefs.font_family.clone(),
             font_names,
             font_picker: None,
             cards: [
-                Card::new(false, prefs.themes.light, w, cx),
-                Card::new(true, prefs.themes.dark, w, cx),
+                Card::new(false, palettes.light, w, cx),
+                Card::new(true, palettes.dark, w, cx),
             ],
         }
     }
 
     pub(super) fn update(&self, prefs: &mut Preferences, cx: &App) {
-        prefs.set_theme_mode(self.mode);
         prefs.toolbar_alignment = self.toolbar_alignment;
         prefs.font_family.clone_from(&self.font_family);
+        prefs.set_theme_mode(self.mode);
+        let mut palettes = prefs.palettes(self.format);
         for (card, theme) in self
             .cards
             .iter()
-            .zip([&mut prefs.themes.light, &mut prefs.themes.dark])
+            .zip([&mut palettes.light, &mut palettes.dark])
         {
             *theme = card.valid_values(*theme, cx);
         }
+        prefs.set_palettes(self.format, palettes);
+    }
+
+    pub(super) fn reset(
+        &mut self,
+        defaults: &Preferences,
+        w: &mut Window,
+        cx: &mut Context<Editor>,
+    ) {
+        self.toolbar_alignment = defaults.toolbar_alignment;
+        self.font_family.clone_from(&defaults.font_family);
+        self.mode = defaults.theme_mode();
+        self.load_palettes(self.format, defaults.palettes(self.format), w, cx);
+    }
+
+    pub(super) fn load_palettes(
+        &mut self,
+        format: Option<FileFormat>,
+        palettes: Themes,
+        w: &mut Window,
+        cx: &mut Context<Editor>,
+    ) {
+        self.format = format;
+        self.font_picker = None;
+        self.cards = [
+            Card::new(false, palettes.light, w, cx),
+            Card::new(true, palettes.dark, w, cx),
+        ];
+    }
+
+    fn editor_tabs(&self, c: Colors, w: &mut Window, cx: &mut Context<Editor>) -> impl IntoElement {
+        let [pdf, docs, sheets, slides] = FileFormat::ALL.map(Some);
+        let formats = [None, pdf, docs, sheets, slides];
+        let selected = formats
+            .iter()
+            .position(|&format| format == self.format)
+            .unwrap();
+        let triggers = formats.map(|format| {
+            let label = format.map_or("Home", FileFormat::name);
+            ::ui::action_button(
+                SharedString::from(format!("theme-editor-{label}")),
+                label,
+                cx.listener(move |editor, _, w, cx| editor.select_theme_editor(format, w, cx)),
+            )
+            .px(px(4.))
+            .child(label)
+        });
+        ::ui::tabs::segmented(
+            ("editor-theme-tabs", 0),
+            "Editor theme",
+            selected,
+            triggers,
+            c,
+            w,
+            cx,
+        )
     }
 
     pub(super) fn dismiss_font_picker(&mut self) {
@@ -118,15 +184,17 @@ impl Setup {
         c: Colors,
         width: f32,
         prefs: &Preferences,
-        cx: &Context<Editor>,
+        w: &mut Window,
+        cx: &mut Context<Editor>,
     ) -> Div {
         let stacked = width < 650.;
-        let order = if stacked && prefs.dark {
+        let palettes = prefs.palettes(self.format);
+        let order = if stacked && c.dark {
             [1, 0]
         } else {
             [0, 1]
         };
-        let themes = [prefs.themes.light, prefs.themes.dark];
+        let themes = [palettes.light, palettes.dark];
         let selector = row().gap(px(4.)).children(ThemeMode::ALL.map(|mode| {
             let (label, symbol) = mode.presentation();
             ::ui::action_button(
@@ -177,17 +245,9 @@ impl Setup {
                     .child(label)
                 }));
         col()
-            .gap(px(16.))
+            .gap(px(12.))
             .mt(px(16.))
             .flex_none()
-            .child(
-                row()
-                    .justify_between()
-                    .flex_wrap()
-                    .gap(px(6.))
-                    .child(div().font_weight(FontWeight::MEDIUM).child("Theme"))
-                    .child(selector),
-            )
             .child(
                 row()
                     .justify_between()
@@ -209,19 +269,32 @@ impl Setup {
                     .child(self.font_control(px(width.min(220.)), cx)),
             )
             .child(
-                div()
-                    .flex()
-                    .when(stacked, |s| s.flex_col())
-                    .gap(px(12.))
-                    .children(
-                        order.map(|index| self.cards[index].view(c, stacked, themes[index], cx)),
-                    ),
+                row()
+                    .justify_between()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .child(div().font_weight(FontWeight::MEDIUM).child("App mode"))
+                    .child(selector),
             )
+            .child(self.editor_tabs(c, w, cx))
             .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(c.muted)
-                    .child("Use hex colors such as #0285FF. PDF pages keep their original colors."),
+                col()
+                    .id("editor-theme-panel")
+                    .role(Role::TabPanel)
+                    .aria_label(self.format.map_or("Home", FileFormat::name))
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .flex()
+                            .when(stacked, |s| s.flex_col())
+                            .gap(px(12.))
+                            .children(order.map(|index| {
+                                self.cards[index].view(c, stacked, themes[index], self.format, cx)
+                            })),
+                    )
+                    .child(div().text_size(px(12.)).text_color(c.muted).child(
+                        "Use hex colors such as #0285FF. Documents keep their original colors.",
+                    )),
             )
     }
 }
@@ -277,6 +350,7 @@ impl Card {
             accent: read(0).unwrap_or(previous.accent),
             background: read(1).unwrap_or(previous.background),
             foreground: read(2).unwrap_or(previous.foreground),
+            comment_accent: read(3).unwrap_or(previous.comment_accent),
             contrast: self.contrast.read(cx).value().start().round() as u8,
         };
         if next.validate(self.dark).is_err() {
@@ -295,14 +369,28 @@ impl Card {
             accent: read(0)?,
             background: read(1)?,
             foreground: read(2)?,
+            comment_accent: read(3)?,
             contrast: self.contrast.read(cx).value().start().round() as u8,
         }
         .validate(self.dark)
     }
 
-    fn run(&mut self, action: Action, w: &mut Window, cx: &mut Context<Editor>) -> Result<()> {
+    fn run(
+        &mut self,
+        action: Action,
+        format: Option<FileFormat>,
+        w: &mut Window,
+        cx: &mut Context<Editor>,
+    ) -> Result<()> {
         let values = match action {
-            Action::Reset => ThemeValues::base(self.dark),
+            Action::Reset => {
+                let palettes = default_palettes(format);
+                if self.dark {
+                    palettes.dark
+                } else {
+                    palettes.light
+                }
+            }
             Action::Copy => {
                 cx.write_to_clipboard(ClipboardItem::new_string(self.values(cx)?.share()));
                 self.copied = true;
@@ -325,7 +413,14 @@ impl Card {
         Ok(())
     }
 
-    fn view(&self, c: Colors, stacked: bool, previous: ThemeValues, cx: &Context<Editor>) -> Div {
+    fn view(
+        &self,
+        c: Colors,
+        stacked: bool,
+        previous: ThemeValues,
+        format: Option<FileFormat>,
+        cx: &Context<Editor>,
+    ) -> Div {
         let dark = self.dark;
         let name = if dark { "Dark theme" } else { "Light theme" };
         let values = self.valid_values(previous, cx);
@@ -338,7 +433,7 @@ impl Card {
                 if self.copied { "check" } else { "copy" },
                 "Copy theme",
             ),
-            (Action::Reset, "reset", "Reset theme"),
+            (Action::Reset, "restart", "Reset theme"),
         ];
         let header = row()
             .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
@@ -354,7 +449,7 @@ impl Card {
                                 dialog.body.settings_mut().map(|s| &mut s.appearance)
                         {
                             dialog.error = setup.cards[usize::from(dark)]
-                                .run(action, w, cx)
+                                .run(action, setup.format, w, cx)
                                 .err()
                                 .map(|e| e.to_string());
                             if dialog.error.is_none() && !matches!(action, Action::Copy) {
@@ -368,6 +463,14 @@ impl Card {
                 .child(icon(symbol, 15.))
                 .tip(label)
             }));
+        let (sample_name, badge) = match format {
+            None => ("Recent files", "Home"),
+            Some(FileFormat::Pdf) => ("Field notes.pdf", "PDF"),
+            Some(FileFormat::Docs) => ("Field notes.docx", "Docs"),
+            Some(FileFormat::Sheets) => ("Inventory.xlsx", "Sheets"),
+            Some(FileFormat::Slides) => ("Field report.pptx", "Slides"),
+        };
+        let symbol = format.map_or("home", FileFormat::symbol);
         let sample = row()
             .h(px(72.))
             .flex_none()
@@ -375,12 +478,12 @@ impl Card {
             .gap(px(10.))
             .squircle_frame(px(8.), preview.bg, preview.line)
             .text_color(preview.fg)
-            .child(icon("file-text", 20.).text_color(preview.accent))
+            .child(icon(symbol, 20.).text_color(preview.accent))
             .child(
                 col()
                     .min_w_0()
                     .flex_1()
-                    .child(div().truncate().child("Field notes.pdf"))
+                    .child(div().truncate().child(sample_name))
                     .child(
                         div()
                             .text_color(preview.muted)
@@ -389,14 +492,22 @@ impl Card {
                     ),
             )
             .child(
+                row()
+                    .size(px(27.))
+                    .flex_none()
+                    .justify_center()
+                    .squircle(px(6.), preview.comment_accent)
+                    .child(icon("message-square", 15.).text_color(preview.comment_foreground())),
+            )
+            .child(
                 div()
                     .px(px(10.))
                     .py(px(4.))
                     .squircle(px(6.), rgb(values.accent))
                     .text_color(preview.button_primary_fg)
-                    .child("PDF"),
+                    .child(badge),
             );
-        let fields = ["Accent", "Background", "Foreground"]
+        let fields = ["Accent", "Background", "Foreground", "Comment accent"]
             .into_iter()
             .zip(&self.inputs)
             .map(|(label, input)| {
@@ -449,9 +560,11 @@ impl Card {
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_FONT_FAMILY, Editor, Preferences, Root, ToolbarAlignment};
-    use crate::preferences::theme::Themes;
-    use crate::{OpenSettings, ToggleTheme, menus};
+    use super::{
+        DEFAULT_FONT_FAMILY, Editor, Preferences, Root, ToolbarAlignment, default_palettes,
+    };
+    use crate::preferences::theme::{ThemeMode, Themes};
+    use crate::{Command, FileFormat, OpenSettings, ToggleTheme, menus};
     use ::ui::Colors;
     use gpui::{AppContext as _, TestAppContext, VisualTestContext, px, rgb, size};
     use gpui_component::ActiveTheme as _;
@@ -463,6 +576,211 @@ mod tests {
         assert_eq!(legacy.themes, Themes::default());
         assert_eq!(legacy.font_family, DEFAULT_FONT_FAMILY);
         assert_eq!(legacy.toolbar_alignment, ToolbarAlignment::Left);
+    }
+
+    #[gpui::test]
+    fn editor_palettes_follow_mixed_tabs_in_the_global_mode(cx: &mut TestAppContext) {
+        let capture_dir =
+            std::env::var_os("SKAF_EDITOR_THEME_SCREENSHOTS").map(std::path::PathBuf::from);
+        let headless = capture_dir.as_ref().map(|_| {
+            gpui::HeadlessAppContext::with_platform(
+                gpui_platform::current_text_system(),
+                std::sync::Arc::new(::ui::SolarIcons),
+                gpui_platform::current_headless_renderer,
+            )
+        });
+        let mut capture_cx = headless.as_ref().map(|headless| {
+            // The headless app provides the renderer; the visual test context drives the clicks.
+            let mut cx = TestAppContext::single();
+            cx.app = headless.app.clone();
+            cx.background_executor = headless.background_executor().clone();
+            cx.foreground_executor = headless.foreground_executor().clone();
+            cx
+        });
+        let cx = capture_cx.as_mut().unwrap_or(cx);
+        cx.update(|cx| {
+            ::ui::init(cx);
+            menus::install(cx, Default::default());
+            cx.set_reduce_motion(true);
+        });
+        let mut editor = None;
+        let window = cx.open_window(size(px(1160.), px(865.)), |w, cx| {
+            let prefs = Preferences {
+                follow_system: false,
+                ..Preferences::default()
+            };
+            let view = cx.new(|cx| Editor::with_test_document_and_preferences(prefs, w, cx));
+            editor = Some(view.clone());
+            Root::new(view, w, cx)
+        });
+        let editor = editor.unwrap();
+        let mut view = VisualTestContext::from_window(window.into(), cx);
+        let capture = |view: &mut VisualTestContext, name| {
+            if let Some(dir) = &capture_dir {
+                view.run_until_parked();
+                view.update(|w, cx| {
+                    w.draw(cx).clear(cx);
+                    w.render_to_image().unwrap().save(dir.join(name)).unwrap();
+                });
+            }
+        };
+        let click = |view: &mut VisualTestContext, id: &'static str| {
+            view.update(|w, cx| w.draw(cx).clear(cx));
+            let center = view.debug_bounds(id).unwrap().center();
+            view.simulate_click(center, Default::default());
+        };
+        let send = |view: &mut VisualTestContext, command| {
+            view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(command, w, cx)));
+        };
+        let select_appearance = |view: &mut VisualTestContext| {
+            view.update(|w, cx| w.draw(cx).clear(cx));
+            view.dispatch_action(OpenSettings);
+            click(view, "section-Appearance");
+        };
+        let selected_editor = |view: &mut VisualTestContext| {
+            view.update(|_, cx| {
+                editor
+                    .read(cx)
+                    .dialog
+                    .as_ref()
+                    .unwrap()
+                    .body
+                    .settings()
+                    .unwrap()
+                    .appearance
+                    .format
+            })
+        };
+        let assert_colors = |view: &mut VisualTestContext, dark, accent| {
+            view.update(|w, cx| {
+                w.draw(cx).clear(cx);
+                let colors = editor.read(cx).colors();
+                assert_eq!(colors.dark, dark);
+                assert_eq!(colors.button_primary, rgb(accent));
+                assert_eq!(::ui::theme::palette(cx).button_primary, rgb(accent));
+                assert_eq!(cx.theme().mode.is_dark(), dark);
+            });
+        };
+        let edit_color =
+            |view: &mut VisualTestContext, dark: bool, field: usize, color: &'static str| {
+                view.update(|w, cx| {
+                    let input = editor
+                        .read(cx)
+                        .dialog
+                        .as_ref()
+                        .unwrap()
+                        .body
+                        .settings()
+                        .unwrap()
+                        .appearance
+                        .cards[usize::from(dark)]
+                    .inputs[field]
+                        .clone();
+                    input.update(cx, |input, cx| input.set_value(color, w, cx));
+                });
+            };
+
+        view.simulate_accessibility_activation();
+        select_appearance(&mut view);
+        assert_eq!(selected_editor(&mut view), Some(FileFormat::Pdf));
+        let tabs = view.debug_bounds("editor-theme-tabs").unwrap();
+        assert!(tabs.top() >= view.debug_bounds("theme-mode-Light").unwrap().bottom());
+        assert!(tabs.bottom() <= view.debug_bounds("Light theme-Reset theme").unwrap().top());
+        view.update(|w, _| {
+            let tree: serde_json::Value =
+                serde_json::from_str(&w.debug_a11y_tree_json().unwrap()).unwrap();
+            let nodes = tree["nodes"].as_object().unwrap();
+            assert!(nodes.values().any(|node| {
+                node["aria"]["role"] == "TabList" && node["aria"]["label"] == "Editor theme"
+            }));
+            assert!(nodes.values().any(|node| {
+                node["aria"]["role"] == "Tab"
+                    && node["aria"]["label"] == "PDF"
+                    && node["aria"]["selected"] == true
+            }));
+            for label in ["Light theme Comment accent", "Dark theme Comment accent"] {
+                assert!(nodes.values().any(|node| node["aria"]["label"] == label));
+            }
+        });
+        capture(&mut view, "00-pdf-defaults.png");
+        edit_color(&mut view, false, 0, "#2563CE");
+        edit_color(&mut view, true, 0, "#A6DFBC");
+        edit_color(&mut view, false, 3, "#BBA6ED");
+        edit_color(&mut view, true, 3, "#A2D9CE");
+        capture(&mut view, "01-pdf-settings.png");
+        // Switching before the debounce expires saves both palette edits to PDF.
+        click(&mut view, "theme-editor-Docs");
+        click(&mut view, "theme-mode-Dark");
+        assert_colors(&mut view, true, 0xa6dfbc);
+        edit_color(&mut view, true, 0, "#97BCFE");
+        capture(&mut view, "02-docs-settings.png");
+        click(&mut view, "theme-editor-Slides");
+        view.update(|_, cx| {
+            let appearance = &editor
+                .read(cx)
+                .dialog
+                .as_ref()
+                .unwrap()
+                .body
+                .settings()
+                .unwrap()
+                .appearance;
+            assert_eq!(appearance.mode, ThemeMode::Dark);
+        });
+        edit_color(&mut view, true, 0, "#FFAC6B");
+        click(&mut view, "close-settings");
+        assert_colors(&mut view, true, 0xa6dfbc);
+        view.update(|_, cx| {
+            assert_eq!(editor.read(cx).colors().comment_accent, rgb(0xa2d9ce));
+            assert_eq!(::ui::theme::palette(cx).comment_accent, rgb(0xa2d9ce));
+        });
+        assert_eq!(
+            Preferences::load()
+                .palettes(Some(FileFormat::Pdf))
+                .dark
+                .comment_accent,
+            0xa2d9ce
+        );
+        capture(&mut view, "03-pdf-dark.png");
+
+        send(&mut view, Command::New(FileFormat::Docs));
+        assert_colors(&mut view, true, 0x97bcfe);
+        send(&mut view, Command::New(FileFormat::Sheets));
+        assert_colors(&mut view, true, 0xabe0c1);
+        send(&mut view, Command::New(FileFormat::Slides));
+        assert_colors(&mut view, true, 0xffac6b);
+        click(&mut view, "pdf-document-1");
+        assert_colors(&mut view, true, 0xa6dfbc);
+        click(&mut view, "word-document-1");
+        assert_colors(&mut view, true, 0x97bcfe);
+        capture(&mut view, "04-docs-tab-dark.png");
+
+        select_appearance(&mut view);
+        assert_eq!(selected_editor(&mut view), Some(FileFormat::Docs));
+        click(&mut view, "theme-editor-PDF");
+        click(&mut view, "Dark theme-Reset theme");
+        let pdf = Preferences::load().palettes(Some(FileFormat::Pdf));
+        assert_eq!(pdf.dark, default_palettes(Some(FileFormat::Pdf)).dark);
+        assert_eq!(pdf.light.accent, 0x2563ce);
+        assert_eq!(pdf.light.comment_accent, 0xbba6ed);
+        click(&mut view, "theme-editor-Slides");
+        click(&mut view, "reset-section");
+        click(&mut view, "reset-section");
+        click(&mut view, "close-settings");
+        let saved = Preferences::load();
+        assert_eq!(saved.theme_mode(), ThemeMode::System);
+        assert_eq!(
+            saved.palettes(Some(FileFormat::Slides)),
+            default_palettes(Some(FileFormat::Slides))
+        );
+        assert_eq!(saved.palettes(Some(FileFormat::Docs)).dark.accent, 0x97bcfe);
+        assert_eq!(saved.palettes(Some(FileFormat::Pdf)).light.accent, 0x2563ce);
+        click(&mut view, "theme");
+        assert_eq!(Preferences::load().theme_mode(), ThemeMode::Light);
+        assert_colors(&mut view, false, 0x555ca8);
+        click(&mut view, "pdf-document-1");
+        assert_colors(&mut view, false, 0x2563ce);
+        capture(&mut view, "05-pdf-tab-light.png");
     }
 
     #[gpui::test]

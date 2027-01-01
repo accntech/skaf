@@ -1030,7 +1030,7 @@ trait WordInspectorReviewLocal: crate::Host {
             .child(::ui::icon("plus", 13.))
             .child("Add comment");
             let add_btn = if draft_non_empty {
-                add_btn.primary()
+                add_btn.comment_primary()
             } else {
                 add_btn.outline()
             };
@@ -1359,11 +1359,11 @@ trait WordInspectorReviewLocal: crate::Host {
             .squircle_frame(
                 card_radius,
                 if is_active {
-                    c.bg.blend(c.tint.alpha(if c.dark { 0.4 } else { 0.55 }))
+                    c.comment_tint()
                 } else {
                     c.soft
                 },
-                if is_active { c.ring } else { c.line },
+                if is_active { c.comment_ink(c.bg) } else { c.line },
             )
             .when(resolved, |card| card.opacity(0.78));
 
@@ -1432,7 +1432,7 @@ trait WordInspectorReviewLocal: crate::Host {
                                     }),
                                 )
                                 .reveal_on_focus(&tab.inspector_scroll)
-                                .primary()
+                                .comment_primary()
                                 .h(px(28.))
                                 .px(px(10.))
                                 .text_size(px(12.))
@@ -1751,7 +1751,7 @@ trait WordInspectorReviewLocal: crate::Host {
                                     }),
                                 )
                                 .reveal_on_focus(&tab.inspector_scroll)
-                                .primary()
+                                .comment_primary()
                                 .h(px(26.))
                                 .px(px(8.))
                                 .text_size(px(12.))

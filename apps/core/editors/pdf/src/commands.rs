@@ -204,6 +204,7 @@ impl Editor {
         if editing && !self.content.is_editing() {
             self.open_next(window, cx);
         }
+        self.sync_appearance(window, cx);
         if !self.grid() {
             self.organizer.inspector_open = false;
             self.organizer.dismiss();
@@ -334,7 +335,7 @@ impl Editor {
                 }
             }
             SwitchTheme => {
-                let mode = if self.prefs.dark {
+                let mode = if self.colors().dark {
                     ThemeMode::Light
                 } else {
                     ThemeMode::Dark

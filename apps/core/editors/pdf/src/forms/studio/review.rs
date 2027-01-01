@@ -307,7 +307,7 @@ impl Editor {
                                     .child(
                                         note(detail, c)
                                             .truncate()
-                                            .when(active && !self.prefs.dark, |s| {
+                                            .when(active && !self.colors().dark, |s| {
                                                 s.text_color(c.muted.blend(c.fg.alpha(0.1)))
                                             }),
                                     ),

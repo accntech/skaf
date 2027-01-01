@@ -138,6 +138,7 @@ fn capture_word() -> anyhow::Result<()> {
                 foreground: 0x4c4f69,
                 accent: 0x8839ef,
                 contrast: 50,
+                ..prefs.themes.light
             };
         }
         let window=cx.open_window(size(px(width),px(height)),|w,cx|{

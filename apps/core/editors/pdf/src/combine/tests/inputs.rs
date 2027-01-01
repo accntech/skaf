@@ -7,10 +7,13 @@ fn empty_drop_card_uses_custom_theme(cx: &mut TestAppContext) {
         dark: true,
         ..Preferences::default()
     };
-    prefs.themes.dark.background = 0x212238;
-    prefs.themes.dark.foreground = 0xe0e3ff;
-    prefs.themes.dark.accent = 0xc9a5f4;
-    let colors = prefs.themes.dark.colors(true);
+    let format = Some(crate::FileFormat::Pdf);
+    let mut palettes = prefs.palettes(format);
+    palettes.dark.background = 0x212238;
+    palettes.dark.foreground = 0xe0e3ff;
+    palettes.dark.accent = 0xc9a5f4;
+    prefs.set_palettes(format, palettes);
+    let colors = palettes.dark.colors(true);
     let (_, mut view) = combine_with_preferences(cx, prefs);
     draw(&mut view);
     let position = view.debug_bounds("combine-drop-card").unwrap().center();

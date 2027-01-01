@@ -37,6 +37,7 @@ enum Variant {
     Outline,
     ControlSegment,
     Primary,
+    CommentPrimary,
     Danger,
     DangerOnHover { outlined: bool },
     Selected,
@@ -57,6 +58,11 @@ impl Variant {
                     c.button_primary_fg.into(),
                     hover,
                 )
+            }
+            Self::CommentPrimary => {
+                let hover = c.bg.blend(c.comment_accent.alpha(0.8));
+                let fill = if over { hover } else { c.comment_accent };
+                (fill, theme::contrast_foreground(fill).into(), hover)
             }
             Self::Outline => (
                 if over { c.controls.hover } else { c.controls.background },
@@ -406,6 +412,11 @@ impl Button {
 
     pub fn primary(mut self) -> Self {
         self.variant = Variant::Primary;
+        self
+    }
+
+    pub fn comment_primary(mut self) -> Self {
+        self.variant = Variant::CommentPrimary;
         self
     }
 

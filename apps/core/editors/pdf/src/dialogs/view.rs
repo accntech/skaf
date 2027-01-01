@@ -493,7 +493,7 @@ impl Editor {
 
         if let Some(setup) = d.body.settings() {
             body = setup
-                .view(c, width, cx)
+                .view(c, width, window, cx)
                 .children(validation.map(|v| div().mx(px(20.)).mb(px(10.)).flex_none().child(v)));
         }
 

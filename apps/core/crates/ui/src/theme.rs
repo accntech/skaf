@@ -69,7 +69,13 @@ pub struct ThemeValues {
     pub accent: u32,
     pub background: u32,
     pub foreground: u32,
+    #[serde(default = "default_comment_accent")]
+    pub comment_accent: u32,
     pub contrast: u8,
+}
+
+fn default_comment_accent() -> u32 {
+    0xc4b5fd
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,12 +109,21 @@ pub fn contrast_ratio(a: Rgba, b: Rgba) -> f32 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
+pub(crate) fn contrast_foreground(background: Rgba) -> Rgba {
+    rgb(if luminance(background) > 0.179 {
+        0
+    } else {
+        0xffffff
+    })
+}
+
 impl ThemeValues {
     pub fn base(dark: bool) -> Self {
         Self {
             accent: if dark { 0xe5e5e5 } else { 0x000000 },
             background: if dark { 0x171717 } else { 0xffffff },
             foreground: if dark { 0xfafafa } else { 0x0a0a0a },
+            comment_accent: default_comment_accent(),
             contrast: 50,
         }
     }
@@ -116,9 +131,14 @@ impl ThemeValues {
     pub fn validate(self, dark: bool) -> Result<Self> {
         ensure!(
             self.contrast <= 100
-                && [self.background, self.foreground, self.accent]
-                    .iter()
-                    .all(|&v| v <= 0xffffff),
+                && [
+                    self.background,
+                    self.foreground,
+                    self.accent,
+                    self.comment_accent
+                ]
+                .iter()
+                .all(|&v| v <= 0xffffff),
             "Invalid theme value."
         );
         let (bg, fg) = (rgb(self.background), rgb(self.foreground));
@@ -133,23 +153,44 @@ impl ThemeValues {
         Ok(self)
     }
 
-    pub fn fields(self) -> [String; 3] {
-        [self.accent, self.background, self.foreground].map(|value| format!("#{value:06X}"))
+    pub fn fields(self) -> [String; 4] {
+        [
+            self.accent,
+            self.background,
+            self.foreground,
+            self.comment_accent,
+        ]
+        .map(|value| format!("#{value:06X}"))
     }
 
     pub fn share(self) -> String {
-        format!("Skaf/1 {} {}", self.fields().join(" "), self.contrast)
+        let [accent, background, foreground, comment] = self.fields();
+        let contrast = self.contrast;
+        if self.comment_accent == default_comment_accent() {
+            format!("Skaf/1 {accent} {background} {foreground} {contrast}")
+        } else {
+            format!("Skaf/2 {accent} {background} {foreground} {comment} {contrast}")
+        }
     }
 
     pub fn import(text: &str, dark: bool) -> Result<Self> {
         let message = "Copy a Skaf theme before importing.";
         let mut parts = text.split_whitespace();
-        ensure!(parts.next() == Some("Skaf/1"), message);
+        let custom_comment = match parts.next() {
+            Some("Skaf/1") => false,
+            Some("Skaf/2") => true,
+            _ => anyhow::bail!(message),
+        };
         let mut next = || parts.next().and_then(color::parse_hex).context(message);
         let values = Self {
             accent: next()?,
             background: next()?,
             foreground: next()?,
+            comment_accent: if custom_comment {
+                next()?
+            } else {
+                default_comment_accent()
+            },
             contrast: parts.next().and_then(|n| n.parse().ok()).context(message)?,
         };
         ensure!(parts.next().is_none(), message);
@@ -159,7 +200,15 @@ impl ThemeValues {
     pub fn colors(self, dark: bool) -> Colors {
         let mut c = Colors::new(dark);
         let base = Self::base(dark);
-        if self == base || self.validate(dark).is_err() {
+        if self.validate(dark).is_err() {
+            return c;
+        }
+        c.comment_accent = rgb(self.comment_accent);
+        if (Self {
+            comment_accent: base.comment_accent,
+            ..self
+        }) == base
+        {
             return c;
         }
         let (bg, fg, accent) = (rgb(self.background), rgb(self.foreground), rgb(self.accent));
@@ -190,11 +239,7 @@ impl ThemeValues {
         // The chosen accent is exact on filled buttons. Adjust its text variant
         // independently so a pale accent never hides a selected tool's label.
         c.button_primary = accent;
-        c.button_primary_fg = if luminance(accent) > 0.179 {
-            rgb(0)
-        } else {
-            rgb(0xffffff)
-        };
+        c.button_primary_fg = contrast_foreground(accent);
         c.tint = bg.blend(accent.alpha(0.08 + 0.12 * strength));
         c.accent = if contrast_ratio(accent, c.tint) >= 4.5 && contrast_ratio(accent, bg) >= 4.5 {
             accent
@@ -252,6 +297,7 @@ pub struct Colors {
     pub(crate) button_fg: Rgba,
     pub button_primary: Rgba,
     pub button_primary_fg: Rgba,
+    pub comment_accent: Rgba,
     pub bg: Rgba,
     pub footer: Rgba,
     pub primary: Rgba,
@@ -280,6 +326,7 @@ impl Colors {
             button_fg: c(0x000000, 0xfafafa),
             button_primary: rgb(base.accent),
             button_primary_fg: c(0xfafafa, 0x171717),
+            comment_accent: rgb(base.comment_accent),
             // shadcn neutral tokens. The document canvas is the background,
             // tool surfaces use card colors, and selected tools use accent.
             bg: rgb(base.background),
@@ -303,6 +350,30 @@ impl Colors {
                 dark,
                 0.5,
             ),
+        }
+    }
+
+    pub fn comment_foreground(self) -> Rgba {
+        contrast_foreground(self.comment_accent)
+    }
+
+    pub fn comment_ink(self, background: Rgba) -> Rgba {
+        let foreground = contrast_foreground(background);
+        (0..=20)
+            .map(|step| {
+                self.comment_accent
+                    .blend(foreground.alpha(step as f32 * 0.05))
+            })
+            .find(|&ink| contrast_ratio(ink, background) >= 3.)
+            .unwrap_or(foreground)
+    }
+
+    pub fn comment_tint(self) -> Rgba {
+        let tint = self.bg.blend(self.comment_accent.alpha(0.14));
+        if contrast_ratio(tint, self.fg) >= 4.5 {
+            tint
+        } else {
+            self.bg
         }
     }
 }
@@ -510,11 +581,40 @@ mod tests {
             background: 0xffffff,
             foreground: 0x0d0d0d,
             contrast: 45,
+            ..ThemeValues::base(false)
         };
+        assert!(light.share().starts_with("Skaf/1 "));
         assert_eq!(ThemeValues::import(&light.share(), false).unwrap(), light);
+        let custom = ThemeValues {
+            comment_accent: 0x8dd3bd,
+            ..light
+        };
+        assert!(custom.share().starts_with("Skaf/2 "));
+        assert_eq!(ThemeValues::import(&custom.share(), false).unwrap(), custom);
+        assert!(ThemeValues::import("Skaf/2 #0285ff #fff #111 #oops 50", false).is_err());
         assert!(ThemeValues::import(&light.share(), true).is_err());
         assert!(ThemeValues::import("Skaf/1 #abc #fff #eee 50", false).is_err());
         assert!(ThemeValues::import("Skaf/1 #fff #fff #111 101", false).is_err());
         assert!(ThemeValues::import("Skaf/1 #oops #fff #111 50", false).is_err());
+    }
+
+    #[test]
+    fn comment_accent_keeps_pale_colors_readable_without_changing_the_main_accent() {
+        let base = ThemeValues::base(false);
+        let colors = base.colors(false);
+        assert_eq!(colors.comment_accent, rgb(0xc4b5fd));
+        let paper = rgb(0xffffff);
+        let ink = colors.comment_ink(paper);
+        assert!(ink.b > ink.r && ink.r > ink.g);
+        assert!(super::contrast_ratio(ink, paper) >= 3.);
+        assert!(super::contrast_ratio(colors.comment_accent, colors.comment_foreground()) >= 4.5);
+        let custom = ThemeValues {
+            comment_accent: 0x8dd3bd,
+            ..base
+        }
+        .colors(false);
+        assert_eq!(custom.comment_accent, rgb(0x8dd3bd));
+        assert_eq!(custom.tint, colors.tint);
+        assert_eq!(custom.primary, colors.primary);
     }
 }
