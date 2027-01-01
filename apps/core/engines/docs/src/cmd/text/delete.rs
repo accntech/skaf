@@ -65,7 +65,7 @@ fn previous_character(s: &mut Session, end: Pos) -> CmdResult {
     let Some(p) = s.doc.para_at(&end) else { return sel_result(s) };
     let left = Pos { off: p.backspace_from(end.off), ..end.clone() };
     let formatting = carry(p, left.off, end.off);
-    let undo_pronoun = s.autocap.as_ref().and_then(|history| history.pronoun_before_separator(&left, &end, s.undo_steps_so_far())).filter(|start| {
+    let undo_pronoun = s.autocap.as_ref().and_then(|history| history.pronoun_before_separator(&left, &end, s.undo_mark())).filter(|start| {
         p.text
             .get(start.off..end.off)
             .is_some_and(|piece| piece.len() == 2 && piece.starts_with('I') && piece.ends_with([' ', ',', '.', ';', ':', '!', '?']))

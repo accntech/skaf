@@ -159,7 +159,7 @@ fn enter(s: &mut Session, interactive: bool) -> Result<(), CmdError> {
     if let Some(snapshot) = undo {
         snapshot.record(s);
         if !emphasis {
-            let level = s.undo_steps_so_far();
+            let level = s.undo_mark();
             if let Some(word) = s.autocap.as_mut() {
                 word.commit_depth(level)
             }

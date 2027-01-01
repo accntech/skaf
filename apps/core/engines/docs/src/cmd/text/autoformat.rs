@@ -166,7 +166,7 @@ fn after_separator(s: &mut Session, space: bool, collapsed: bool) -> Result<bool
             destination.clone_from(literal);
             destination.touch();
             s.push_undo("AutoFormat", unformatted, typed);
-            let depth = s.undo_steps_so_far();
+            let depth = s.undo_mark();
             if let Some(history) = s.autocap.as_mut() {
                 history.commit_depth(depth)
             }

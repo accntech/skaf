@@ -263,10 +263,6 @@ impl Session {
         self.edits.depth()
     }
 
-    pub(crate) fn undo_steps_so_far(&self) -> u64 {
-        self.undo_mark()
-    }
-
     pub fn undo_mark(&self) -> u64 {
         self.edits.mark()
     }

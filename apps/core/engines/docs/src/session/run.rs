@@ -207,7 +207,7 @@ impl Session {
             saved_edit_endpoint: self.edit_after.take(),
             before_ime: self.current_ime_caret_state(),
             revision: self.rev,
-            undo_mark: self.undo_steps_so_far(),
+            undo_mark: self.undo_mark(),
             undo,
         };
         let outer_template = mem::take(&mut self.pending_template);
@@ -402,11 +402,7 @@ impl Session {
 
         self.clamp_selection();
         let endpoint = mem::replace(&mut self.edit_after, command.saved_edit_endpoint).unwrap_or_else(|| self.sel.clone());
-        if spec.mutates
-            && !no_edit
-            && !matches!(id, "edit.undo" | "edit.redo" | "view.markdownSourceText")
-            && command.undo_mark == self.undo_steps_so_far()
-        {
+        if spec.mutates && !no_edit && !matches!(id, "edit.undo" | "edit.redo" | "view.markdownSourceText") && command.undo_mark == self.undo_mark() {
             self.record_edit_location(command.undo == UndoGroup::Opened, id == "document.setText", &command.selection, &endpoint);
         }
         if id == "document.setText" {

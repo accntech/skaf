@@ -392,7 +392,7 @@ fn undo_eviction_keeps_recent_states_with_shared_resources_and_releases_stale_st
         }
         records.push((text(&edit), style, Arc::downgrade(&edit.doc.numbering)));
     }
-    assert_eq!(edit.undo_steps_so_far(), 1000);
+    assert_eq!(edit.undo_mark(), 1000);
     assert_eq!(edit.undo_depth(), MAX_UNDO);
     let mut used_styles = HashSet::new();
     let mut used_lists = HashSet::new();
