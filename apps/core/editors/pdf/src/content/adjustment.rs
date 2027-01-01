@@ -5,12 +5,15 @@ impl Editor {
         let Some(Draft::Image(draft)) = self.content.draft.as_ref() else {
             return;
         };
-        let Some(validated) = &draft.validated else {
+        let PicturePreview::Validated {
+            edit: validated,
+            raster,
+        } = &draft.preview
+        else {
             return;
         };
         let key = validated.key;
-        if !draft.preview.ready()
-            || draft.drag.is_some()
+        if draft.drag.is_some()
             || self.inventory_key() != Some(key)
             || (!allow_overlap && self.picture_overlaps(draft) > 0)
         {
@@ -47,7 +50,7 @@ impl Editor {
             None
         };
         let qr_code = draft.qr_code;
-        let image = draft.preview.image.clone();
+        let image = raster.clone();
         let placed = match &draft.source {
             ImageSource::New { .. } | ImageSource::QrCode { index: None, .. }
                 if self.preview.main_ready(page) =>
@@ -59,7 +62,7 @@ impl Editor {
         let replaces_code = matches!(edit, Edit::SetQrCode { index: Some(_), .. });
         if let Err(error) = self.workspace.primary.session.apply(id, edit) {
             if let Some(Draft::Image(draft)) = self.content.draft.as_mut() {
-                draft.preview.error = Some(error.to_string());
+                draft.preview.fail(error.to_string());
             }
             self.content.picture_nudges.clear();
             cx.notify();
@@ -95,7 +98,8 @@ impl Editor {
                 self.follow_placement(key, next_key, step);
             }
             history.key = next_key;
-            self.content.draft = step.after.map(PicturePlacement::draft);
+            self.content
+                .replace_draft(step.after.map(PicturePlacement::draft));
             history.undo.push(step);
             if self
                 .doc()
@@ -107,9 +111,7 @@ impl Editor {
             self.content.picture_history = Some(history);
         }
         self.preview.invalidate();
-        if let Some(image) = image {
-            self.preview.show_applied_raster(page, image, cx);
-        }
+        self.preview.show_applied_raster(page, image, cx);
         self.prepare_content_targets(cx);
         self.refresh_after_change(cx);
         cx.notify();
@@ -145,8 +147,6 @@ impl Editor {
             self.workspace.primary.session.redo(key.0)?;
         }
         from.pop();
-        self.content.draft =
-            (if undo { step.before } else { step.after }).map(PicturePlacement::draft);
         self.content.locked = None;
         self.content.picture_nudges.clear();
         to.push(step);
@@ -159,6 +159,9 @@ impl Editor {
         {
             history.key.2 = generation;
         }
+        self.content.replace_draft(
+            (if undo { step.before } else { step.after }).map(PicturePlacement::draft),
+        );
         self.preview.invalidate();
         self.prepare_content_targets(cx);
         self.refresh_after_change(cx);
@@ -187,7 +190,7 @@ impl Editor {
         let Some(area) = draft.area.filter(|_| draft.drag.is_none()) else {
             return false;
         };
-        if draft.preview.checking {
+        if draft.preview.checking() {
             self.content.picture_nudges.push_back(movement);
         } else {
             let moved = area.drag(Control::Move, [0.; 2], movement, false, size);
@@ -205,7 +208,7 @@ impl Editor {
                 self.content.picture_nudges.clear();
                 return;
             }
-            if matches!(self.content.draft.as_ref(), Some(Draft::Image(draft)) if draft.preview.checking)
+            if matches!(self.content.draft.as_ref(), Some(Draft::Image(draft)) if draft.preview.checking())
             {
                 return;
             }

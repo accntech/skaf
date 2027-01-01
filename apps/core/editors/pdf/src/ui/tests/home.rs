@@ -139,7 +139,9 @@ fn recent_menus_copy_and_remove_the_selected_path(cx: &mut TestAppContext) {
         view.update(|_, cx| {
             let editor = editor.read(cx);
             assert!(
-                editor.pdf_active().is_none() && !editor.files.opening && editor.dialog.is_none()
+                editor.pdf_active().is_none()
+                    && !editor.files.is_opening()
+                    && editor.dialog.is_none()
             );
             assert_eq!(editor.prefs.recent, expected);
             assert_eq!(Preferences::load().recent, expected);
@@ -246,13 +248,13 @@ fn expiring_a_notice_does_not_clear_its_replacement(cx: &mut TestAppContext) {
         view.executor().advance_clock(Duration::from_millis(2100));
         view.run_until_parked();
         view.update(|_, cx| {
-            let toast = editor.read(cx).notices.toast.as_ref().unwrap();
+            let toast = editor.read(cx).notices.toast().unwrap();
             assert_eq!(toast.1, message);
         });
     }
     view.executor().advance_clock(Duration::from_secs(2));
     view.run_until_parked();
-    view.update(|_, cx| assert!(editor.read(cx).notices.toast.is_none()));
+    view.update(|_, cx| assert!(editor.read(cx).notices.toast().is_none()));
 }
 
 #[gpui::test]
@@ -278,7 +280,7 @@ fn closing_a_notice_removes_its_message_and_action(cx: &mut TestAppContext) {
     view.simulate_click(close.center(), Modifiers::default());
     view.update(|w, cx| {
         let editor = editor.read(cx);
-        assert!(editor.notices.toast.is_none() && editor.notices.notice_action.is_none());
+        assert!(editor.notices.toast().is_none() && editor.notices.notice_action().is_none());
         w.draw(cx).clear(cx);
     });
     assert!(view.debug_bounds("toast-close").is_none());

@@ -6,9 +6,13 @@ mod request;
 use super::*;
 mod detail;
 pub(crate) use detail::PageView;
+mod staging;
+mod work;
 use skaf_pdf_engine::Style;
 use skaf_pdf_engine::render::{RenderRequest, RequestKind};
+use staging::StagedRasters;
 use std::cell::RefCell;
+use work::RenderWork;
 
 type HighlightFactor = [u16; 3];
 
@@ -24,8 +28,12 @@ fn highlight_factor(style: &Style) -> HighlightFactor {
 struct Raster {
     image: Arc<RenderImage>,
     highlights: RefCell<HashMap<HighlightFactor, Arc<RenderImage>>>,
-    stale: bool,
-    pending: Vec<canvas::Mark>,
+    contents: RasterContents,
+}
+
+enum RasterContents {
+    Current,
+    Stale { marks: Vec<canvas::Mark> },
 }
 
 #[derive(Default)]
@@ -34,13 +42,10 @@ pub(super) struct Preview {
     thumbs: HashMap<usize, Raster>,
     neighbors: HashMap<usize, (RenderRequest, Raster)>,
     page: Option<(RenderRequest, Raster)>,
-    next_page: Option<(RenderRequest, Raster)>,
-    next_detail: Option<(RenderRequest, Arc<RenderImage>)>,
+    staged: StagedRasters,
     loading_marks: HashMap<usize, Vec<canvas::Mark>>,
     pub text: Option<(usize, Arc<PageText>)>,
-    error: Option<(RenderRequest, String)>,
-    failed: Vec<RenderRequest>,
-    queued: Vec<RenderRequest>,
+    work: RenderWork,
     generation: u64,
 }
 
@@ -55,8 +60,31 @@ impl Raster {
         Self {
             image,
             highlights: Default::default(),
-            stale: false,
-            pending: Vec::new(),
+            contents: RasterContents::Current,
+        }
+    }
+
+    fn is_current(&self) -> bool {
+        matches!(self.contents, RasterContents::Current)
+    }
+
+    fn invalidate(&mut self, preserve_marks: bool) {
+        if !preserve_marks || self.is_current() {
+            self.contents = RasterContents::Stale { marks: Vec::new() };
+        }
+    }
+
+    fn annotated(&mut self, mark: Option<canvas::Mark>) {
+        self.invalidate(true);
+        if let RasterContents::Stale { marks } = &mut self.contents {
+            marks.extend(mark);
+        }
+    }
+
+    fn marks(&self) -> &[canvas::Mark] {
+        match &self.contents {
+            RasterContents::Current => &[],
+            RasterContents::Stale { marks } => marks,
         }
     }
 
@@ -119,7 +147,7 @@ impl Preview {
             .extract_if(|factor, _| {
                 *factor != current
                     && !raster
-                        .pending
+                        .marks()
                         .iter()
                         .filter_map(canvas::Mark::highlight_style)
                         .any(|style| highlight_factor(style) == *factor)
@@ -137,11 +165,8 @@ impl Preview {
 
     fn next_generation(&mut self) {
         self.generation = self.generation.wrapping_add(1);
-        self.next_page = None;
-        self.next_detail = None;
-        self.queued.clear();
-        self.failed.clear();
-        self.error = None;
+        self.staged = StagedRasters::Empty;
+        self.work = RenderWork::default();
     }
 
     /// Page edits and history can change text and remove marks. Keep the
@@ -167,10 +192,7 @@ impl Preview {
             .chain(self.thumbs.values_mut())
             .chain(self.neighbors.values_mut().map(|(_, raster)| raster))
         {
-            raster.stale = true;
-            if !preserve_marks {
-                raster.pending.clear();
-            }
+            raster.invalidate(preserve_marks);
         }
     }
 
@@ -186,10 +208,8 @@ impl Preview {
             tag: self.generation,
             ..Default::default()
         };
-        let raster = Raster {
-            stale: true,
-            ..Raster::new(image)
-        };
+        let mut raster = Raster::new(image);
+        raster.invalidate(false);
         if let Some((_, old)) = self.page.replace((request, raster)) {
             old.discard(cx);
         }
@@ -216,16 +236,15 @@ impl Preview {
             return;
         }
         for raster in main.into_iter().chain(thumb).chain(neighbor) {
-            raster.stale = true;
-            raster.pending.extend(mark.clone());
+            raster.annotated(mark.clone());
         }
     }
 
     pub fn pending(&self, page: usize) -> &[canvas::Mark] {
         self.raster(page, true)
-            .map(|raster| &raster.pending)
-            .or_else(|| self.loading_marks.get(&page))
-            .map_or(&[], Vec::as_slice)
+            .map(Raster::marks)
+            .or_else(|| self.loading_marks.get(&page).map(Vec::as_slice))
+            .unwrap_or(&[])
     }
 
     pub fn clear(&mut self, cx: &mut App) {
@@ -250,8 +269,7 @@ impl Preview {
         self.clear(cx);
         for (new, old) in order.iter().enumerate() {
             if let Some(mut thumb) = previous.remove(old) {
-                thumb.stale = true;
-                thumb.pending.clear();
+                thumb.invalidate(false);
                 self.thumbs.insert(new, thumb);
             }
         }
@@ -288,16 +306,11 @@ impl Preview {
                 screen_request(page, density, info.width, info.height, self.generation)
             })
             .collect::<Vec<_>>();
-        if self.error.as_ref().is_some_and(|(r, _)| *r != main) {
-            self.error = None;
-        }
-        if self.error.is_none() {
-            // A background failure gets one retry when the sheet becomes active.
-            self.failed.retain(|r| *r != main);
-        }
+        // A background failure gets one retry when the sheet becomes active.
+        self.work.activate_page(main);
         let detail = self.detail.update(doc, main, view, draft, cx);
-        self.next_page.take_if(|(r, _)| *r != main || density <= 0.);
-        self.next_detail.take_if(|(r, _)| Some(*r) != detail);
+        let main_raster = if density <= 0. { None } else { Some(main) };
+        self.staged.retain_requests(main_raster, detail);
         let text = RenderRequest {
             page,
             kind: RequestKind::Text,
@@ -327,26 +340,26 @@ impl Preview {
                 Ok(image) => image,
                 Err(err) => {
                     if r == main {
-                        self.error = Some((r, err));
+                        self.work.fail(r, Some(err));
                         if let Some((_, old)) = self
                             .page
-                            .take_if(|(req, image)| req.page == page && image.stale)
+                            .take_if(|(req, image)| req.page == page && !image.is_current())
                         {
                             old.discard(cx);
                         }
-                    } else if r.preview
-                        && let Some(old) = self.thumbs.remove(&r.page)
-                    {
-                        old.discard(cx);
-                    }
-                    if !self.failed.contains(&r) {
-                        self.failed.push(r);
+                    } else {
+                        self.work.fail(r, None);
+                        if r.preview
+                            && let Some(old) = self.thumbs.remove(&r.page)
+                        {
+                            old.discard(cx);
+                        }
                     }
                     continue;
                 }
             };
             if Some(r) == detail {
-                self.next_detail = Some((r, image));
+                self.staged.stage_detail((r, image));
                 continue;
             }
             let raster = Raster::new(image);
@@ -356,7 +369,7 @@ impl Preview {
                     old.discard(cx);
                 }
             } else if r == main {
-                self.next_page = Some((r, raster));
+                self.staged.stage_main((r, raster));
             } else {
                 self.loading_marks.remove(&r.page);
                 if let Some((_, old)) = self.neighbors.insert(r.page, (r, raster)) {
@@ -364,17 +377,20 @@ impl Preview {
                 }
             }
         }
-        if self.next_page.is_none() && self.neighbors.get(&page).is_some_and(|(r, _)| *r == main) {
-            self.next_page = self.neighbors.remove(&page);
+        if !self.staged.has_main()
+            && self.neighbors.get(&page).is_some_and(|(r, _)| *r == main)
+            && let Some(raster) = self.neighbors.remove(&page)
+        {
+            self.staged.stage_main(raster);
         }
         self.present_rasters(detail, &neighbors, cx);
         // Discard failures from previous pages and zoom levels. Keep current
         // failures so a malformed page does not trigger a render loop.
-        self.failed.retain(|r| {
-            *r == main
-                || Some(*r) == detail
-                || *r == text
-                || neighbors.contains(r)
+        self.work.retain_failures(|r| {
+            r == main
+                || Some(r) == detail
+                || r == text
+                || neighbors.contains(&r)
                 || (r.preview && is_thumbnail(r.page))
         });
         let keep_active_fallback = density > 0. && !self.main_ready(page);
@@ -396,11 +412,11 @@ impl Preview {
         });
         let mut queue = vec![];
         if density > 0. {
-            if self.next_page.is_none() && self.page.as_ref().is_none_or(|(r, _)| *r != main) {
+            if !self.staged.has_main() && self.page.as_ref().is_none_or(|(r, _)| *r != main) {
                 queue.push(main);
             }
             if let Some(request) = detail
-                && self.next_detail.is_none()
+                && !self.staged.has_detail()
                 && self.detail.page.as_ref().is_none_or(|(r, _)| *r != request)
             {
                 queue.push(request);
@@ -422,7 +438,7 @@ impl Preview {
                 .copied()
                 .filter(|n| !thumbs.contains(n)),
         ) {
-            if self.thumbs.get(&n).is_some_and(|thumb| !thumb.stale) {
+            if self.thumbs.get(&n).is_some_and(Raster::is_current) {
                 continue;
             }
             if let Some(p) = doc.info.pages.get(n) {
@@ -436,12 +452,11 @@ impl Preview {
                 });
             }
         }
-        queue.retain(|r| !self.failed.contains(r));
-        if queue != self.queued {
-            self.queued = queue.clone();
+        queue.retain(|r| !self.work.failed(*r));
+        if let Some(queue) = self.work.update_queue(queue) {
             doc.set_render_queue(queue);
         }
-        if !self.queued.is_empty() {
+        if !self.work.queued().is_empty() {
             window.request_animation_frame();
         }
     }
@@ -455,10 +470,10 @@ impl Preview {
         // Present a revision's full page and sharp tile together. Either can
         // finish first, and showing only the new full page would flash blurry.
         let waiting_for_detail = detail.is_some_and(|request| {
-            self.next_detail.is_none()
-                && !self.failed.contains(&request)
+            !self.staged.has_detail()
+                && !self.work.failed(request)
                 && self.page.as_ref().is_some_and(|(shown, raster)| {
-                    raster.stale
+                    !raster.is_current()
                         && self
                             .detail
                             .page
@@ -466,8 +481,8 @@ impl Preview {
                             .is_some_and(|(tile, _)| same_page_revision(*shown, *tile))
                 })
         });
-        if !waiting_for_detail && let Some((request, raster)) = self.next_page.take() {
-            self.error = None;
+        if !waiting_for_detail && let Some((request, raster)) = self.staged.take_main() {
+            self.work.clear_active_error();
             self.loading_marks.remove(&request.page);
             if let Some((previous, old)) = self.page.replace((request, raster)) {
                 if neighbors.iter().any(|r| r.page == previous.page)
@@ -485,7 +500,7 @@ impl Preview {
                 .as_ref()
                 .is_some_and(|(shown, _)| same_page_revision(r, *shown))
         };
-        if let Some(tile) = self.next_detail.take_if(|(r, _)| matches_shown(*r)) {
+        if let Some(tile) = self.staged.take_detail_if(matches_shown) {
             self.detail.set_page(Some(tile), cx);
         } else if self
             .detail
@@ -500,16 +515,16 @@ impl Preview {
     pub fn main_ready(&self, page: usize) -> bool {
         self.page
             .as_ref()
-            .is_some_and(|(r, image)| r.page == page && !image.stale)
+            .is_some_and(|(r, image)| r.page == page && image.is_current())
     }
 
     pub fn error(&self) -> Option<&str> {
-        self.error.as_ref().map(|(_, error)| error.as_str())
+        self.work.error()
     }
 
     pub fn previous_page(&self, target: usize) -> Option<(usize, Arc<RenderImage>)> {
         let (request, raster) = self.page.as_ref()?;
-        (request.page != target && self.error.is_none())
+        (request.page != target && self.work.error().is_none())
             .then(|| (request.page, raster.image.clone()))
     }
 

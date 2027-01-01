@@ -175,8 +175,7 @@ impl Editor {
         self.page_stack = Default::default();
         self.animate_zoom = false;
         self.zoom_input = None;
-        self.compact_navigation_open = false;
-        self.compact_inspector_open = false;
+        self.compact_drawers = CompactDrawers::Closed;
         self.park_studio_review();
         self.studio = Default::default();
         self.metadata_input = None;
@@ -192,19 +191,17 @@ impl Editor {
         self.content.clear();
         self.review = Default::default();
         self.markup.close();
-        self.notices.notice_action = None;
-        self.grid = false;
+        self.close_grid();
         self.organizer.inspector_open = false;
         self.organizer.dismiss();
-        self.split_setup = None;
-        self.dragging_page = None;
-        self.grid_reorder = None;
+        self.close_split_setup();
+        self.page_reorder = canvas::PageReorder::Idle;
         self.tool = Tool::Select;
         self.painted_page.set(None);
         self.gesture = None;
         self.reset_search();
         self.wheel = Default::default();
-        self.notices.toast = None;
+        self.clear_notice();
         self.grid_scroll.set_offset(Point::default());
         self.nav_scroll.set_offset(Point::default());
         self.bookmark_scroll.set_offset(Point::default());
@@ -230,7 +227,7 @@ impl Editor {
             self.warn_draft(cx);
             return;
         }
-        let animate = animate && self.continuous() && !self.grid;
+        let animate = animate && self.continuous() && !self.grid();
         let Some(page) = self.workspace.primary.tabs.destination(
             self.pdf_active(),
             page,
@@ -275,9 +272,9 @@ impl Editor {
 
     pub(super) fn show_navigation(&self, width: f32) -> bool {
         if crate::ui::compact_workspace(width) {
-            self.compact_navigation_open && !self.grid
+            self.compact_drawers.navigation() && !self.grid()
         } else {
-            self.left && !self.grid
+            self.left && !self.grid()
         }
     }
 

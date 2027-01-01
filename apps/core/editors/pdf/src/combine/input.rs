@@ -43,7 +43,7 @@ impl Editor {
         let Some(workspace) = self
             .combine
             .as_mut()
-            .filter(|ws| !ws.merging && ws.overlay.is_none())
+            .filter(|ws| !ws.merging() && ws.overlay().is_none())
         else {
             return;
         };
@@ -65,7 +65,7 @@ impl Editor {
     }
 
     pub(super) fn add_open_sources(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(ws) = self.combine.as_mut().filter(|ws| !ws.merging) else {
+        let Some(ws) = self.combine.as_mut().filter(|ws| !ws.merging()) else {
             return;
         };
         let selected = std::mem::take(&mut ws.open_selection);
@@ -107,11 +107,11 @@ impl Editor {
         let Some(ws) = self
             .combine
             .as_mut()
-            .filter(|ws| !ws.choosing && !ws.merging)
+            .filter(|ws| !ws.choosing() && !ws.merging())
         else {
             return;
         };
-        ws.choosing = true;
+        ws.phase = CombinePhase::ChoosingFiles;
         let id = ws.id;
         let chosen = crate::file_picker::choose(
             w,
@@ -137,7 +137,7 @@ impl Editor {
                     let Some(ws) = editor.combine_workspace(id) else {
                         return;
                     };
-                    ws.choosing = false;
+                    ws.phase = CombinePhase::Editing;
                     match result {
                         Ok(paths) if !paths.is_empty() => editor.add_combine_paths(paths, w, cx),
                         Ok(_) => (),

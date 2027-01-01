@@ -10,7 +10,7 @@ impl Editor {
         let doc = self.doc()?;
         let info = doc.info.pages.get(page)?;
         match self.content.draft.as_ref()? {
-            Draft::Text(draft) => draft.edit.clone(),
+            Draft::Text(draft) => draft.preview.result().map(|result| result.edit.clone()),
             Draft::Image(draft) => {
                 let added = match draft.committed().map(|placement| placement.target) {
                     Some(PictureTarget::Added(index)) => added_image(doc, page, index),
@@ -45,12 +45,10 @@ impl Editor {
         let Some(Draft::Image(draft)) = self.content.draft.as_mut() else {
             return;
         };
-        draft.validated = None;
         let preview = &mut draft.preview;
-        preview.error = None;
         let Some(job) = job else {
-            *preview = DraftPreview::default();
-            if let Some(pending) = self.content.pending_command.take()
+            *preview = PicturePreview::Idle;
+            if let Some(pending) = self.content.continuation.take_command()
                 && self.clean_picture_selection()
             {
                 pending.resume(self, window, cx);
@@ -61,16 +59,16 @@ impl Editor {
         let (job, edit) = match job {
             Ok(job) => job,
             Err(error) => {
-                *preview = DraftPreview {
-                    error: Some(error),
-                    ..Default::default()
+                *preview = PicturePreview::Failed {
+                    error,
+                    previous: None,
                 };
                 self.content.cancel_pending_command();
                 cx.notify();
                 return;
             }
         };
-        preview.checking = true;
+        preview.check();
         let running = cx.background_spawn(async move {
             if version.load(Ordering::Relaxed) != ticket {
                 return None;
@@ -105,11 +103,7 @@ impl Editor {
                     };
                     match result {
                         Ok((image, placement)) => {
-                            draft.preview = DraftPreview {
-                                image: Some(image),
-                                ..Default::default()
-                            };
-                            draft.validated = Some(PictureValidation {
+                            let edit = PictureValidation {
                                 edit,
                                 key,
                                 placement: placement.and_then(|(target, rect)| {
@@ -120,11 +114,12 @@ impl Editor {
                                     };
                                     PicturePlacement::from_target(target, area, draft.qr_code)
                                 }),
-                            });
+                            };
+                            draft.preview = PicturePreview::Validated { edit, raster: image };
                             editor.apply_picture_adjustment(false, cx);
                             editor.apply_queued_picture_nudges(window, cx);
-                            if !matches!(editor.content.draft.as_ref(), Some(Draft::Image(d)) if d.preview.checking)
-                                && let Some(pending) = editor.content.pending_command.take()
+                            if !matches!(editor.content.draft.as_ref(), Some(Draft::Image(d)) if d.preview.checking())
+                                && let Some(pending) = editor.content.continuation.take_command()
                                 && (!editor.content.is_editing()
                                     || editor.clean_picture_selection()
                                     || is_save_command(&pending.command))
@@ -134,10 +129,7 @@ impl Editor {
                             editor.open_next(window, cx);
                         }
                         Err(error) => {
-                            draft.preview = DraftPreview {
-                                error: Some(error),
-                                ..Default::default()
-                            };
+                            draft.preview = PicturePreview::Failed { error, previous: None };
                             editor.content.picture_nudges.clear();
                             editor.content.cancel_pending_command();
                         }
@@ -161,26 +153,27 @@ impl Editor {
         let document = self.doc().map(|doc| (doc.id, doc.edit_generation()));
         let page = self.page();
         let waiting = match self.content.draft.as_mut() {
-            Some(Draft::Text(draft)) if draft.preview.checking => {
+            Some(Draft::Text(draft)) if draft.preview.checking() => {
                 draft.show_validation = true;
-                draft.apply_when_ready = None;
+                self.content.continuation.cancel_text_action();
                 true
             }
-            Some(Draft::Image(draft)) => draft.preview.checking || draft.drag.is_some(),
+            Some(Draft::Image(draft)) => draft.preview.checking() || draft.drag.is_some(),
             _ => false,
         };
         if waiting {
             if let Some(document) = document {
-                self.content.pending_command = Some(PendingContentCommand {
-                    command: command.clone(),
-                    document,
-                    page,
-                });
+                self.content.continuation =
+                    DraftContinuation::ResumeCommand(PendingContentCommand {
+                        command: command.clone(),
+                        document,
+                        page,
+                    });
                 cx.notify();
             }
             return false;
         }
-        if self.content.loading
+        if self.content.image_load.active()
             || matches!(self.content.draft.as_ref(), Some(Draft::Image(d)) if d.area.is_none())
         {
             self.content.clear();
@@ -238,7 +231,7 @@ impl Editor {
                 .content
                 .draft
                 .as_ref()
-                .and_then(|draft| draft.status().error.as_deref());
+                .and_then(|draft| draft.preview_error().map(String::as_str));
             anyhow::bail!(
                 error
                     .unwrap_or("Couldn’t apply the edit. Try saving again.")
@@ -272,8 +265,10 @@ impl Editor {
         if let Some(Draft::Text(text)) = self.content.draft.as_mut() {
             text.show_validation = true;
             cx.notify();
-            if text.preview.checking {
-                text.apply_when_ready = Some(TextApply::Apply(allow_overlap));
+            if text.preview.checking() {
+                if self.content.continuation.command().is_none() {
+                    self.content.continuation = DraftContinuation::ApplyText { allow_overlap };
+                }
                 return;
             }
             if !text.changed(cx) {
@@ -285,7 +280,7 @@ impl Editor {
             .content
             .draft
             .as_ref()
-            .is_some_and(|d| d.status().ready())
+            .is_some_and(|d| d.preview_ready())
         {
             return;
         }
@@ -315,7 +310,10 @@ impl Editor {
         // text blocks. Keep it for the next click while the main raster reloads.
         let target = (self.pdf_active(), self.page());
         let (after, applied_image) = match self.content.draft.as_mut() {
-            Some(Draft::Text(text)) => (text.after.take(), text.preview.image.clone()),
+            Some(Draft::Text(text)) => (
+                text.preview.take_ready().map(|result| result.after),
+                text.preview.image().cloned(),
+            ),
             _ => (None, None),
         };
         match self.edit(edit, cx) {
@@ -329,7 +327,7 @@ impl Editor {
             }
             Err(error) => {
                 if let Some(draft) = self.content.draft.as_mut() {
-                    draft.preview().error = Some(error.to_string());
+                    draft.fail_preview(error.to_string());
                 }
             }
         }
@@ -351,8 +349,7 @@ impl Editor {
         if let Some(after) = after
             && let Some(key) = self.inventory_key()
         {
-            self.content.inventory_pending = None;
-            self.content.inventory = Some(Inventory {
+            self.content.inventory = InventoryState::Ready(Inventory {
                 key,
                 blocks: after.blocks,
                 frames: after.frames,

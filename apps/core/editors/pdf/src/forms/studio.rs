@@ -67,32 +67,136 @@ pub(crate) struct Studio {
     expanded: BTreeSet<usize>,
     more_fields: bool,
     pub(crate) scroll: ScrollHandle,
-    review_name: Option<String>,
-    review_notice: Option<String>,
-    origin: Option<(DocId, usize)>,
-    placing: Option<Kind>,
-    drag: Option<placement::Drag>,
-    job: Option<Task<()>>,
-    suggestions: Vec<Edit>,
-    generation: Option<u64>,
+    review: Review,
+    canvas: Canvas,
+}
+
+#[derive(Clone, Copy, Default)]
+enum Canvas {
+    #[default]
+    Idle,
+    Placing(Kind),
+    Dragging(placement::Drag),
+}
+
+impl Canvas {
+    fn placing(self) -> Option<Kind> {
+        match self {
+            Self::Placing(kind) => Some(kind),
+            Self::Dragging(drag) => match drag.operation {
+                placement::Operation::Create(kind) => Some(kind),
+                _ => None,
+            },
+            Self::Idle => None,
+        }
+    }
+
+    fn drag(self) -> Option<placement::Drag> {
+        match self {
+            Self::Dragging(drag) => Some(drag),
+            _ => None,
+        }
+    }
+
+    fn finish_drag(&mut self) -> Option<placement::Drag> {
+        let drag = self.drag()?;
+        *self = self.placing().map_or(Self::Idle, Self::Placing);
+        Some(drag)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ReviewSource {
+    origin: (DocId, usize),
+    revision: u64,
+}
+
+#[derive(Default)]
+struct Proposal {
+    edits: Vec<Edit>,
     excluded: BTreeSet<String>,
+    focused: Option<String>,
+}
+
+#[derive(Default)]
+enum Review {
+    #[default]
+    Idle,
+    Detecting { source: ReviewSource, _task: Task<()> },
+    Proposed { source: ReviewSource, proposal: Proposal },
+    Notice { origin: (DocId, usize), message: String },
+}
+
+impl Review {
+    fn source(&self) -> Option<ReviewSource> {
+        match self {
+            Self::Detecting { source, .. } | Self::Proposed { source, .. } => Some(*source),
+            _ => None,
+        }
+    }
+
+    fn origin(&self) -> Option<(DocId, usize)> {
+        match self {
+            Self::Notice { origin, .. } => Some(*origin),
+            _ => self.source().map(|source| source.origin),
+        }
+    }
+
+    fn proposal(&self) -> Option<&Proposal> {
+        match self {
+            Self::Proposed { proposal, .. } => Some(proposal),
+            _ => None,
+        }
+    }
+
+    fn proposal_mut(&mut self) -> Option<&mut Proposal> {
+        match self {
+            Self::Proposed { proposal, .. } => Some(proposal),
+            _ => None,
+        }
+    }
+
+    fn suggestions(&self) -> &[Edit] {
+        self.proposal().map_or(&[], |proposal| &proposal.edits)
+    }
+
+    fn focused(&self) -> Option<&str> {
+        self.proposal()?.focused.as_deref()
+    }
+
+    fn excluded(&self, name: &str) -> bool {
+        self.proposal().is_some_and(|proposal| proposal.excluded.contains(name))
+    }
+
+    fn notice(&self) -> Option<&String> {
+        match self {
+            Self::Notice { message, .. } => Some(message),
+            _ => None,
+        }
+    }
+
+    fn detecting(&self) -> bool {
+        matches!(self, Self::Detecting { .. })
+    }
 }
 
 impl Studio {
     pub(crate) fn reset_page(&mut self) {
         // Keep a placement tool active across pages, but never carry over a radio group.
-        let placing = self.placing.filter(|_| self.selected.is_none());
+        let canvas = self.canvas.placing()
+            .filter(|_| self.selected.is_none())
+            .map_or(Canvas::Idle, Canvas::Placing);
         *self = Self {
-            placing,
+            canvas,
             ..Default::default()
         };
     }
 
     pub(crate) fn dragging(&self) -> bool {
-        self.drag.is_some()
+        self.canvas.drag().is_some()
     }
     fn reviewing(&self) -> bool {
-        self.job.is_some() || !self.suggestions.is_empty()
+        matches!(self.review, Review::Detecting { .. } | Review::Proposed { .. })
     }
 }
 
@@ -111,8 +215,8 @@ impl Editor {
     pub(crate) fn in_studio(&self) -> bool {
         self.panel == Some(Panel::Studio)
             && self.tool == Tool::Select
-            && !self.grid
-            && self.focus_mode.is_none()
+            && !self.grid()
+            && self.focus_mode().is_none()
     }
 
     fn studio_target(&self) -> Option<(&FormField, usize)> {
@@ -335,11 +439,11 @@ impl Editor {
             self.doc().is_some_and(Document::allows_modification),
             "This PDF doesn’t allow form editing."
         );
-        self.studio.drag = None;
+        self.studio.canvas.finish_drag();
         match action {
             Action::ReturnToInspector => {
-                self.compact_navigation_open = false;
-                self.compact_inspector_open = true;
+                self.compact_drawers.set_navigation(false, false);
+                self.compact_drawers.set_inspector(true, false);
                 w.focus(&self.focus, cx);
                 self.scroll_to_suggestion();
                 return Ok(());
@@ -363,7 +467,7 @@ impl Editor {
             Action::Reveal(index) => {
                 if let Some(Edit::AddField {
                     name: Some(name), ..
-                }) = self.studio.suggestions.get(index)
+                }) = self.studio.review.suggestions().get(index)
                 {
                     self.studio_reveal_suggestion(name.clone(), true);
                     if crate::ui::compact_workspace(f32::from(w.viewport_size().width)) {
@@ -373,41 +477,41 @@ impl Editor {
                 return Ok(());
             }
             Action::Include(index) => {
-                if let Some(Edit::AddField {
-                    name: Some(name), ..
-                }) = self.studio.suggestions.get(index)
-                    && !self.studio.excluded.remove(name)
+                if let Some(proposal) = self.studio.review.proposal_mut()
+                    && let Some(Edit::AddField { name: Some(name), .. }) = proposal.edits.get(index)
+                    && !proposal.excluded.remove(name)
                 {
-                    self.studio.excluded.insert(name.clone());
+                    proposal.excluded.insert(name.clone());
                 }
                 return Ok(());
             }
             Action::Apply => {
                 ensure!(
-                    self.doc().map(Document::edit_generation) == self.studio.generation,
+                    self.doc().map(Document::edit_generation)
+                        == self.studio.review.source().map(|source| source.revision),
                     "The PDF changed. Run detection again."
                 );
-                let Some(batch) =
-                    suggestions::accepted_batch(&self.studio.suggestions, &self.studio.excluded)
-                else {
+                let Some(batch) = self.studio.review.proposal().and_then(|proposal| {
+                    suggestions::accepted_batch(&proposal.edits, &proposal.excluded)
+                }) else {
                     return Ok(());
                 };
                 self.studio_apply(batch, cx)?;
                 self.studio = Default::default();
                 self.message_with_undo("Form fields added", cx);
             }
-            Action::Cancel if self.studio.placing.is_some() && self.studio.selected.is_some() => {
-                self.studio.placing = None;
+            Action::Cancel if self.studio.canvas.placing().is_some() && self.studio.selected.is_some() => {
+                self.studio.canvas = Canvas::Idle;
                 self.studio_panel_top();
             }
-            Action::Cancel if self.studio.selected.is_some() || self.studio.placing.is_some() => {
+            Action::Cancel if self.studio.selected.is_some() || self.studio.canvas.placing().is_some() => {
                 self.studio.selected = None;
-                self.studio.placing = None;
+                self.studio.canvas = Canvas::Idle;
                 self.studio_panel_top();
             }
             Action::Cancel => self.studio = Default::default(),
             Action::Select(field, widget) => {
-                self.studio.placing = None;
+                self.studio.canvas = Canvas::Idle;
                 self.studio.selected = Some(Target {
                     field,
                     widget: Some(widget),
@@ -421,21 +525,25 @@ impl Editor {
             }
             Action::Place(kind) => {
                 self.studio = Studio {
-                    placing: (self.studio.placing != Some(kind)).then_some(kind),
+                    canvas: if self.studio.canvas.placing() == Some(kind) {
+                        Canvas::Idle
+                    } else {
+                        Canvas::Placing(kind)
+                    },
                     more_fields: self.studio.more_fields,
                     expanded: std::mem::take(&mut self.studio.expanded),
                     ..Default::default()
                 };
-                self.compact_inspector_open = false;
+                self.compact_drawers.set_inspector(false, false);
             }
             Action::AddOption => {
                 ensure!(
                     self.studio_editable()?.0.kind == FormFieldKind::Radio,
                     "Select a radio group."
                 );
-                self.studio.placing = Some(Kind::Radio);
+                self.studio.canvas = Canvas::Placing(Kind::Radio);
                 self.studio_panel_top();
-                self.compact_inspector_open = false;
+                self.compact_drawers.set_inspector(false, false);
             }
             Action::Delete | Action::DeleteGroup => {
                 let (field, widget) = self.studio_editable()?;
@@ -478,6 +586,16 @@ impl Editor {
         Ok(())
     }
 
+    #[cfg(test)]
+    fn stage_test_review(&mut self) -> &mut Proposal {
+        let doc = self.doc().unwrap();
+        self.studio.review = Review::Proposed {
+            source: ReviewSource { origin: (doc.id, self.page()), revision: doc.edit_generation() },
+            proposal: Proposal::default(),
+        };
+        self.studio.review.proposal_mut().unwrap()
+    }
+
     fn detect_page(&mut self, cx: &mut Context<Self>) -> Result<()> {
         let id = self.id()?;
         let page = self.page();
@@ -497,9 +615,10 @@ impl Editor {
             });
         });
         self.studio = Studio {
-            origin: Some((id, page)),
-            job: Some(task),
-            generation: Some(generation),
+            review: Review::Detecting {
+                source: ReviewSource { origin: (id, page), revision: generation },
+                _task: task,
+            },
             ..Default::default()
         };
         Ok(())

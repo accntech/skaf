@@ -117,7 +117,7 @@ impl Editor {
             Panel::Files => self.inspector_files(inner, doc, c, cx),
             Panel::Properties => self.inspector_properties(inner, doc, c, window, cx),
         };
-        let has_matches = !self.find_ui.results.is_empty();
+        let has_matches = !self.find_ui.results().is_empty();
         let inner = if p == Panel::Tools {
             col()
                 .relative()
@@ -263,7 +263,7 @@ impl Editor {
                 }
             }),
         )
-        .when(self.panel == Some(Panel::Tools) && !self.grid, |b| {
+        .when(self.panel == Some(Panel::Tools) && !self.grid(), |b| {
             b.reveal_on_focus(&self.tools_scroll)
         });
         (header, expanded)
@@ -289,7 +289,7 @@ impl Editor {
                 if is_protect && has_password {
                     item = ("lock-keyhole", "Change password", Ask(Form::Protect));
                 }
-                if self.grid && item.1 == "Organize pages" {
+                if self.grid() && item.1 == "Organize pages" {
                     item = ("book-open", "Return to reader", Grid);
                 }
                 entries.push(item);

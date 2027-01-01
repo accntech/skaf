@@ -53,8 +53,8 @@ fn rapid_marks_stay_with_their_own_raster_until_replaced() {
     assert!(Arc::ptr_eq(&thumb, &preview.image(0, false).unwrap()));
     assert!(preview.text(0).is_some());
     assert_eq!(preview.pending(0).len(), 2);
-    assert!(preview.thumbs[&0].stale);
-    assert!(!preview.thumbs[&1].stale);
+    assert!(!preview.thumbs[&0].is_current());
+    assert!(preview.thumbs[&1].is_current());
     assert!(preview.pending(1).is_empty());
 
     // The grid may finish its thumbnail first. Returning to the main

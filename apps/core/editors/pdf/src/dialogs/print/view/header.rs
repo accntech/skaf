@@ -23,7 +23,7 @@ impl Setup {
         cx: &Context<Editor>,
     ) -> Div {
         let title = |name: &'static str| ::ui::dialog::title(name).flex_none();
-        if self.expanded {
+        if self.preview_expanded() {
             let spec = (!narrow)
                 .then(|| self.sheet_spec(true))
                 .flatten()
@@ -73,7 +73,7 @@ impl Setup {
             .child(name);
         let mut line = row().flex_none().gap(px(12.)).child(title("Print"));
         if narrow {
-            if !self.submitting {
+            if !self.submitting() {
                 line = line.gap(px(6.)).justify_between().child(self.tabs(c, cx));
             }
             col()
@@ -83,7 +83,7 @@ impl Setup {
                 .when(!inset, |col| col.child(::ui::smooth_scroll(file)))
         } else {
             line.child(::ui::smooth_scroll(file.flex_1()))
-                .when(compact && !self.submitting, |r| r.child(self.tabs(c, cx)))
+                .when(compact && !self.submitting(), |r| r.child(self.tabs(c, cx)))
         }
     }
 }

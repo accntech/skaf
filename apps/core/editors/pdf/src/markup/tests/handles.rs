@@ -230,7 +230,7 @@ fn delete_key_removes_the_selected_rectangle_and_undo_restores_it(cx: &mut TestA
             assert_eq!(annotations[0].contents.as_deref(), Some("Neighbor"));
             assert!(e.markup.movement.selected.is_none());
             assert!(e.dialog.is_none());
-            assert!(matches!(e.notices.notice_action, Some(Command::Undo)));
+            assert!(matches!(e.notices.notice_action(), Some(Command::Undo)));
         });
 
         view.simulate_keystrokes(undo);

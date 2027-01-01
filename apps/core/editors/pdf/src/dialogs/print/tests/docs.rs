@@ -55,7 +55,7 @@ fn docs_print_opens_from_shortcut_and_word_command_and_uses_docs_layout(cx: &mut
     view.update(|_, cx| {
         let s = setup(editor.read(cx));
         assert!(s.is_docs());
-        assert!(s.match_document);
+        assert!(s.match_document());
         assert!(s.options.mode == Mode::Size);
         assert_eq!(s.options.sizing, super::super::SizeMode::Actual);
         assert_eq!(s.prepared.as_ref().unwrap().sheets().len(), 4);
@@ -207,13 +207,12 @@ fn docs_print_markup_selection_and_collate_follow_document_and_copies(cx: &mut T
     view.update(|w, cx| {
         editor.update(cx, |editor, cx| {
             let s = editor.print_setup().unwrap();
-            s.printers = vec![pdf::spool::Printer {
+            *s.printers_mut() = vec![pdf::spool::Printer {
                 name: "Office".into(),
                 description: "Office Laser".into(),
                 default: true,
                 two_sided: Some(true),
             }];
-            s.discovering = None;
             s.load_printer(Some(0), &Default::default(), w, cx);
             editor.refresh_print(w, cx);
             cx.notify();

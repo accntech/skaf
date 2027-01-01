@@ -250,7 +250,7 @@ fn delayed_settings_write_is_published_only_after_a_successful_retry(
     view.update(|_, cx| {
         let e = editor.read(cx);
         let d = e.dialog.as_ref().unwrap();
-        assert!(d.error.is_none() && d.body.settings().unwrap().pending.is_some());
+        assert!(d.error.is_none() && matches!(d.body.settings().unwrap().write, super::PreferenceWrite::Debouncing { .. }));
         assert_eq!(e.prefs.saving.dpi, before);
     });
     view.executor().advance_clock(Duration::from_millis(2));
@@ -261,7 +261,7 @@ fn delayed_settings_write_is_published_only_after_a_successful_retry(
     view.update(|_, cx| {
         let e = editor.read(cx);
         let d = e.dialog.as_ref().unwrap();
-        assert!(d.error.is_some() && d.body.settings().unwrap().pending.is_none());
+        assert!(d.error.is_some() && matches!(d.body.settings().unwrap().write, super::PreferenceWrite::Idle));
         assert_eq!(e.prefs.saving.dpi, before);
         assert_eq!(dpi.read(cx).value().as_str(), "300");
     });

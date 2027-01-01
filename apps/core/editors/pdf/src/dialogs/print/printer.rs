@@ -43,8 +43,7 @@ impl Setup {
         cx: &mut Context<Editor>,
     ) {
         self.printer = index;
-        self.driver.clear();
-        self.driver_lookup = None;
+        self.capabilities = PrinterCapabilities::None;
         let printer = self.printer().cloned();
         let preset = printer.as_ref().and_then(|p| presets.get(&p.name));
         if !self.changed
@@ -74,25 +73,31 @@ impl Setup {
             let (papers, default) = pdf::spool::printer_paper_info(&printer.name);
             (choices, papers, default)
         });
-        self.driver_lookup = Some(cx.spawn_in(w, async move |editor, cx| {
+        let expected = name.clone();
+        let task = cx.spawn_in(w, async move |editor, cx| {
             let (choices, papers, default) = lookup.await;
             let _ = cx.update(|w, cx| {
                 editor.update(cx, |e, cx| {
                     let Some(s) = e.print_setup() else {
                         return;
                     };
-                    if s.printer().is_none_or(|p| p.name != name) {
+                    if !matches!(&s.capabilities, PrinterCapabilities::Loading { printer, .. } if printer == &expected)
+                        || s.printer().is_none_or(|p| p.name != expected)
+                    {
                         return;
                     }
                     let changed = s.update_papers(papers, default, saved_paper.as_deref());
-                    s.driver = choices;
-                    s.driver_lookup = None;
+                    s.capabilities = PrinterCapabilities::Ready(choices);
                     if changed {
                         e.refresh_print(w, cx);
                     }
                     cx.notify();
                 })
             });
-        }));
+        });
+        self.capabilities = PrinterCapabilities::Loading {
+            printer: name,
+            _task: task,
+        };
     }
 }

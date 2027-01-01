@@ -123,10 +123,9 @@ impl Editor {
         if let Some(range) = self.selected_text.clone()
             && let Some(text) = self.preview.text(n)
         {
-            let tool = if self.gesture.is_some() {
-                self.tool
-            } else {
-                Tool::Select
+            let tool = match self.gesture.as_ref() {
+                Some(Gesture::Text { kind, .. }) => kind.tool(),
+                _ => Tool::Select,
             };
             marks.push(Mark::text(
                 tool,
@@ -134,10 +133,10 @@ impl Editor {
                 &self.markup,
             ));
         }
-        if let Some(g) = &self.gesture
+        if let Some(g) = self.gesture.as_ref().and_then(Gesture::drawing)
             && g.points.len() > 1
         {
-            marks.push(Mark::drawing(self.tool, &g.points, &self.markup));
+            marks.push(Mark::drawing(g.kind.tool(), &g.points, &self.markup));
         }
         // Lay the tinted page below other pending ink so it cannot cover it.
         marks.sort_by_key(|mark| mark.highlight_style().is_none());
@@ -188,14 +187,14 @@ impl Editor {
         if let Some(text) = self.preview.text(n) {
             let matches = self
                 .find_ui
-                .results
+                .results()
                 .iter()
                 .enumerate()
                 .filter(|(_, hit)| hit.0 == n && self.panel == Some(Panel::Search))
                 .map(|(i, hit)| {
                     (
                         hit.1.clone(),
-                        if i == self.find_ui.result {
+                        if self.find_ui.result() == Some(i) {
                             rgba(0xff8c0077)
                         } else {
                             rgba(0xffd60061)
@@ -225,7 +224,8 @@ impl Editor {
                 n,
             ))
             .when(self.tool == Tool::Box, |p| {
-                if let Some(g) = &self.gesture
+                if let Some(g) = self.gesture.as_ref().and_then(Gesture::drawing)
+                    && matches!(g.kind, DrawingKind::Rectangle)
                     && g.points.len() > 1
                     && let Some(&[x, y]) = g.points.last()
                 {
@@ -243,7 +243,7 @@ impl Editor {
             .children(pictures)
             .children(self.content_overlay(n, cx))
             .when(
-                (alignment.grid && self.focus_mode.is_none()) || moving.is_some(),
+                (alignment.grid && self.focus_mode().is_none()) || moving.is_some(),
                 |p| {
                     p.child(
                         gpui::canvas(

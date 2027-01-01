@@ -30,17 +30,17 @@ impl Editor {
         let Some(s) = self.print_setup() else {
             return false;
         };
-        if s.submitting {
+        if s.submitting() {
             return true;
         }
         if matches!(key, "enter" | "space")
-            && let Some(p) = &s.picker
+            && let Some(p) = s.choices()
             && let Some(i) = p.rows.iter().position(|row| row.is_focused(w))
         {
             self.choose_print_option(i, w, cx);
             return true;
         }
-        if s.expanded && s.picker.is_none() {
+        if s.preview_expanded() {
             match key {
                 "left" | "pageup" => {
                     let prev = s.index.saturating_sub(1);
@@ -54,19 +54,19 @@ impl Editor {
                 }
                 "+" | "=" => {
                     s.preview_zoom = s.preview_zoom.zoom_in();
-                    s.preview_pan = None;
+                    s.cancel_preview_pan();
                     cx.notify();
                     return true;
                 }
                 "-" => {
                     s.preview_zoom = s.preview_zoom.zoom_out();
-                    s.preview_pan = None;
+                    s.cancel_preview_pan();
                     cx.notify();
                     return true;
                 }
                 "0" => {
                     s.preview_zoom = PreviewZoom::Fit;
-                    s.preview_pan = None;
+                    s.cancel_preview_pan();
                     cx.notify();
                     return true;
                 }
@@ -78,7 +78,7 @@ impl Editor {
 
     fn choose_print_option(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.print_setup() else { return };
-        let Some(p) = &s.picker else { return };
+        let Some(p) = s.choices() else { return };
         let select = p.select.clone();
         s.back(w, cx);
         select(i, self, w, cx);
@@ -86,12 +86,27 @@ impl Editor {
 }
 
 impl Setup {
+    pub(super) fn preview_expanded(&self) -> bool {
+        matches!(self.presentation, PrintPresentation::ExpandedPreview)
+    }
+
+    pub(super) fn expand_preview(&mut self) {
+        self.presentation = PrintPresentation::ExpandedPreview;
+    }
+
+    pub(super) fn choices(&self) -> Option<&Picker> {
+        match &self.presentation {
+            PrintPresentation::Choosing(picker) => Some(picker),
+            _ => None,
+        }
+    }
+
     pub(in crate::dialogs) fn nested_label(&self) -> Option<&'static str> {
-        self.expanded.then_some("Preview")
+        self.preview_expanded().then_some("Preview")
     }
 
     pub(in crate::dialogs) fn nested(&self) -> bool {
-        self.expanded
+        self.preview_expanded()
     }
 
     pub(super) fn trigger(&self, label: &'static str, cx: &App) -> FocusHandle {
@@ -110,23 +125,25 @@ impl Setup {
     }
 
     pub(super) fn back(&mut self, w: &mut Window, cx: &mut Context<Editor>) {
-        let label = self.picker.take().map_or("Enlarge preview", |p| p.label);
-        self.expanded = false;
-        self.preview_pan = None;
+        let label = match std::mem::replace(&mut self.presentation, PrintPresentation::Settings) {
+            PrintPresentation::Choosing(picker) => picker.label,
+            _ => "Enlarge preview",
+        };
+        self.cancel_preview_pan();
         w.focus(&self.trigger(label, cx), cx);
         cx.notify();
     }
 
     fn handle_key(&mut self, key: &str, w: &mut Window, cx: &mut Context<Editor>) -> bool {
-        if key == "tab" && self.picker.is_some() {
+        if key == "tab" && self.choices().is_some() {
             self.back(w, cx);
             return false;
         }
-        if key == "escape" && (self.picker.is_some() || self.expanded) {
+        if key == "escape" && (self.choices().is_some() || self.preview_expanded()) {
             self.back(w, cx);
             return true;
         }
-        let Some(p) = &self.picker else { return false };
+        let Some(p) = self.choices() else { return false };
         let index = p
             .rows
             .iter()
@@ -163,7 +180,7 @@ impl Setup {
         let index = selected.unwrap_or_default();
         w.focus(&rows[index], cx);
         scroll.scroll_to_item(index);
-        self.picker = Some(Picker {
+        self.presentation = PrintPresentation::Choosing(Picker {
             label,
             names,
             selected,
@@ -181,7 +198,7 @@ impl Setup {
         body_bottom_padding: Pixels,
         cx: &Context<Editor>,
     ) -> Option<AnyElement> {
-        let picker = self.picker.as_ref()?;
+        let picker = self.choices()?;
         let bounds = self.trigger_info(picker.label, cx).bounds.get();
         let gap = choice::OFFSET;
         let margin = px(8.);
@@ -202,7 +219,7 @@ impl Setup {
         let above = bounds.top() - margin - gap;
         let (side, space) = popup_placement(below, above, viewport_below, needed, minimum);
         let menu = picker
-            .view(compact, self.printers.len(), cx)
+            .view(compact, self.printers().len(), cx)
             .w(bounds.size.width)
             .max_h(space.clamp(px(54.), cap));
         let popup = Positioner::side(bounds)

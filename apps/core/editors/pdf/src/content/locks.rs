@@ -30,7 +30,7 @@ impl Content {
                         target: ContentTarget::Text(index),
                         area,
                     },
-                    !d.changed(cx) && !d.preview.checking,
+                    !d.changed(cx) && !d.preview.checking(),
                 ))
             }
             Draft::Image(d) => {
@@ -100,8 +100,9 @@ impl Editor {
             BoxFrame::from_rect(original)
         };
         if !self.select_if_locked(target, area, w, cx) {
-            self.content.draft =
-                PicturePlacement::from_target(target, area, false).map(PicturePlacement::draft);
+            self.content.replace_draft(
+                PicturePlacement::from_target(target, area, false).map(PicturePlacement::draft),
+            );
         }
     }
 
@@ -137,7 +138,7 @@ impl Editor {
         w.focus(&self.focus, cx);
         // Updating a lock never changes content or the order of page objects.
         if let Some(next) = self.inventory_key()
-            && let Some(items) = &mut self.content.inventory
+            && let Some(items) = self.content.inventory.cached_mut()
             && Some(items.key) == key
         {
             items.key = next;

@@ -21,7 +21,7 @@ impl Editor {
             {
                 self.content.ticket.fetch_add(1, Ordering::Relaxed);
                 self.content.picture_nudges.clear();
-                self.content.draft = Some(placement.draft());
+                self.content.replace_draft(Some(placement.draft()));
                 cx.notify();
             } else {
                 self.cancel_draft(w, cx);
@@ -88,7 +88,7 @@ impl Editor {
         };
         let size = [f64::from(info.width), f64::from(info.height)];
         let snap = self.prefs.alignment.snap(size, self.scale);
-        if self.content.loading {
+        if self.content.image_load.active() {
             return true;
         }
         if self.content.locked.take().is_some() {
@@ -100,14 +100,14 @@ impl Editor {
         }
         w.focus(&self.focus, cx);
         if let Some(Draft::Image(draft)) = self.content.draft.as_ref() {
-            if draft.preview.checking {
+            if draft.preview.checking() {
                 return true;
             }
             if draft.clean()
                 && (self.tool == Tool::QrCode || self.inventory().is_some())
                 && draft.pick(at, self.scale, size).is_none()
             {
-                self.content.draft = None;
+                self.content.replace_draft(None);
             }
         }
         if self.tool == Tool::QrCode && self.content.draft.is_none() {
@@ -128,8 +128,7 @@ impl Editor {
                         return true;
                     };
                     let initial = BoxFrame::from_rect(image_box(snap.point(at), *shape, size));
-                    draft.preview = DraftPreview::default();
-                    draft.validated = None;
+                    draft.preview = PicturePreview::Idle;
                     draft.area = Some(initial);
                     Some(Drag {
                         kind: DragKind::Place,
@@ -180,7 +179,7 @@ impl Editor {
             let area = drag.update(at, size, snap, freeform, draft.qr_code);
             if draft.area != Some(area) {
                 draft.area = Some(area);
-                draft.validated = None;
+                draft.preview.invalidate_edit();
                 cx.notify();
             }
         }

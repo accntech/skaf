@@ -32,7 +32,7 @@ impl Editor {
     ) -> Response {
         if self.dialog.is_some()
             || self.combine_open()
-            || self.files.opening
+            || self.files.is_opening()
             || self.organizer.busy()
             || self.content.is_editing()
             || self.comment.is_some()

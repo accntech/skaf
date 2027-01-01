@@ -58,9 +58,9 @@ impl Transform {
 
 impl Markup {
     fn visible_layers(&self) -> Option<(&Layers, Transform)> {
-        if let Some(d) = &self.movement.drag
-            && d.moved
-            && let Some(layers) = &d.layers
+        if let Some(d) = self.movement.overlay.drag()
+            && d.moved()
+            && let Some(layers) = d.preview.layers()
         {
             return Some((
                 layers,
@@ -72,7 +72,10 @@ impl Markup {
                 },
             ));
         }
-        self.movement.pending.as_ref().map(|(l, d)| (l, *d))
+        self.movement
+            .overlay
+            .held()
+            .map(|preview| (&preview.layers, preview.transform))
     }
 
     pub(crate) fn move_background(&self) -> Option<Arc<RenderImage>> {
@@ -90,7 +93,7 @@ impl Markup {
         doc: Option<&Document>,
         n: usize,
     ) -> Option<Div> {
-        let drag = self.movement.drag.as_ref().filter(|d| d.moved);
+        let drag = self.movement.overlay.drag().filter(|d| d.moved());
         let layers = self.visible_layers();
         let selection = doc.and_then(|d| self.selection_frame(d, n));
         if drag.is_none() && layers.is_none() && selection.is_none() {
@@ -108,7 +111,7 @@ impl Markup {
             };
         }
         if let Some(d) = drag {
-            if let Some((mut frame, grip)) = d.resize {
+            if let Some((mut frame, grip)) = d.operation.adjustment() {
                 frame.bounds = d.bounds;
                 frame.symbol = d.symbol;
                 frame.rectangle = d.rectangle;
@@ -146,7 +149,7 @@ impl Markup {
                 );
             }
         } else if let Some((_, frame)) = selection {
-            overlay = overlay.child(frame.outline(scale, self.movement.grip));
+            overlay = overlay.child(frame.outline(scale, self.movement.hover.handle()));
         }
         Some(overlay)
     }

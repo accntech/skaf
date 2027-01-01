@@ -31,8 +31,7 @@ impl Editor {
                         return Vec::new();
                     }
                     let reorder = ws
-                        .reorder
-                        .as_ref()
+                        .reorder()
                         .filter(|reorder| reorder.columns == columns)
                         .and_then(|reorder| reorder.motion.progress(w, cx).map(|t| (reorder, t)));
                     let previews = ws.items[first..end]
@@ -89,10 +88,10 @@ impl Editor {
         let item = ws.items.get(index)?;
         let source = ws.sources.get(&item.source)?;
         let list = ws.mode == ViewMode::List;
-        let locked = ws.merging || ws.overlay.is_some();
+        let locked = ws.merging() || ws.overlay().is_some();
         let selected = ws.selected == Some(index);
         let focus_id = item.key();
-        let moving = cx.has_active_drag() && ws.dragging == Some(index);
+        let moving = cx.has_active_drag() && ws.drag_source() == Some(index);
         let workspace = ws.id;
         let label = item_label(item, source);
         let description: SharedString = match &source.status {
@@ -115,7 +114,7 @@ impl Editor {
             .on_click(cx.listener(move |editor, event: &ClickEvent, w, cx| {
                 let Some(ws) = editor
                     .combine_workspace(workspace)
-                    .filter(|ws| !ws.merging && ws.overlay.is_none())
+                    .filter(|ws| !ws.merging() && ws.overlay().is_none())
                 else {
                     return;
                 };
@@ -132,7 +131,7 @@ impl Editor {
             .on_key_down(cx.listener(move |editor, event: &KeyDownEvent, w, cx| {
                 let Some(ws) = editor
                     .combine_workspace(workspace)
-                    .filter(|ws| !ws.merging && ws.overlay.is_none())
+                    .filter(|ws| !ws.merging() && ws.overlay().is_none())
                 else {
                     return;
                 };
@@ -159,7 +158,7 @@ impl Editor {
             moving,
             settle,
             drop_after: ws
-                .drop
+                .drop_target()
                 .filter(|drop| drop.item == index && cx.has_active_drag())
                 .map(|drop| drop.after),
             art,
@@ -303,9 +302,10 @@ impl Editor {
         card.on_drag(DragItem { workspace, index }, move |drag, grab, w, cx| {
             let _ = editor.update(cx, |editor, cx| {
                 if let Some(ws) = editor.combine_workspace(drag.workspace) {
-                    ws.dragging = Some(drag.index);
-                    ws.drop = None;
-                    ws.reorder = None;
+                    ws.drag = CombineDrag::Dragging {
+                        source: drag.index,
+                        target: None,
+                    };
                     cx.notify();
                 }
             });
@@ -329,7 +329,7 @@ impl Editor {
                 }
                 let Some(ws) = editor
                     .combine_workspace(workspace)
-                    .filter(|ws| ws.dragging == Some(from.index))
+                    .filter(|ws| ws.drag_source() == Some(from.index))
                 else {
                     return;
                 };
@@ -342,12 +342,12 @@ impl Editor {
                         point.x > center.x
                     };
                     let next = (from.index != index).then_some(DropPosition { item: index, after });
-                    if ws.drop != next {
-                        ws.drop = next;
+                    if ws.drop_target() != next {
+                        ws.set_drop_target(next);
                         cx.notify();
                     }
-                } else if ws.drop.is_some_and(|target| target.item == index) {
-                    ws.drop = None;
+                } else if ws.drop_target().is_some_and(|target| target.item == index) {
+                    ws.set_drop_target(None);
                     cx.notify();
                 }
             }),
@@ -358,15 +358,15 @@ impl Editor {
             }
             if let Some(ws) = editor
                 .combine_workspace(workspace)
-                .filter(|ws| ws.dragging == Some(drag.index))
+                .filter(|ws| ws.drag_source() == Some(drag.index))
             {
                 let after = ws
-                    .drop
+                    .drop_target()
                     .is_some_and(|target| target.item == index && target.after);
                 if let Some(to) = ws.move_item(drag.index, index + usize::from(after))
                     && !cx.reduce_motion()
                 {
-                    ws.reorder = Some(CombineReorder {
+                    ws.drag = CombineDrag::Settling(CombineReorder {
                         from: drag.index,
                         to,
                         columns,

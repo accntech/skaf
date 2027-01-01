@@ -132,7 +132,7 @@ impl Editor {
                 value,
             }
         });
-        self.grid = false;
+        self.close_grid();
         if let Some(page) = page
             && page != self.page()
         {
@@ -343,7 +343,7 @@ impl Editor {
             if key == "tab"
                 && !self.in_studio()
                 && self.tool == Tool::Select
-                && !self.grid
+                && !self.grid()
                 && self.focus.is_focused(w)
                 && let Some(index) = self.next_eligible_field(None, backwards)
             {
@@ -367,7 +367,7 @@ impl Editor {
                 .as_ref()
                 .is_some_and(|input| input.focus_handle(cx).is_focused(w));
             match key {
-                "up" | "down" if !options.state.custom || !typing => {
+                "up" | "down" if !options.state.is_custom() || !typing => {
                     options.move_highlight(key == "up");
                     d.error = None;
                     cx.notify();

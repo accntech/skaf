@@ -22,15 +22,26 @@ pub(super) struct OptionRow {
 }
 
 #[derive(Clone)]
+enum ChoiceInput {
+    Rows(BTreeSet<usize>),
+    CustomText,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChoiceRevision {
+    Committed,
+    Edited,
+}
+
+#[derive(Clone)]
 pub(super) struct ChoiceState {
     pub(super) kind: ChoiceKind,
     pub(super) items: Vec<OptionRow>,
-    selected: BTreeSet<usize>,
+    input: ChoiceInput,
     pub(super) highlight: usize,
     required: bool,
     pub(super) editable_combo: bool,
-    pub(super) custom: bool,
-    modified: bool,
+    revision: ChoiceRevision,
     linked_name: bool,
 }
 
@@ -114,30 +125,36 @@ impl ChoiceState {
             kind,
             items,
             highlight,
-            custom: editable_combo && selected.is_empty() && !field.value.is_empty(),
-            selected,
+            input: if editable_combo && selected.is_empty() && !field.value.is_empty() {
+                ChoiceInput::CustomText
+            } else {
+                ChoiceInput::Rows(selected)
+            },
             required: field.has(field_flags::REQUIRED)
                 || (radio && field.has(field_flags::NO_TOGGLE_TO_OFF)),
             editable_combo,
-            modified: false,
+            revision: ChoiceRevision::Committed,
             linked_name,
         })
     }
 
     pub(super) fn custom_changed(&mut self) {
         if self.editable_combo {
-            self.custom = true;
-            self.selected.clear();
-            self.modified = true;
+            self.input = ChoiceInput::CustomText;
+            self.revision = ChoiceRevision::Edited;
         }
     }
 
+    pub(super) fn is_custom(&self) -> bool {
+        matches!(self.input, ChoiceInput::CustomText)
+    }
+
     pub(super) fn mark_committed(&mut self) {
-        self.modified = false;
+        self.revision = ChoiceRevision::Committed;
     }
 
     pub(super) fn is_selected(&self, index: usize) -> bool {
-        self.selected.contains(&index)
+        matches!(&self.input, ChoiceInput::Rows(selected) if selected.contains(&index))
     }
 
     pub(super) fn selected_row(&self) -> Option<&OptionRow> {
@@ -145,7 +162,7 @@ impl ChoiceState {
     }
 
     pub(super) fn highlighted(&self, row: usize) -> bool {
-        !self.custom && self.highlight == row
+        !self.is_custom() && self.highlight == row
     }
 
     pub(super) fn choose_radio_widget(&mut self, widget: usize) {
@@ -167,16 +184,17 @@ impl ChoiceState {
         let Some(item) = self.items.get(row).filter(|item| item.selectable) else {
             return;
         };
-        if matches!(self.kind, ChoiceKind::Multiple | ChoiceKind::Checkbox) {
-            if !self.selected.remove(&item.index) {
-                self.selected.insert(item.index);
+        if matches!(self.kind, ChoiceKind::Multiple | ChoiceKind::Checkbox)
+            && let ChoiceInput::Rows(selected) = &mut self.input
+        {
+            if !selected.remove(&item.index) {
+                selected.insert(item.index);
             }
         } else {
-            self.selected = BTreeSet::from([item.index]);
+            self.input = ChoiceInput::Rows(BTreeSet::from([item.index]));
         }
         self.highlight = row;
-        self.custom = false;
-        self.modified = true;
+        self.revision = ChoiceRevision::Edited;
     }
 
     pub(super) fn move_highlight(&mut self, backwards: bool) -> Option<usize> {
@@ -200,21 +218,26 @@ impl ChoiceState {
     }
 
     pub(super) fn value(&self, text: String) -> Result<Option<FieldValue>> {
-        if !self.modified {
+        if self.revision == ChoiceRevision::Committed {
             return Ok(None);
         }
-        let entered = if self.custom {
-            !text.trim().is_empty()
-        } else {
-            !self.selected.is_empty()
+        let selected = match &self.input {
+            ChoiceInput::CustomText => {
+                ensure!(
+                    !self.required || !text.trim().is_empty(),
+                    "Select an answer before continuing."
+                );
+                return Ok(Some(FieldValue::Text(text)));
+            }
+            ChoiceInput::Rows(selected) => selected,
         };
         ensure!(
-            !self.required || entered,
+            !self.required || !selected.is_empty(),
             "Select an answer before continuing."
         );
         let value = match self.kind {
             ChoiceKind::Radio => {
-                let selected = self.selected.first().copied();
+                let selected = selected.first().copied();
                 if self.linked_name {
                     FieldValue::Radio(
                         selected
@@ -225,16 +248,12 @@ impl ChoiceState {
                     selected.map_or(FieldValue::Radio(None), FieldValue::Widget)
                 }
             }
-            ChoiceKind::Checkbox if self.linked_name => {
-                FieldValue::Check(!self.selected.is_empty())
-            }
-            ChoiceKind::Checkbox => self
-                .selected
+            ChoiceKind::Checkbox if self.linked_name => FieldValue::Check(!selected.is_empty()),
+            ChoiceKind::Checkbox => selected
                 .first()
                 .copied()
                 .map_or(FieldValue::Check(false), FieldValue::Widget),
-            _ if self.custom => FieldValue::Text(text),
-            _ => FieldValue::ChoiceIndices(self.selected.iter().copied().collect()),
+            _ => FieldValue::ChoiceIndices(selected.iter().copied().collect()),
         };
         Ok(Some(value))
     }
@@ -260,7 +279,10 @@ pub(super) fn toggle_checkbox(
 
 #[cfg(test)]
 mod tests {
-    use super::{ChoiceState, FieldValue, FormField, FormFieldKind, field_flags, toggle_checkbox};
+    use super::{
+        ChoiceInput, ChoiceState, FieldValue, FormField, FormFieldKind, field_flags,
+        toggle_checkbox,
+    };
     use skaf_pdf_engine::{Edit, NewField, Session};
 
     fn field(kind: FormFieldKind) -> FormField {
@@ -334,7 +356,7 @@ mod tests {
         field.flags = field_flags::EDIT | field_flags::REQUIRED;
         field.value = vec!["custom".into()];
         let mut combo = ChoiceState::new(&field, None, false, None).unwrap();
-        assert!(combo.custom && !combo.highlighted(0));
+        assert!(combo.is_custom() && !combo.highlighted(0));
         assert_eq!(combo.value(String::new()).unwrap(), None);
         assert_eq!(combo.move_highlight(false), Some(1));
         assert_eq!(
@@ -395,7 +417,7 @@ mod tests {
                     FieldValue::Widget(4)
                 })
             );
-            radio.selected.clear();
+            radio.input = ChoiceInput::Rows(Default::default());
             assert_eq!(
                 radio.value(String::new()).unwrap(),
                 Some(FieldValue::Radio(None))
@@ -404,7 +426,7 @@ mod tests {
         field.flags = field_flags::NO_TOGGLE_TO_OFF;
         let mut required = ChoiceState::new(&field, None, false, None).unwrap();
         required.choose_radio_widget(2);
-        required.selected.clear();
+        required.input = ChoiceInput::Rows(Default::default());
         assert!(required.value(String::new()).is_err());
     }
 

@@ -117,7 +117,24 @@ pub(super) struct SizeFields {
 }
 
 impl Editor {
-    pub(super) fn finish_markup_size(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn finish_markup_size(
+        &mut self,
+        finish: PropertyFinish,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match (finish, self.commit_markup_size(w, cx)) {
+            (PropertyFinish::Enter, true) => w.focus(&self.focus, cx),
+            (PropertyFinish::Blur, false) => {
+                if let Some(size) = self.markup.size_fields() {
+                    size.sync(w, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn commit_markup_size(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(size) = self.markup.size_fields() else {
             return false;
         };
@@ -155,14 +172,8 @@ impl SizeFields {
                     return;
                 }
                 match ev {
-                    InputEvent::PressEnter { .. } if editor.finish_markup_size(w, cx) => {
-                        w.focus(&editor.focus, cx);
-                    }
-                    InputEvent::Blur if !editor.finish_markup_size(w, cx) => {
-                        if let Some(size) = editor.markup.size_fields() {
-                            size.sync(w, cx);
-                        }
-                    }
+                    InputEvent::PressEnter { .. } => editor.finish_markup_size(PropertyFinish::Enter, w, cx),
+                    InputEvent::Blur => editor.finish_markup_size(PropertyFinish::Blur, w, cx),
                     _ => (),
                 }
                 cx.notify();

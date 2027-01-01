@@ -30,7 +30,7 @@ impl Editor {
                 .filter(|(mode, _)| !compact || !overflow_tool(*mode))
                 .enumerate()
                 .map(|(i, (mode, tip))| {
-                    let on = self.tool == mode && !self.grid && !self.in_studio();
+                    let on = self.tool == mode && !self.grid() && !self.in_studio();
                     if mode == Tool::Underline {
                         return self.underline_picker(tip, on, cx);
                     }
@@ -85,7 +85,7 @@ impl Editor {
                 )
                 .panel_selected(
                     self.panel == Some(Panel::Comments)
-                        && (!self.grid || self.organizer.inspector_open),
+                        && (!self.grid() || self.organizer.inspector_open),
                 ),
             )
             .child(
@@ -98,7 +98,7 @@ impl Editor {
                 )
                 .panel_selected(
                     self.panel == Some(Panel::Tools)
-                        && (!self.grid || self.organizer.inspector_open),
+                        && (!self.grid() || self.organizer.inspector_open),
                 ),
             );
         ::ui::chrome::align_toolbar(
@@ -117,10 +117,10 @@ impl Editor {
         let c = self.colors();
         let action =
             |id, glyph, label, command| btn(id, glyph, label, command, cx).size(px(TOUCH_TARGET));
-        let inline_organizer = self.grid && !compact_organizer(width);
+        let inline_organizer = self.grid() && !compact_organizer(width);
         let (navigation_icon, navigation_label, navigation_command) = if inline_organizer {
             ("arrow-left", "Return to reader", Command::Grid)
-        } else if self.grid {
+        } else if self.grid() {
             ("layout-grid", "Page actions", Command::ToggleLeft)
         } else {
             ("panel-left", "Pages and bookmarks", Command::ToggleLeft)
@@ -132,7 +132,7 @@ impl Editor {
                 navigation_label,
                 navigation_command,
             )
-            .panel_selected(self.compact_navigation_open && !inline_organizer),
+            .panel_selected(self.compact_drawers.navigation() && !inline_organizer),
         );
         let main = row()
             .child(
@@ -156,7 +156,7 @@ impl Editor {
         let trailing = row()
             .child(
                 action("search", "search", "Find", Command::Search).panel_selected(
-                    self.compact_inspector_open && self.panel == Some(Panel::Search),
+                    self.compact_drawers.inspector() && self.panel == Some(Panel::Search),
                 ),
             )
             .child(
@@ -164,21 +164,21 @@ impl Editor {
                     "tools",
                     "Toggle inspector",
                     cx.listener(|this, _, w, cx| {
-                        if this.grid || !desktop_shell::sidebar::below_page(w) {
-                            this.compact_navigation_open = false;
-                        }
-                        this.compact_inspector_open = !this.compact_inspector_open;
-                        if this.compact_inspector_open && this.panel.is_none() {
+                        this.compact_drawers.set_inspector(
+                            !this.compact_drawers.inspector(),
+                            this.grid() || !desktop_shell::sidebar::below_page(w),
+                        );
+                        if this.compact_drawers.inspector() && this.panel.is_none() {
                             this.panel = Some(Panel::Tools);
                         }
-                        if !this.compact_inspector_open {
+                        if !this.compact_drawers.inspector() {
                             w.focus(&this.focus, cx);
                         }
                         cx.notify();
                     }),
                 )
                 .size(px(TOUCH_TARGET))
-                .panel_selected(self.compact_inspector_open && self.panel != Some(Panel::Search))
+                .panel_selected(self.compact_drawers.inspector() && self.panel != Some(Panel::Search))
                 .tip("Toggle inspector")
                 .child(icon("wrench", TOOL_ICON_SIZE)),
             );

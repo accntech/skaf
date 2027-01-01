@@ -69,7 +69,7 @@ impl Editor {
             && viewport.height < px(500.)
             && d.body
                 .print()
-                .is_some_and(|s| s.show_preview && !s.submitting)
+                .is_some_and(|s| s.show_preview && !s.submitting())
         {
             print::PreviewLayout::Inset
         } else if short && compact && width >= 490. {
@@ -175,7 +175,7 @@ impl Editor {
                     )
                 })
         };
-        let mut validation = d.error.clone().map(|e| {
+        let mut validation = d.error.as_ref().or_else(|| d.qr.error()).cloned().map(|e| {
             let message = div()
                 .id("dialog-validation")
                 .max_h(px(95.))
@@ -316,7 +316,7 @@ impl Editor {
                             .gap(px(6.))
                             .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(label))
                             .child(
-                                ::ui::field(field, d.error.is_some(), |input| {
+                                ::ui::field(field, d.error.is_some() || d.qr.error().is_some(), |input| {
                                     ::ui::input_height(input.aria_label(label).mask_toggle(), px(32.))
                                 })
                                 .m(px(-::ui::FIELD_GUTTER)),
@@ -374,7 +374,7 @@ impl Editor {
                         .text_color(c.muted)
                         .child(icon("x", 15.));
                     return s.child(
-                        ::ui::field(i, d.error.is_some(), |input| {
+                        ::ui::field(i, d.error.is_some() || d.qr.error().is_some(), |input| {
                             input
                                 .aria_label("Search documents")
                                 .text_size(::ui::SEARCH_TEXT_SIZE)
@@ -393,14 +393,14 @@ impl Editor {
                         "Starting number"
                     };
                     ::ui::NumberControl::new(i, label, "")
-                        .invalid(d.error.is_some())
+                        .invalid(d.error.is_some() || d.qr.error().is_some())
                         .height(px(if compact { 44. } else { 32. }))
                         .range(1., max as f64, 1.)
                         .fallback(1.)
                         .digits_only()
                         .build()
                 } else {
-                    ::ui::field(i, d.error.is_some(), |input| {
+                    ::ui::field(i, d.error.is_some() || d.qr.error().is_some(), |input| {
                         input
                             .when(matches!(d.form, Form::Commands), |input| {
                                 input.text_size(::ui::SEARCH_TEXT_SIZE)
@@ -464,8 +464,8 @@ impl Editor {
                 )
             })
             .when(d.form.has_qr_preview(), |s| {
-                enabled = d.qr.is_some();
-                s.child(self.qr_preview(d.qr.as_ref(), d.word_qr.is_some()))
+                enabled = d.qr.preview().is_some();
+                s.child(self.qr_preview(d.qr.preview(), d.word_qr.is_some()))
             })
             .when_some(suggestion, |s, (index, kind)| {
                 s.children(validation.take())
@@ -544,7 +544,7 @@ impl Editor {
                                 };
                                 let checked = match cmd {
                                     Command::ToggleContinuous => self.view_continuous(),
-                                    Command::ToggleFocusMode => self.focus_mode.is_some(),
+                                    Command::ToggleFocusMode => self.focus_mode().is_some(),
                                     _ => false,
                                 };
                                 ::ui::control(("run", i), title, c)
@@ -670,7 +670,7 @@ impl Editor {
                         };
                         s.child(
                             footer_button("cancel", cancel.into(), Command::Dismiss)
-                                .enabled(!d.body.print().is_some_and(|s| s.submitting))
+                                .enabled(!d.body.print().is_some_and(|s| s.submitting()))
                                 .outline(),
                         )
                     })

@@ -3,6 +3,12 @@ use anyhow::bail;
 use skaf_pdf_engine::{a11y, ocr, pdfa};
 use std::fmt::Write as _;
 
+enum RecognitionOutcome {
+    Skipped(String),
+    NoNewWords,
+    Added(usize),
+}
+
 impl Editor {
     pub(super) fn choose_signing_identity(
         &self,
@@ -215,7 +221,7 @@ impl Editor {
             "This PDF does not permit editing."
         );
         ensure!(
-            self.recognizing.is_none(),
+            self.page_recognition.is_idle(),
             "Text recognition is already running."
         );
         let id = doc.id;
@@ -226,36 +232,31 @@ impl Editor {
             .session
             .ocr_job(id, &[page], ocr::OcrSettings::default())
             .context("The PDF page is unavailable.")?;
-        let guard = job.guard.clone();
+        let target = Rc::new(RecognitionTarget {
+            document: id,
+            guard: job.guard.clone(),
+        });
+        let expected = Rc::clone(&target);
         let worker = cx.background_spawn(async move {
             let recognizers = ocr::recognizers(&job.settings).map_err(anyhow::Error::msg)?;
             let result = job.run(&recognizers, |_, _| true);
             Ok::<_, anyhow::Error>(result)
         });
-        let job = cx.spawn_in(window, async move |editor, cx| {
+        let task = cx.spawn_in(window, async move |editor, cx| {
             let result = worker.await;
             let _ = cx.update(|window, cx| {
                 editor.update(cx, |editor, cx| {
-                    editor.recognizing = None;
-                    let outcome = result.and_then(|result| {
-                        ensure!(
-                            editor.pdf_active() == Some(id),
-                            "Return to the original PDF and run text recognition again."
-                        );
-                        if let Some(reason) = result.iter().find_map(|page| page.skipped.as_deref())
-                        {
-                            editor.message(reason.to_owned(), cx);
-                            return Ok(());
+                    if !editor.page_recognition.finish(&expected) {
+                        return;
+                    }
+                    let outcome =
+                        result.and_then(|pages| editor.apply_page_recognition(&expected, pages));
+                    match outcome {
+                        Ok(RecognitionOutcome::Skipped(reason)) => editor.message(reason, cx),
+                        Ok(RecognitionOutcome::NoNewWords) => {
+                            editor.message("No new words found.", cx)
                         }
-                        let added = editor
-                            .workspace
-                            .primary
-                            .session
-                            .apply_ocr_checked(id, &result, &guard)
-                            .map_err(anyhow::Error::msg)?;
-                        if added == 0 {
-                            editor.message("No new words found.", cx);
-                        } else {
+                        Ok(RecognitionOutcome::Added(added)) => {
                             editor.changed(editor.page(), cx);
                             editor.message(
                                 format!(
@@ -264,18 +265,43 @@ impl Editor {
                                 cx,
                             );
                         }
-                        Ok(())
-                    });
-                    if let Err(error) = outcome {
-                        editor.error(error, window, cx);
+                        Err(error) => editor.error(error, window, cx),
                     }
                     cx.notify();
                 })
             });
         });
-        self.recognizing = Some(job);
+        self.page_recognition = PageRecognition::Recognizing {
+            target,
+            _task: task,
+        };
         self.message("Recognizing text on this page…", cx);
         Ok(())
+    }
+
+    fn apply_page_recognition(
+        &mut self,
+        target: &RecognitionTarget,
+        pages: Vec<ocr::OcrPage>,
+    ) -> Result<RecognitionOutcome> {
+        ensure!(
+            self.pdf_active() == Some(target.document),
+            "Return to the original PDF and run text recognition again."
+        );
+        if let Some(reason) = pages.iter().find_map(|page| page.skipped.as_ref()) {
+            return Ok(RecognitionOutcome::Skipped(reason.clone()));
+        }
+        let added = self
+            .workspace
+            .primary
+            .session
+            .apply_ocr_checked(target.document, &pages, &target.guard)
+            .map_err(anyhow::Error::msg)?;
+        Ok(if added == 0 {
+            RecognitionOutcome::NoNewWords
+        } else {
+            RecognitionOutcome::Added(added)
+        })
     }
 
     pub(super) fn mark_selected_redaction(&mut self, cx: &mut Context<Self>) -> Result<()> {
@@ -401,4 +427,34 @@ fn report_name(name: &str, suffix: &str, extension: &str) -> String {
         .and_then(|name| name.to_str())
         .unwrap_or("Document");
     format!("{stem} {suffix}.{extension}")
+}
+
+#[cfg(test)]
+mod recognition_tests {
+    use super::{PageRecognition, RecognitionTarget};
+    use gpui::Task;
+    use std::rc::Rc;
+
+    #[test]
+    fn page_recognition_accepts_only_the_active_completion() {
+        let mut session = crate::document::session();
+        let bytes = session.create_blank(300., 400., 1).unwrap();
+        let document = session.open_new("recognition.pdf", bytes).unwrap();
+        let guard = session.ocr_guard(document).unwrap();
+        let previous = Rc::new(RecognitionTarget {
+            document,
+            guard: guard.clone(),
+        });
+        let active = Rc::new(RecognitionTarget { document, guard });
+        let mut phase = PageRecognition::Recognizing {
+            target: Rc::clone(&active),
+            _task: Task::ready(()),
+        };
+
+        assert!(!phase.finish(&previous));
+        assert!(!phase.is_idle());
+        assert!(phase.finish(&active));
+        assert!(phase.is_idle());
+        assert!(!phase.finish(&active));
+    }
 }

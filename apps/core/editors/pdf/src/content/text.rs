@@ -1,6 +1,7 @@
 //! Direct editing uses GPUI's native text services for IME, clipboard and edit history.
 //! Glyph hit testing, the insertion point, selection and handles live in PDF page space.
 use super::*;
+use plan::FrameSource;
 use handles::{BoxFrame, Control, bounds_of, normalize, unit};
 use skaf_pdf_engine::{ParagraphSource, PreparedParagraph, TextFrame};
 
@@ -8,6 +9,8 @@ mod deletion;
 mod history;
 mod hit;
 mod overlay;
+mod preview;
+use preview::{DraftPreview, ParagraphResult};
 mod redraw;
 mod transform;
 use hit::{CellBox, caret, cell_map, fit_rows, hit, word};
@@ -21,25 +24,16 @@ pub(super) struct TextDraft {
     pub(super) style: BlockStyle,
     pub(super) preview: DraftPreview,
     pub(super) show_validation: bool,
-    pub(super) edit: Option<Edit>,
     pub(super) reflow: bool,
-    pub(super) moved: Vec<usize>,
     pub(super) imports: Vec<(String, Arc<Vec<u8>>)>,
     pub(super) inspector: typography::Inspector,
-    pub(super) apply_when_ready: Option<TextApply>,
-    pub(super) after: Option<PageAfterEdit>,
-    prepared: Option<PreparedParagraph>,
     format_history: Option<FormatHistory>,
-    pub(super) format_pending: bool,
-    rendering: Option<u64>,
+    pub(super) format: FormatIntent,
+    render: ParagraphWork,
     backdrop: Option<Arc<RenderImage>>,
-    painted_area: BoxFrame,
-    painted_text: Option<PaintedText>,
-    painted_reflowed: bool,
     pub(super) original: BoxFrame,
     pub(super) area: BoxFrame,
-    framed: bool,
-    saved_frame: bool,
+    frame: FrameSource,
     hover: Option<Control>,
     previous: String,
     glyphs: Vec<CellBox>,
@@ -47,9 +41,24 @@ pub(super) struct TextDraft {
     _subscriptions: Vec<Subscription>,
 }
 
-pub(super) enum TextApply {
-    Apply(bool),
-    ClickPage(Point2, MouseDownEvent),
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FormatIntent {
+    KeepDraft,
+    ApplyAfterPreview,
+}
+
+enum ParagraphWork {
+    Idle,
+    Rendering { ticket: u64 },
+}
+
+impl ParagraphWork {
+    fn ticket(&self) -> Option<u64> {
+        match self {
+            Self::Idle => None,
+            Self::Rendering { ticket } => Some(*ticket),
+        }
+    }
 }
 
 pub(super) struct PageAfterEdit {
@@ -70,14 +79,14 @@ struct FormatState {
     text: String,
     style: BlockStyle,
     area: BoxFrame,
-    framed: bool,
+    frame: FrameSource,
     index: Option<usize>,
     bounds: Rect,
     glyphs: Vec<CellBox>,
 }
 
-struct PaintedText {
-    value: String,
+struct PaintedText<Text> {
+    value: Text,
     area: BoxFrame,
 }
 
@@ -98,7 +107,7 @@ enum TextDrag {
         control: Control,
         from: Point2,
         start: BoxFrame,
-        framed: bool,
+        frame: FrameSource,
         width: Option<f64>,
     },
     Start(Point2),
@@ -138,7 +147,7 @@ impl TextDraft {
         if let Some(history) = &self.format_history {
             let state = &history.applied;
             if state.index.is_some() || !history.undo.is_empty() {
-                return (self.framed && self.area != state.area)
+                return (self.frame != FrameSource::Automatic && self.area != state.area)
                     || self.style != state.style
                     || self.input.read(cx).value().as_str() != state.text;
             }
@@ -146,7 +155,7 @@ impl TextDraft {
         if self.index.is_none() {
             return !self.input.read(cx).value().trim().is_empty();
         }
-        (self.framed && self.area != self.original)
+        (self.frame != FrameSource::Automatic && self.area != self.original)
             || self.style != BlockStyle::default()
             || self.input.read(cx).value().as_str() != self.source.editor_text
     }
@@ -168,19 +177,14 @@ impl TextDraft {
         if let Some(history) = &self.format_history {
             let state = &history.applied;
             self.area = state.area;
-            self.framed = state.framed;
+            self.frame = state.frame;
             self.style = state.style.clone();
             self.previous = state.text.clone();
             self.glyphs = state.glyphs.clone();
-            self.painted_area = state.area;
-            self.painted_text = state.index.map(|_| PaintedText {
-                value: state.text.clone(),
-                area: state.area,
-            });
-            self.painted_reflowed = false;
-            self.preview = DraftPreview::default();
+            self.preview =
+                DraftPreview::original(state.area, state.index.map(|_| state.text.clone()));
             self.show_validation = false;
-            self.format_pending = false;
+            self.format = FormatIntent::KeepDraft;
             if self.input.read(cx).value().as_str() != state.text {
                 self.input
                     .update(cx, |input, cx| input.set_value(state.text.clone(), w, cx));
@@ -208,7 +212,7 @@ impl TextDraft {
         }
         let input = self.input.read(cx);
         deletion::plan(
-            self.painted_text.as_ref()?,
+            &self.preview.painted_text()?,
             &input.value(),
             input.cursor(),
             &self.glyphs,
@@ -220,10 +224,11 @@ impl TextDraft {
 
     fn visible_area(&self) -> BoxFrame {
         // While a rotation renders, keep the outline on the angle of the visible glyphs.
-        if normalize(self.area.angle - self.painted_area.angle).abs() > 1e-5
-            && (self.committed_target().is_some() || self.preview.image.is_some())
+        let painted_area = self.preview.area();
+        if normalize(self.area.angle - painted_area.angle).abs() > 1e-5
+            && (self.committed_target().is_some() || self.preview.image().is_some())
         {
-            self.painted_area
+            painted_area
         } else {
             self.area
         }
@@ -255,7 +260,12 @@ impl Editor {
     }
 
     pub(super) fn text_overlaps(&self, draft: &TextDraft) -> bool {
-        let Some(bounds) = draft.preview.bounds.filter(|_| draft.preview.ready()) else {
+        let Some(bounds) = draft
+            .preview
+            .result()
+            .and_then(|result| result.bounds)
+            .filter(|_| draft.preview.ready())
+        else {
             return false;
         };
         let previous = draft
@@ -275,7 +285,7 @@ impl Editor {
             .or_else(|| self.inventory().map(|items| items.blocks.as_slice()));
         blocks.is_some_and(|blocks| {
             blocks.iter().enumerate().any(|(i, block)| {
-                Some(i) != draft.index && !draft.moved.contains(&i) && hits(block.rect)
+                Some(i) != draft.index && !draft.preview.moved().contains(&i) && hits(block.rect)
             })
         }) || self.doc().is_some_and(|doc| {
             doc.form
@@ -361,40 +371,28 @@ impl Editor {
         if saved.is_some() {
             original = fit_rows(original, &glyphs);
         }
-        let painted_text = index.map(|_| PaintedText {
-            value: previous.clone(),
-            area: original,
-        });
+        let preview = DraftPreview::original(original, index.map(|_| previous.clone()));
         let inspector = typography::inspector(&input, &source, w, cx);
         let draft = TextDraft {
             index,
             source,
             input,
             style: BlockStyle::default(),
-            preview: DraftPreview::default(),
+            preview,
             show_validation: false,
             original,
             area: original,
-            framed: saved.is_some(),
-            saved_frame: saved.is_some(),
+            frame: if saved.is_some() { FrameSource::Saved } else { FrameSource::Automatic },
             hover: None,
             reflow: true,
-            moved: vec![],
-            edit: None,
             imports: vec![],
             glyphs,
             drag: None,
             previous,
-            apply_when_ready: None,
-            after: None,
-            prepared: None,
             format_history: None,
-            format_pending: false,
-            rendering: None,
+            format: FormatIntent::KeepDraft,
+            render: ParagraphWork::Idle,
             backdrop: None,
-            painted_area: original,
-            painted_text,
-            painted_reflowed: false,
             inspector,
             _subscriptions: vec![observer, selection],
         };
@@ -403,7 +401,8 @@ impl Editor {
         } else {
             draft.focus(w, cx);
         }
-        self.content.draft = Some(Draft::Text(Box::new(draft)));
+        self.content
+            .replace_draft(Some(Draft::Text(Box::new(draft))));
         self.prepare_text_backdrop(info, w, cx);
         cx.notify();
     }

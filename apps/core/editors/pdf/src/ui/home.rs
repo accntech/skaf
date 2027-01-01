@@ -80,7 +80,7 @@ impl Editor {
         col().gap(px(4.)).child(recent_heading.mb(px(4.))).children(
             self.prefs.recent.iter().enumerate().map(|(i, p)| {
                 let name = SharedString::from(document::name(p));
-                let missing = self.files.missing_recents.contains(p);
+                let missing = self.files.recents.missing().contains(p);
                 let muted = if missing {
                     c.muted.opacity(0.6)
                 } else {

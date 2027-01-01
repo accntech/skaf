@@ -29,13 +29,26 @@ pub(super) struct Review {
 struct Excerpts {
     id: DocId,
     revision: u64,
-    cancel: Arc<AtomicBool>,
+    phase: ExcerptPhase,
     by_annotation: HashMap<Key, String>,
 }
 
-impl Drop for Excerpts {
+enum ExcerptPhase {
+    Loading(ExcerptJob),
+    Ready,
+}
+
+struct ExcerptJob(Arc<AtomicBool>);
+
+impl Drop for ExcerptJob {
     fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Relaxed);
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Excerpts {
+    fn loading(&self, token: &Arc<AtomicBool>) -> bool {
+        matches!(&self.phase, ExcerptPhase::Loading(job) if Arc::ptr_eq(&job.0, token))
     }
 }
 
@@ -199,7 +212,7 @@ impl Editor {
     pub(super) fn selection_toolbar(&self, page: usize, cx: &Context<Self>) -> Option<AnyElement> {
         if page != self.page()
             || self.tool != Tool::Select
-            || self.grid
+            || self.grid()
             || self.dialog.is_some()
             || self.comment.is_some()
             || self.gesture.is_some()
@@ -304,7 +317,7 @@ impl Editor {
             return Ok(());
         }
         let (page, index) = change.key;
-        let select = page == self.page() && !self.grid && is_comment;
+        let select = page == self.page() && !self.grid() && is_comment;
         self.workspace.primary.session.apply(change.doc, edit)?;
         // The flag changes interaction only. Keep the raster, zoom and current page.
         if select {
@@ -383,7 +396,11 @@ impl Editor {
         self.review.excerpts = Some(Excerpts {
             id,
             revision,
-            cancel: cancel.clone(),
+            phase: if pages.is_empty() {
+                ExcerptPhase::Ready
+            } else {
+                ExcerptPhase::Loading(ExcerptJob(cancel.clone()))
+            },
             by_annotation: HashMap::new(),
         });
         if pages.is_empty() {
@@ -425,7 +442,7 @@ impl Editor {
                         .review
                         .excerpts
                         .as_mut()
-                        .filter(|cache| Arc::ptr_eq(&cache.cancel, &cancel))
+                        .filter(|cache| cache.loading(&cancel))
                     else {
                         return false;
                     };
@@ -434,9 +451,16 @@ impl Editor {
                     true
                 });
                 if !matches!(accepted, Ok(true)) {
-                    break;
+                    return;
                 }
             }
+            let _ = editor.update(cx, |editor, _| {
+                if let Some(cache) = &mut editor.review.excerpts
+                    && cache.loading(&cancel)
+                {
+                    cache.phase = ExcerptPhase::Ready;
+                }
+            });
         })
         .detach();
     }

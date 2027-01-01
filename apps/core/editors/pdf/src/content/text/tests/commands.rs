@@ -26,7 +26,7 @@ fn toolbar_switches_after_applying_text(cx: &mut TestAppContext) {
         };
         assert!(e.text_input_focused(w, cx));
         assert_eq!(draft.input.read(cx).value().as_str(), "abc");
-        assert!(e.notices.toast.is_none());
+        assert!(e.notices.toast().is_none());
     });
     let pan_tool = view.debug_bounds("Pan  H").unwrap().center();
     view.simulate_click(pan_tool, Modifiers::default());
@@ -46,7 +46,7 @@ fn toolbar_switches_after_applying_text(cx: &mut TestAppContext) {
             let Some(Draft::Text(draft)) = e.content.draft.as_ref() else {
                 panic!("Missing second text draft");
             };
-            assert!(draft.preview.checking);
+            assert!(draft.preview.checking());
             e.dispatch(Command::Mode(Tool::Highlight), w, cx);
             e.dispatch(Command::Mode(Tool::Select), w, cx);
             assert_eq!(e.tool, Tool::Text);
@@ -128,7 +128,7 @@ fn document_controls_apply_text_before_acting(cx: &mut TestAppContext) {
         view.run_until_parked();
         view.update(|_, cx| {
             let editor = editor.read(cx);
-            assert!(editor.content.pending_command.is_none());
+            assert!(editor.content.continuation.command().is_none());
             assert!(
                 editor
                     .doc()
@@ -215,7 +215,7 @@ fn document_controls_apply_text_before_acting(cx: &mut TestAppContext) {
             assert!(e.dialog.is_none() && e.content.effects.is_empty());
             assert_eq!(e.doc().unwrap().undo_depth(), depth);
             assert!(
-                matches!(e.content.pending_command.as_ref().map(|pending| &pending.command),
+                matches!(e.content.continuation.command().map(|pending| &pending.command),
             Some(Command::Close(target)) if *target == id)
             );
         })
@@ -269,7 +269,7 @@ fn a_pending_text_edit_and_delayed_save_stay_with_the_original_tab(cx: &mut Test
             e.dispatch(Command::Switch(other), w, cx);
             assert_eq!(e.pdf_active(), Some(origin));
             assert!(
-                matches!(e.content.pending_command.as_ref().map(|p| &p.command),
+                matches!(e.content.continuation.command().map(|p| &p.command),
             Some(Command::Switch(id)) if *id == other)
             );
         })
@@ -278,7 +278,7 @@ fn a_pending_text_edit_and_delayed_save_stay_with_the_original_tab(cx: &mut Test
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
             assert_eq!(e.pdf_active(), Some(other));
-            assert!(e.content.pending_command.is_none());
+            assert!(e.content.continuation.command().is_none());
             assert!(e.doc().unwrap().text_blocks(0).is_empty());
             e.dispatch(Command::Switch(origin), w, cx);
             assert_eq!(e.doc().unwrap().text_blocks(0)[0].text, "a");
@@ -332,7 +332,7 @@ fn deferred_commands_ignore_another_document_or_page(cx: &mut TestAppContext) {
             // we can deliver them to the receiver after changing the target.
             let held = [false, true].map(|other_doc| {
                 e.dispatch(Command::TogglePanel(Panel::Comments), w, cx);
-                let pending = e.content.pending_command.take().unwrap();
+                let pending = e.content.continuation.take_command().unwrap();
                 assert_eq!(pending.document.0, origin);
                 assert_eq!(pending.page, 0);
                 (other_doc, pending)
@@ -377,14 +377,14 @@ fn deferred_commands_ignore_another_document_or_page(cx: &mut TestAppContext) {
                 pending.resume(e, w, cx);
                 assert_eq!(state(e), before);
                 assert!(isolated_focus.is_focused(w));
-                assert!(e.content.effects.is_empty() && e.content.pending_command.is_none());
+                assert!(e.content.effects.is_empty() && e.content.continuation.command().is_none());
             }
         });
     });
     view.run_until_parked();
     view.update(|_, cx| {
         let e = editor.read(cx);
-        assert!(e.content.effects.is_empty() && e.content.pending_command.is_none());
+        assert!(e.content.effects.is_empty() && e.content.continuation.command().is_none());
         assert_ne!(e.panel, Some(Panel::Comments));
         assert_eq!(e.doc().unwrap().undo_depth(), 0);
     });

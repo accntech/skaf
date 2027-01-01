@@ -1,7 +1,7 @@
 use super::{FontChoice, color_number, hex_color, set_typeface};
 use skaf_pdf_engine::{BlockStyle, FontFamily};
 
-use super::{Draft, FormatChange};
+use super::{Draft, FormatChange, InspectorPanel, InstalledCatalog, PageCatalog};
 use crate::{Command, Editor, Preferences, Root, Tool};
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, point, px, size};
 use skaf_pdf_engine::{AddedText, Edit};
@@ -121,17 +121,17 @@ fn panel_waits_for_both_format_edits(cx: &mut TestAppContext) {
             let before = (e.id().unwrap(), e.doc().unwrap().undo_depth());
             e.change_format(FormatChange::Underline, Some(0..5), w, cx);
             e.change_format(FormatChange::Color([0.8,0.,0.]), Some(0..5), w, cx);
-            assert!(matches!(&e.content.draft, Some(Draft::Text(d)) if d.preview.checking && d.inspector.pending.len() == 1));
+            assert!(matches!(&e.content.draft, Some(Draft::Text(d)) if d.preview.checking() && d.inspector.pending.len() == 1));
             e.dispatch(Command::TogglePanel(Panel::Comments),w,cx);
-            assert!(e.content.pending_command.is_some() && e.content.effects.is_empty());
+            assert!(e.content.continuation.command().is_some() && e.content.effects.is_empty());
             before
         });
         let seen = intermediate.clone();
         cx.observe(&editor,move |editor,cx| {
             let e = editor.read(cx);
             if e.doc().unwrap().undo_depth() == before.1 + 1
-                && matches!(&e.content.draft, Some(Draft::Text(d)) if d.preview.checking && d.inspector.pending.is_empty()) {
-                assert!(matches!(e.content.pending_command.as_ref().map(|p| &p.command), Some(Command::TogglePanel(Panel::Comments))));
+                && matches!(&e.content.draft, Some(Draft::Text(d)) if d.preview.checking() && d.inspector.pending.is_empty()) {
+                assert!(matches!(e.content.continuation.command().map(|p| &p.command), Some(Command::TogglePanel(Panel::Comments))));
                 assert!(e.content.effects.is_empty());
                 assert_ne!(e.panel,Some(Panel::Comments));
                 seen.set(true);
@@ -147,7 +147,7 @@ fn panel_waits_for_both_format_edits(cx: &mut TestAppContext) {
         assert_eq!(e.page(),0);
         assert_eq!(e.panel,Some(Panel::Comments));
         assert_eq!(e.doc().unwrap().undo_depth(),depth+2);
-        assert!(e.content.pending_command.is_none());
+        assert!(e.content.continuation.command().is_none());
         assert!(matches!(e.content.effects.as_slice(),
             [(Command::TogglePanel(Panel::Comments), target, 0, at)] if *target == id && *at == depth + 2));
     });
@@ -263,7 +263,7 @@ fn font_picker_overlays_the_inspector_and_preserves_shortcuts(cx: &mut TestAppCo
         let Some(Draft::Text(draft)) = editor.read(cx).content.draft.as_ref() else {
             panic!("Escape canceled the text draft");
         };
-        assert!(!draft.inspector.picker_open);
+        assert!(draft.inspector.open_panel != InspectorPanel::FontPicker);
     });
 
     view.simulate_click(trigger.center(), Default::default());
@@ -276,8 +276,20 @@ fn font_picker_overlays_the_inspector_and_preserves_shortcuts(cx: &mut TestAppCo
     view.update(|w, cx| w.draw(cx).clear(cx));
     assert!(view.debug_bounds("font-catalog").is_none());
 
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            e.toggle_text_colors(w, cx);
+            assert!(matches!(&e.content.draft, Some(Draft::Text(d)) if d.inspector.open_panel == InspectorPanel::Colors));
+        });
+        w.draw(cx).clear(cx);
+    });
+    let trigger = view.debug_bounds("content-font").unwrap();
     view.simulate_click(trigger.center(), Default::default());
-    view.update(|w, cx| w.draw(cx).clear(cx));
+    view.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        let e = editor.read(cx);
+        assert!(matches!(&e.content.draft, Some(Draft::Text(d)) if d.inspector.open_panel == InspectorPanel::FontPicker));
+    });
     assert!(view.debug_bounds("font-standard-0").is_none());
     let times = view.debug_bounds("font-standard-1").expect("Times option");
     view.simulate_click(times.center(), Default::default());
@@ -307,11 +319,11 @@ fn filtered_font_preserves_focus_selection_and_one_undo(cx: &mut TestAppContext)
     let (editor, mut view) = formatting_view(cx, false);
     let depth = view.update(|_, cx| {
         editor.update(cx, |e, cx| {
-            e.content.fonts = Some(vec![]);
+            e.content.fonts = InstalledCatalog::Ready(vec![]);
             let Some(Draft::Text(draft)) = e.content.draft.as_mut() else {
                 panic!()
             };
-            draft.inspector.page_fonts = Some(vec![]);
+            draft.inspector.page_catalog = PageCatalog::Ready(vec![]);
             draft.input.update(cx, |input, cx| {
                 input.set_selected_range_with_direction(0..5, false, cx)
             });
@@ -331,7 +343,7 @@ fn filtered_font_preserves_focus_selection_and_one_undo(cx: &mut TestAppContext)
         let Some(Draft::Text(draft)) = e.content.draft.as_ref() else {
             panic!()
         };
-        assert!(!draft.inspector.picker_open);
+        assert!(draft.inspector.open_panel != InspectorPanel::FontPicker);
         assert!(draft.input.read(cx).focus_handle(cx).is_focused(w));
         assert_eq!(draft.input.read(cx).selected_range(), 0..5);
         assert_eq!(draft.style.ranges[0].family.unwrap().0, FontFamily::Times);
@@ -362,7 +374,7 @@ fn late_page_fonts_cannot_replace_the_current_draft_catalog(cx: &mut TestAppCont
             let Some(Draft::Text(old)) = e.content.draft.as_mut() else {
                 panic!()
             };
-            old.inspector.scanning_page = true;
+            old.inspector.page_catalog = PageCatalog::Scanning(Vec::new());
             let previous = old.input.entity_id();
             let block = old.source.clone();
             let page = e.doc().unwrap().info.pages[0].clone();
@@ -374,7 +386,7 @@ fn late_page_fonts_cannot_replace_the_current_draft_catalog(cx: &mut TestAppCont
             };
             let id = current.input.entity_id();
             assert_ne!(id, previous);
-            current.inspector.scanning_page = true;
+            current.inspector.page_catalog = PageCatalog::Scanning(Vec::new());
             let style = current.style.clone();
             let text = current.input.read(cx).value().to_string();
             let selection = current.input.read(cx).selected_range();
@@ -383,7 +395,7 @@ fn late_page_fonts_cannot_replace_the_current_draft_catalog(cx: &mut TestAppCont
             let Some(Draft::Text(current)) = e.content.draft.as_ref() else {
                 panic!()
             };
-            assert!(current.inspector.scanning_page && current.inspector.page_fonts.is_none());
+            assert!(current.inspector.page_catalog.scanning() && current.inspector.page_catalog.fonts().is_empty());
             let fresh = vec![("F2".into(), "Current".into())];
             e.receive_page_fonts(id, fresh.clone(), cx);
             e.receive_page_fonts(previous, stale(), cx);
@@ -391,8 +403,8 @@ fn late_page_fonts_cannot_replace_the_current_draft_catalog(cx: &mut TestAppCont
                 panic!()
             };
             assert_eq!(current.input.entity_id(), id);
-            assert!(!current.inspector.scanning_page);
-            assert_eq!(current.inspector.page_fonts.as_ref(), Some(&fresh));
+            assert!(!current.inspector.page_catalog.scanning());
+            assert_eq!(current.inspector.page_catalog.fonts(), fresh.as_slice());
             assert_eq!(current.style, style);
             assert_eq!(current.input.read(cx).value().as_str(), text);
             assert_eq!(current.input.read(cx).selected_range(), selection);
@@ -464,9 +476,9 @@ fn overlapping_formatting_waits_for_explicit_apply(cx: &mut TestAppContext) {
             panic!("Blocked draft vanished")
         };
         assert_eq!(e.tool, Tool::EditText);
-        assert!(e.notices.toast.is_none());
+        assert!(e.notices.toast().is_none());
         assert_eq!(e.doc().unwrap().undo_depth(), depth);
-        assert!(e.text_overlaps(draft), "{:?}", draft.preview.error);
+        assert!(e.text_overlaps(draft), "{:?}", draft.preview.error());
     });
     assert!(view.debug_bounds("apply-content-draft").is_none());
     let apply = view
@@ -494,11 +506,11 @@ fn save_resumes_after_confirming_overlapping_text(cx: &mut TestAppContext) {
         editor.update(cx, |e, cx| {
             let id = e.id().unwrap();
             document::save(&mut e.workspace.primary.session, id, &path).unwrap();
-            assert!(!e.compact_inspector_open);
+            assert!(!e.compact_drawers.inspector());
             e.change_format(FormatChange::Size(42.), None, w, cx);
             e.dispatch(Command::Save(false), w, cx);
             assert!(e.dialog.is_none());
-            assert!(e.content.pending_command.is_some());
+            assert!(e.content.continuation.command().is_some());
             std::fs::read(&path).unwrap()
         })
     });
@@ -603,4 +615,21 @@ fn an_original_font_selection_can_carve_out_a_global_override() {
     assert_eq!(color_number(hex_color("#369").unwrap()), 0x336699);
     assert_eq!(color_number(hex_color(" 14AE52 ").unwrap()), 0x14ae52);
     assert_eq!(hex_color("#FFFF"), None);
+}
+
+#[test]
+fn installed_font_discovery_runs_once_and_accepts_only_the_active_scan() {
+    let mut catalog = InstalledCatalog::default();
+    let request = catalog.begin().unwrap();
+    assert!(catalog.begin().is_none());
+    assert!(catalog.fonts().is_none());
+
+    let mut replacement = InstalledCatalog::default();
+    let active = replacement.begin().unwrap();
+    assert!(!replacement.finish(&request, Vec::new()));
+    assert!(replacement.fonts().is_none());
+    assert!(replacement.finish(&active, Vec::new()));
+    assert_eq!(replacement.fonts().unwrap().len(), 0);
+    assert!(!replacement.finish(&active, Vec::new()));
+    assert!(replacement.begin().is_none());
 }

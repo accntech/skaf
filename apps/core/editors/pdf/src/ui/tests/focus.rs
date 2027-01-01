@@ -218,7 +218,7 @@ fn escape_from_focus_mode_returns_to_a_normal_window(cx: &mut TestAppContext) {
 
     view.simulate_keystrokes("escape");
     view.update(|w, cx| {
-        assert!(editor.read(cx).focus_mode.is_none());
+        assert!(editor.read(cx).focus_mode().is_none());
         assert!(!w.is_fullscreen());
     });
 }

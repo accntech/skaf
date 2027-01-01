@@ -14,13 +14,13 @@ impl Editor {
             .overflow_y_scroll()
             .gap(px(12.))
             .mt(px(8.));
-        if form.kind == OutputKind::StaticCopy {
+        if form.kind() == OutputKind::StaticCopy {
             fields = fields.child(output_note(
                 "Drawn signatures, comments and form entries become part of the page. The original stays editable.",
                 colors,
             ));
         }
-        if let Some(range) = &form.range {
+        if let OutputRoute::Extract(range) = &form.route {
             let range = col()
                 .gap(px(4.))
                 .child(output_input("Pages or ranges", range, colors))
@@ -34,7 +34,7 @@ impl Editor {
             col()
                 .gap(px(4.))
                 .child(output_input(form.name_label(), &form.name, colors));
-        if let Some(split) = &form.split {
+        if let OutputRoute::Split { plan: split, .. } = &form.route {
             let tokens = if split.uses_bookmarks() {
                 "Use {name} for the source name, {bookmark} for the bookmark or {part}, {first} and {last} for numbers."
             } else {
@@ -49,14 +49,14 @@ impl Editor {
         let destination = col()
             .gap(px(6.))
             .child(self.destination_controls(form, state.folder.as_deref(), cx))
-            .when(form.kind == OutputKind::Split, |s| {
+            .when(form.kind() == OutputKind::Split, |s| {
                 s.child(output_note(
                     "Existing files are protected from overwrite.",
                     colors,
                 ))
             })
             .when(
-                form.encrypted && matches!(form.kind, OutputKind::Split | OutputKind::Extract),
+                form.encrypted && matches!(form.kind(), OutputKind::Split | OutputKind::Extract),
                 |s| {
                     s.child(output_note(
                         "These output files open without the source PDF’s password.",
@@ -65,7 +65,7 @@ impl Editor {
                 },
             );
         fields = fields.child(output_section("Destination folder", destination));
-        if state.busy {
+        if state.busy() {
             fields = fields.child(output_note("Preparing output…", colors));
         }
         match form.plan(cx, false) {
@@ -73,11 +73,8 @@ impl Editor {
                 let count = plan.files.len();
                 let summarize = if count == 0 {
                     "File ranges will be calculated from the size limit when splitting.".into()
-                } else if form
-                    .split
-                    .as_ref()
-                    .is_some_and(|split| !split.sources.is_empty())
-                {
+                } else if matches!(&form.route, OutputRoute::Split { plan, .. } if !plan.sources.is_empty()) {
+
                     format!("{count} files from the open PDF")
                 } else if count == 1 {
                     "1 output file".into()
@@ -125,7 +122,7 @@ impl Editor {
                 }
             }
         }
-        if form.kind == OutputKind::Extract {
+        if form.kind() == OutputKind::Extract {
             let extract = form.clone();
             fields = fields.child(output_button(
                 "output-as-extracted-tab",

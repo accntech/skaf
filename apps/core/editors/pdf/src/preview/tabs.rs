@@ -30,13 +30,13 @@ impl TabPreviews {
         let Some((request, raster)) = &preview.page else {
             return;
         };
-        if request.page != page || raster.stale {
+        if request.page != page || !raster.is_current() {
             return;
         }
         let thumbs: HashMap<_, _> = preview
             .thumbs
             .iter()
-            .filter(|(_, thumb)| !thumb.stale)
+            .filter(|(_, thumb)| thumb.is_current())
             .map(|(&page, thumb)| (page, thumb.image.clone()))
             .collect();
         let Some(bytes) = std::iter::once(&raster.image)

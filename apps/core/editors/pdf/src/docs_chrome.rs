@@ -58,11 +58,11 @@ impl Chrome for Editor {
     }
 
     fn focus_continuous(&self) -> Option<bool> {
-        self.focus_mode.as_ref().map(|mode| mode.continuous)
+        self.focus_mode().map(|mode| mode.continuous)
     }
 
     fn toggle_focus_continuous(&mut self) {
-        if let Some(mode) = &mut self.focus_mode {
+        if let Some(mode) = self.focus_mode_mut() {
             mode.continuous = !mode.continuous;
         }
     }

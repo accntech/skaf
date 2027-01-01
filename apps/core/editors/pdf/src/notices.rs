@@ -2,8 +2,7 @@ use super::*;
 
 impl Editor {
     pub(super) fn clear_notice(&mut self) {
-        self.notices.toast = None;
-        self.notices.notice_action = None;
+        self.notices.visible = None;
     }
 
     pub(super) fn warn_draft(&mut self, cx: &mut Context<Self>) {
@@ -21,20 +20,22 @@ impl Editor {
 impl Editor {
     pub(super) fn message_with_undo(&mut self, message: &'static str, cx: &mut Context<Self>) {
         self.message(message, cx);
-        self.notices.notice_action = Some(Command::Undo);
+        self.notices.set_action(Command::Undo);
     }
 
     pub(super) fn message(&mut self, msg: impl Into<String>, cx: &mut Context<Self>) {
         self.notices.ticket += 1;
-        self.notices.notice_action = None;
         let ticket = self.notices.ticket;
-        self.notices.toast = Some((ticket, msg.into()));
+        self.notices.visible = Some(Toast {
+            message: (ticket, msg.into()),
+            action: None,
+        });
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(4))
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.notices.toast.as_ref().is_some_and(|t| t.0 == ticket) {
+                if this.notices.toast().is_some_and(|t| t.0 == ticket) {
                     this.clear_notice();
                     cx.notify();
                 }
@@ -51,7 +52,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let error = recovery(error.to_string());
-        if let Some(dialog) = &mut self.dialog {
+        if let Some(dialog) = self.dialog.as_mut() {
             dialog.error = Some(error);
             cx.notify();
         } else {
@@ -61,7 +62,7 @@ impl Editor {
 
     pub(super) fn notice_error(&mut self, error: impl std::fmt::Display, cx: &mut Context<Self>) {
         let message = recovery(sentence_case(error.to_string()));
-        if let Some(dialog) = &mut self.dialog {
+        if let Some(dialog) = self.dialog.as_mut() {
             dialog.error = Some(message);
             cx.notify();
         } else {
@@ -138,8 +139,7 @@ mod tests {
                         assert!(e.dialog.is_none());
                         assert_eq!(
                             e.notices
-                                .toast
-                                .as_ref()
+                                .toast()
                                 .map(|(_, message)| message.as_str()),
                             Some(text)
                         );

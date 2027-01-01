@@ -43,7 +43,7 @@ fn assert_toast(view: &mut VisualTestContext, editor: &Entity<Editor>, reason: &
     view.update(|_, cx| {
         let editor = editor.read(cx);
         assert!(editor.dialog.is_none(), "{reason}");
-        assert_eq!(editor.notices.toast.as_ref().unwrap().1, reason);
+        assert_eq!(editor.notices.toast().unwrap().1, reason);
     });
     assert!(view.debug_bounds("dialog-card").is_none(), "{reason}");
 }
@@ -491,7 +491,7 @@ fn saving_over_a_word_template_shows_a_toast(cx: &mut TestAppContext) {
         let editor = editor.read(cx);
         assert!(editor.dialog.is_none());
         assert_eq!(
-            editor.notices.toast.as_ref().unwrap().1,
+            editor.notices.toast().unwrap().1,
             "This file requires Save As to preserve its original contents."
         );
     });

@@ -46,22 +46,78 @@ struct Transform {
     rectangle: Option<corners::Rectangle>,
 }
 
+#[derive(Clone, Copy)]
+enum DragPhase {
+    Pressed,
+    Transforming,
+}
+
+#[derive(Default)]
+enum DragPreview {
+    #[default]
+    Unavailable,
+    Rendering(Rc<()>),
+    Ready(Layers),
+}
+
+impl DragPreview {
+    fn layers(&self) -> Option<&Layers> {
+        match self {
+            Self::Ready(layers) => Some(layers),
+            _ => None,
+        }
+    }
+
+    fn take_layers(&mut self) -> Option<Layers> {
+        match std::mem::take(self) {
+            Self::Ready(layers) => Some(layers),
+            _ => None,
+        }
+    }
+
+    fn complete(&mut self, token: &Rc<()>, layers: Option<Layers>) -> bool {
+        if !matches!(self, Self::Rendering(current) if Rc::ptr_eq(current, token)) {
+            return false;
+        }
+        *self = layers.map_or(Self::Unavailable, Self::Ready);
+        matches!(self, Self::Ready(_))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Operation {
+    Move,
+    Adjust { frame: Frame, control: BoxControl },
+}
+
+impl Operation {
+    fn adjustment(self) -> Option<(Frame, BoxControl)> {
+        match self {
+            Self::Move => None,
+            Self::Adjust { frame, control } => Some((frame, control)),
+        }
+    }
+}
+
 struct Drag {
-    token: Rc<()>,
     doc: DocId,
     generation: u64,
     page: usize,
     hit: Hit,
     start: [f64; 2],
     bounds: Rect,
-    resize: Option<(Frame, BoxControl)>,
+    operation: Operation,
     symbol: Option<BoxFrame>,
     rectangle: Option<corners::Rectangle>,
-    moved: bool,
-    layers: Option<Layers>,
+    phase: DragPhase,
+    preview: DragPreview,
 }
 
 impl Drag {
+    fn moved(&self) -> bool {
+        matches!(self.phase, DragPhase::Transforming)
+    }
+
     fn update(
         &mut self,
         pointer: [f64; 2],
@@ -71,11 +127,11 @@ impl Drag {
         snap: alignment::Snap,
     ) {
         let delta = [pointer[0] - self.start[0], pointer[1] - self.start[1]];
-        if !self.moved && delta[0].hypot(delta[1]) * f64::from(scale) < 3. {
+        if !self.moved() && delta[0].hypot(delta[1]) * f64::from(scale) < 3. {
             return;
         }
-        self.moved = true;
-        self.bounds = match self.resize {
+        self.phase = DragPhase::Transforming;
+        self.bounds = match self.operation.adjustment() {
             Some((frame, BoxControl::Radius(dir))) => {
                 if let (Some(rect), Some(shape)) = (frame.rectangle, frame.symbol) {
                     self.rectangle = Some(corners::Rectangle {
@@ -115,30 +171,131 @@ impl Drag {
     }
 }
 
+struct CommittedPreview {
+    layers: Layers,
+    transform: Transform,
+}
+
+#[derive(Default)]
+enum OverlayPhase {
+    #[default]
+    Idle,
+    Holding(CommittedPreview),
+    Dragging {
+        drag: Drag,
+        held: Option<CommittedPreview>,
+    },
+}
+
+impl OverlayPhase {
+    fn start_drag(&mut self, drag: Drag, cx: &mut App) {
+        let held = match std::mem::take(self) {
+            Self::Idle => None,
+            Self::Holding(held) => Some(held),
+            Self::Dragging {
+                drag: mut previous,
+                held,
+            } => {
+                if let Some(layers) = previous.preview.take_layers() {
+                    layers.release(cx);
+                }
+                held
+            }
+        };
+        *self = Self::Dragging { drag, held };
+    }
+
+    fn drag(&self) -> Option<&Drag> {
+        match self {
+            Self::Dragging { drag, .. } => Some(drag),
+            _ => None,
+        }
+    }
+
+    fn drag_mut(&mut self) -> Option<&mut Drag> {
+        match self {
+            Self::Dragging { drag, .. } => Some(drag),
+            _ => None,
+        }
+    }
+
+    fn finish_drag(&mut self) -> Option<Drag> {
+        if !matches!(self, Self::Dragging { .. }) {
+            return None;
+        }
+        let Self::Dragging { drag, held } = std::mem::take(self) else {
+            unreachable!();
+        };
+        *self = held.map_or(Self::Idle, Self::Holding);
+        Some(drag)
+    }
+
+    fn clear_hold(&mut self, cx: &mut App) {
+        let held = match self {
+            Self::Dragging { held, .. } => held.take(),
+            Self::Holding(_) => {
+                let Self::Holding(held) = std::mem::take(self) else {
+                    unreachable!();
+                };
+                Some(held)
+            }
+            Self::Idle => None,
+        };
+        if let Some(held) = held {
+            held.layers.release(cx);
+        }
+    }
+
+    fn held(&self) -> Option<&CommittedPreview> {
+        match self {
+            Self::Holding(held) => Some(held),
+            Self::Dragging { held, .. } => held.as_ref(),
+            Self::Idle => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum MoveHover {
+    #[default]
+    Outside,
+    Mark,
+    Handle(BoxControl),
+}
+
+impl MoveHover {
+    fn handle(self) -> Option<BoxControl> {
+        match self {
+            Self::Handle(control) => Some(control),
+            _ => None,
+        }
+    }
+}
+
 // Keep the two textures together, including while the committed PDF rerenders.
 // This avoids flashing the old position or briefly drawing the mark twice.
 #[derive(Default)]
 pub(super) struct Movement {
-    hover: bool,
-    grip: Option<BoxControl>,
+    hover: MoveHover,
     pub(super) selected: Option<(usize, Frame)>,
-    drag: Option<Drag>,
-    pending: Option<(Layers, Transform)>,
+    overlay: OverlayPhase,
 }
 
 impl Markup {
     pub(crate) fn cancel_move(&mut self, cx: &mut App) {
-        self.movement.hover = false;
-        self.movement.grip = None;
-        if let Some(layers) = self.movement.drag.take().and_then(|d| d.layers) {
+        self.movement.hover = MoveHover::Outside;
+        if let Some(layers) = self
+            .movement
+            .overlay
+            .finish_drag()
+            .and_then(|mut d| d.preview.take_layers())
+        {
             layers.release(cx);
         }
     }
 
     pub(crate) fn clear_move_preview(&mut self, cx: &mut App) {
-        if let Some((layers, _)) = self.movement.pending.take() {
-            layers.release(cx);
-        }
+        self.movement.overlay.clear_hold(cx);
     }
 
     // Preserve drafts, but never revive a selection invalidated by an earlier edit.
@@ -150,7 +307,7 @@ impl Markup {
         {
             frame.generation = generation;
         }
-        if let Some(target) = self.inspector.as_mut().and_then(|i| i.target.as_mut())
+        if let Some(target) = self.inspector.as_mut().and_then(|i| i.target_mut())
             && target.doc == doc.id
             && target.generation == previous
         {
@@ -264,24 +421,31 @@ impl Editor {
             }
             _ => (None, None),
         };
-        let token = Rc::new(());
-        self.markup.movement.drag = Some(Drag {
-            doc: doc.id,
-            generation: doc.edit_generation(),
-            page,
-            hit,
-            start,
-            bounds: hit.bounds,
-            resize,
-            symbol: shape,
-            rectangle: resize.and_then(|(frame, _)| frame.rectangle),
-            moved: false,
-            token: token.clone(),
-            layers: None,
-        });
+        let token = job.as_ref().map(|_| Rc::new(()));
+        self.markup.movement.overlay.start_drag(
+            Drag {
+                doc: doc.id,
+                generation: doc.edit_generation(),
+                page,
+                hit,
+                start,
+                bounds: hit.bounds,
+                operation: resize.map_or(Operation::Move, |(frame, control)| Operation::Adjust {
+                    frame,
+                    control,
+                }),
+                symbol: shape,
+                rectangle: resize.and_then(|(frame, _)| frame.rectangle),
+                phase: DragPhase::Pressed,
+                preview: token.as_ref().map_or(DragPreview::Unavailable, |token| {
+                    DragPreview::Rendering(token.clone())
+                }),
+            },
+            cx,
+        );
         self.gesture = None;
         self.clear_notice();
-        if let Some(job) = job {
+        if let (Some(job), Some(token)) = (job, token) {
             let render = cx.background_spawn(async move {
                 let (bg, mark) = job().ok()?;
                 Some(Layers {
@@ -292,16 +456,14 @@ impl Editor {
                 })
             });
             cx.spawn(async move |editor, cx| {
-                if let Some(layers) = render.await {
-                    let _ = editor.update(cx, |s, cx| {
-                        if let Some(d) = s.markup.movement.drag.as_mut()
-                            && Rc::ptr_eq(&d.token, &token)
-                        {
-                            d.layers = Some(layers);
-                            cx.notify();
-                        }
-                    });
-                }
+                let layers = render.await;
+                let _ = editor.update(cx, |s, cx| {
+                    if let Some(drag) = s.markup.movement.overlay.drag_mut()
+                        && drag.preview.complete(&token, layers)
+                    {
+                        cx.notify();
+                    }
+                });
             })
             .detach();
         }
@@ -314,7 +476,7 @@ impl Editor {
             .doc()
             .and_then(|d| d.info.pages.get(self.page()))
             .map(|p| [f64::from(p.width), f64::from(p.height)]);
-        if let Some(d) = self.markup.movement.drag.as_mut()
+        if let Some(d) = self.markup.movement.overlay.drag_mut()
             && let Some(size) = size
         {
             let snap = self.prefs.alignment.snap(size, self.scale);
@@ -342,9 +504,13 @@ impl Editor {
             && self
                 .mark_at(at, usize::from(ev.modifiers.alt))
                 .is_some_and(|hit| !hit.locked);
-        if self.markup.movement.hover != hover || self.markup.movement.grip != grip {
-            self.markup.movement.grip = grip;
-            self.markup.movement.hover = hover;
+        let next = match grip {
+            Some(handle) => MoveHover::Handle(handle),
+            None if hover => MoveHover::Mark,
+            None => MoveHover::Outside,
+        };
+        if self.markup.movement.hover != next {
+            self.markup.movement.hover = next;
             cx.notify();
         }
         false
@@ -363,7 +529,7 @@ impl Editor {
             self.position(ev.position).map(f64::from),
             ev.modifiers.shift,
         );
-        let Some(mut drag) = self.markup.movement.drag.take() else {
+        let Some(mut drag) = self.markup.movement.overlay.finish_drag() else {
             return false;
         };
         let page = drag.page;
@@ -372,10 +538,10 @@ impl Editor {
             d.id == drag.doc && d.edit_generation() == drag.generation && self.page() == page
         });
         if let Some(doc) = current {
-            if !drag.moved {
+            if !drag.moved() {
                 // Follow a click through the stack without discarding a pending change.
                 let draft = self.markup.inspector.as_ref().and_then(|i| {
-                    let target = i.target.as_ref()?;
+                    let target = i.target()?;
                     Some((target, self.markup.draft_changed(cx)))
                 });
                 match draft {
@@ -389,14 +555,15 @@ impl Editor {
                     _ => self.dispatch(Command::FormatMark(page, index), w, cx),
                 }
             } else if drag.bounds != drag.hit.bounds
-                || drag.symbol != drag.resize.and_then(|(f, _)| f.symbol)
+                || drag.symbol != drag.operation.adjustment().and_then(|(f, _)| f.symbol)
                 || drag.rectangle.map(|r| r.corners)
                     != drag
-                        .resize
+                        .operation
+                        .adjustment()
                         .and_then(|(f, _)| f.rectangle.map(|r| r.corners))
             {
                 let edit = if let (Some((_, BoxControl::Radius(_))), Some(rect)) =
-                    (drag.resize, drag.rectangle)
+                    (drag.operation.adjustment(), drag.rectangle)
                 {
                     Ok(Edit::SetRectangleRadius {
                         page,
@@ -404,7 +571,7 @@ impl Editor {
                         radius: rect.corners.radius,
                         squircle: rect.corners.squircle,
                     })
-                } else if let Some((frame, control)) = drag.resize
+                } else if let Some((frame, control)) = drag.operation.adjustment()
                     && control != BoxControl::Move
                 {
                     frame.edit(doc, index, drag.bounds, drag.symbol)
@@ -436,7 +603,10 @@ impl Editor {
                             rectangle: drag.rectangle,
                         };
                         self.markup.clear_move_preview(cx);
-                        self.markup.movement.pending = drag.layers.take().map(|l| (l, transform));
+                        if let Some(layers) = drag.preview.take_layers() {
+                            self.markup.movement.overlay =
+                                OverlayPhase::Holding(CommittedPreview { layers, transform });
+                        }
                         self.preview.annotated(page, None);
                         self.refresh_mark(&drag, w, cx);
                     }
@@ -444,7 +614,7 @@ impl Editor {
                 }
             }
         }
-        if let Some(layers) = drag.layers {
+        if let Some(layers) = drag.preview.take_layers() {
             layers.release(cx);
         }
         cx.notify();
@@ -463,13 +633,15 @@ impl Editor {
             .iter()
             .find(|a| a.page == page && a.index == index)
             .and_then(|a| Frame::for_mark(doc, page, a));
-        self.markup.movement.grip = None;
+        if matches!(self.markup.movement.hover, MoveHover::Handle(_)) {
+            self.markup.movement.hover = MoveHover::Outside;
+        }
         let changed = self.markup.draft_changed(cx);
         if let Some(target) = self
             .markup
             .inspector
             .as_mut()
-            .and_then(|i| i.target.as_mut())
+            .and_then(|i| i.target_mut())
             && target.doc == drag.doc
             && target.generation == drag.generation
         {
@@ -492,14 +664,17 @@ impl Editor {
         }
         if let Some(rect) = frame.and_then(|f| f.rectangle)
             && let Some(i) = self.markup.inspector.as_mut()
-            && let Some(target) = i.target.as_mut()
+            && let InspectorMode::Existing(target) = &mut i.mode
             && target.index == index
             && target.page == page
             && target.doc == drag.doc
         {
             // Rebase the inspector on the geometry committed by this drag.
             if i.current.corners == target.original.corners
-                || matches!(drag.resize, Some((_, BoxControl::Radius(_))))
+                || matches!(
+                    drag.operation.adjustment(),
+                    Some((_, BoxControl::Radius(_)))
+                )
             {
                 i.current.corners = rect.corners;
                 let value = Property::Radius.value(&i.current);

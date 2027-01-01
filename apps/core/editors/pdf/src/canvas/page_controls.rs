@@ -6,7 +6,10 @@ use skaf_docs_ui::chrome::PageControls;
 const TARGET: Pixels = px(24.);
 const FOCUS_BAR_INSET: Pixels = px(40.);
 
-struct FocusToolbarDrag;
+#[derive(Default)]
+struct FocusToolbarDrag {
+    grab_offset: Cell<Option<Point<Pixels>>>,
+}
 
 impl Render for FocusToolbarDrag {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -364,8 +367,7 @@ impl Editor {
         let docs = self.word().is_some();
         let width = f32::from(size.width) - 16. * count.to_string().len().saturating_sub(2) as f32;
         let visibility = self
-            .focus_mode
-            .as_ref()
+            .focus_mode()
             .and_then(|mode| mode.toolbar.as_ref());
         // Keep the compact dropdown mounted if the window grows while it is open.
         let compact = width < 500. || visibility.is_some_and(|state| state.menu_open);
@@ -408,16 +410,37 @@ impl Editor {
                 cx.listener({
                     let resolved_anchor = resolved_anchor.clone();
                     move |editor, event: &MouseDownEvent, window, _| {
-                        editor.focus_toolbar_grab = event.position - resolved_anchor.get();
+                        editor.focus_toolbar_pickup = Some(event.position - resolved_anchor.get());
                         window.prevent_default();
                     }
                 }),
             )
-            .on_drag(FocusToolbarDrag, |_, _, _, cx| cx.new(|_| FocusToolbarDrag))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|editor, _, _, _| editor.focus_toolbar_pickup = None),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|editor, _, _, _| editor.focus_toolbar_pickup = None),
+            )
+            .on_drag(FocusToolbarDrag::default(), {
+                let editor = cx.weak_entity();
+                move |drag, _, _, cx| {
+                    let offset = editor
+                        .update(cx, |editor, _| editor.focus_toolbar_pickup.take())
+                        .ok()
+                        .flatten();
+                    drag.grab_offset.set(offset);
+                    cx.new(|_| FocusToolbarDrag::default())
+                }
+            })
             .on_drag_move(cx.listener(
                 move |editor, event: &DragMoveEvent<FocusToolbarDrag>, _, cx| {
+                    let Some(offset) = event.drag(cx).grab_offset.get() else {
+                        return;
+                    };
                     editor.focus_toolbar_position =
-                        Some(event.event.position - editor.focus_toolbar_grab - mode_offset);
+                        Some(event.event.position - offset - mode_offset);
                     editor.reveal_focus_toolbar(cx);
                     cx.notify();
                 },

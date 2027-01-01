@@ -30,7 +30,7 @@ impl Editor {
             );
         }
         if let Form::Unlock(path) | Form::UnlockWord(path) = &d.form {
-            if self.files.opening {
+            if self.files.is_opening() {
                 return Ok(());
             }
             let input = d.input.clone().context("Open the password dialog.")?;
@@ -97,12 +97,12 @@ impl Editor {
                 return Ok(());
             }
             Form::QrCode => {
-                let qr = d.qr.as_ref().context("Enter a shorter text or URL.")?;
+                let qr = d.qr.preview().context("Enter a shorter text or URL.")?;
                 self.export("QR code.png".into(), qr.png()?, w, cx);
             }
             Form::WordQrCode { editing } => {
                 let field = d.word_qr.clone().context("Open the QR code editor.")?;
-                return self.accept_word_qr(&field, editing, d.qr.is_some(), w, cx);
+                return self.accept_word_qr(&field, editing, d.qr.preview().is_some(), w, cx);
             }
             Form::Watermark | Form::NumberPages => {
                 if form.requires_number() {
@@ -162,7 +162,7 @@ impl Editor {
                 )?;
                 self.bookmarks = true;
                 self.left = true;
-                self.grid = false;
+                self.close_grid();
                 if w.viewport_size().width < px(945.) {
                     self.panel = None;
                 }
@@ -268,12 +268,15 @@ impl Editor {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.files.opening = true;
+        let source = path.clone();
+        self.files.phase = OpenPhase::Unlocking {
+            path,
+            field: field.clone(),
+        };
         if let Some(dialog) = self.dialog.as_mut() {
             dialog.error = None;
         }
         field.update(cx, |input, cx| input.set_value("", w, cx));
-        let source = path.clone();
         let job = cx.background_spawn(async move {
             let bytes = input::read(&source)?;
             if let Some(pdf) = pdf {
@@ -293,7 +296,9 @@ impl Editor {
             let result = job.await;
             let _ = cx.update(|w, cx| {
                 this.update(cx, |this, cx| {
-                    this.files.opening = false;
+                    let Some((path, field)) = this.files.finish_unlocking() else {
+                        return;
+                    };
                     let current = this
                         .dialog
                         .as_mut()

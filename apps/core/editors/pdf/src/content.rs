@@ -17,6 +17,7 @@ mod placement;
 mod targets;
 use handles::{BoxFrame, Control};
 use overlay::page_preview;
+use targets::InventoryState;
 mod inventory;
 use inventory::{Inventory, page_codes};
 mod picture;
@@ -30,25 +31,62 @@ mod typography;
 use skaf_pdf_engine::ContentTarget;
 mod locks;
 use locks::Selection;
-use text::{TextApply, TextDraft};
+use text::{FormatIntent, TextDraft};
 
 #[derive(Default)]
 pub struct Content {
     draft: Option<Draft>,
-    pending_command: Option<PendingContentCommand>,
+    continuation: DraftContinuation,
     #[cfg(test)]
     effects: Vec<(Command, DocId, usize, usize)>,
     components: components::Selection,
     text_mode: TextMode,
     locked: Option<Selection>,
-    loading: bool,
+    image_load: ImageLoad,
     ticket: Arc<AtomicU64>,
-    inventory: Option<Inventory>,
-    inventory_pending: Option<InventoryKey>,
+    inventory: InventoryState,
     picture_history: Option<PictureHistory>,
     picture_drag: Option<picture_drag::PictureDrag>,
     picture_nudges: VecDeque<[f64; 2]>,
-    fonts: Option<Vec<skaf_pdf_engine::text_fonts::FontFile>>,
+    fonts: InstalledCatalog,
+}
+
+#[derive(Default)]
+enum InstalledCatalog {
+    #[default]
+    Unrequested,
+    Scanning(Rc<()>),
+    Ready(Vec<skaf_pdf_engine::text_fonts::FontFile>),
+}
+
+impl InstalledCatalog {
+    fn begin(&mut self) -> Option<Rc<()>> {
+        if !matches!(self, Self::Unrequested) {
+            return None;
+        }
+        let request = Rc::new(());
+        *self = Self::Scanning(request.clone());
+        Some(request)
+    }
+
+    fn finish(
+        &mut self,
+        request: &Rc<()>,
+        fonts: Vec<skaf_pdf_engine::text_fonts::FontFile>,
+    ) -> bool {
+        if !matches!(self, Self::Scanning(active) if Rc::ptr_eq(active, request)) {
+            return false;
+        }
+        *self = Self::Ready(fonts);
+        true
+    }
+
+    fn fonts(&self) -> Option<&[skaf_pdf_engine::text_fonts::FontFile]> {
+        match self {
+            Self::Ready(fonts) => Some(fonts),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -58,7 +96,78 @@ enum TextMode {
     Drag,
 }
 
+#[derive(Default)]
+enum ImageLoad {
+    #[default]
+    Idle,
+    Loading {
+        ticket: u64,
+    },
+}
+
+impl ImageLoad {
+    fn active(&self) -> bool {
+        matches!(self, Self::Loading { .. })
+    }
+
+    fn finish(&mut self, ticket: u64) -> bool {
+        if matches!(*self, Self::Loading { ticket: active } if active == ticket) {
+            *self = Self::Idle;
+            true
+        } else {
+            false
+        }
+    }
+}
+
 type InventoryKey = (DocId, usize, u64, Tool);
+
+#[derive(Default)]
+enum DraftContinuation {
+    #[default]
+    Idle,
+    ApplyText {
+        allow_overlap: bool,
+    },
+    ApplyTextThenClick {
+        at: [f64; 2],
+        event: MouseDownEvent,
+    },
+    ResumeCommand(PendingContentCommand),
+}
+
+impl DraftContinuation {
+    fn command(&self) -> Option<&PendingContentCommand> {
+        match self {
+            Self::ResumeCommand(command) => Some(command),
+            _ => None,
+        }
+    }
+
+    fn take_command(&mut self) -> Option<PendingContentCommand> {
+        match self {
+            Self::ResumeCommand(_) => match std::mem::take(self) {
+                Self::ResumeCommand(command) => Some(command),
+                _ => unreachable!(),
+            },
+            _ => None,
+        }
+    }
+
+    fn cancel_text_action(&mut self) {
+        if matches!(
+            self,
+            Self::ApplyText { .. } | Self::ApplyTextThenClick { .. }
+        ) {
+            *self = Self::Idle;
+        }
+    }
+}
+
+enum FormatProgress {
+    Settled,
+    WaitingForPreview,
+}
 
 struct PendingContentCommand {
     command: Command,
@@ -82,20 +191,27 @@ impl Content {
     pub fn clear(&mut self) {
         self.ticket.fetch_add(1, Ordering::Relaxed);
         self.draft = None;
-        self.pending_command = None;
+        self.continuation = DraftContinuation::Idle;
         self.components = Default::default();
         self.locked = None;
-        self.loading = false;
+        self.image_load = ImageLoad::Idle;
         self.picture_history = None;
         self.picture_nudges.clear();
     }
 
     pub fn is_editing(&self) -> bool {
-        self.loading || self.draft.is_some()
+        self.image_load.active() || self.draft.is_some()
     }
 
     pub(super) fn cancel_pending_command(&mut self) {
-        self.pending_command = None;
+        if self.continuation.command().is_some() {
+            self.continuation = DraftContinuation::Idle;
+        }
+    }
+
+    fn replace_draft(&mut self, draft: Option<Draft>) {
+        self.continuation.cancel_text_action();
+        self.draft = draft;
     }
 }
 
@@ -112,8 +228,7 @@ impl PicturePlacement {
             thumbnail: None,
             area: Some(self.area),
             drag: None,
-            preview: DraftPreview::default(),
-            validated: None,
+            preview: PicturePreview::Idle,
         }))
     }
 }
@@ -154,8 +269,97 @@ struct ImageDraft {
     source: ImageSource,
     area: Option<BoxFrame>,
     drag: Option<Drag>,
-    preview: DraftPreview,
-    validated: Option<PictureValidation>,
+    preview: PicturePreview,
+}
+
+#[derive(Default)]
+enum PicturePreview {
+    #[default]
+    Idle,
+    Checking { previous: Option<Arc<RenderImage>> },
+    Retained(Arc<RenderImage>),
+    Validated { edit: PictureValidation, raster: Arc<RenderImage> },
+    ApplyFailed { error: String, edit: PictureValidation, raster: Arc<RenderImage> },
+    Failed { error: String, previous: Option<Arc<RenderImage>> },
+}
+
+impl PicturePreview {
+    fn raster(&self) -> Option<&Arc<RenderImage>> {
+        match self {
+            Self::Idle => None,
+            Self::Checking { previous } | Self::Failed { previous, .. } => previous.as_ref(),
+            Self::Retained(raster)
+            | Self::Validated { raster, .. }
+            | Self::ApplyFailed { raster, .. } => Some(raster),
+        }
+    }
+
+    fn checking(&self) -> bool {
+        matches!(self, Self::Checking { .. })
+    }
+
+    fn ready(&self) -> bool {
+        matches!(self, Self::Validated { .. } | Self::Retained(_))
+    }
+
+    fn error(&self) -> Option<&String> {
+        match self {
+            Self::Failed { error, .. } | Self::ApplyFailed { error, .. } => Some(error),
+            _ => None,
+        }
+    }
+
+    fn take_raster(&mut self) -> Option<Arc<RenderImage>> {
+        match std::mem::take(self) {
+            Self::Idle => None,
+            Self::Checking { previous } | Self::Failed { previous, .. } => previous,
+            Self::Retained(raster)
+            | Self::Validated { raster, .. }
+            | Self::ApplyFailed { raster, .. } => Some(raster),
+        }
+    }
+
+    fn check(&mut self) {
+        *self = Self::Checking {
+            previous: self.take_raster(),
+        };
+    }
+
+    fn fail(&mut self, error: String) {
+        *self = match std::mem::take(self) {
+            Self::Validated { edit, raster } | Self::ApplyFailed { edit, raster, .. } => {
+                Self::ApplyFailed {
+                    error,
+                    edit,
+                    raster,
+                }
+            }
+            mut preview => Self::Failed {
+                error,
+                previous: preview.take_raster(),
+            },
+        };
+    }
+
+    fn invalidate_edit(&mut self) {
+        match self {
+            Self::Validated { raster, .. } => *self = Self::Retained(raster.clone()),
+            Self::ApplyFailed { error, raster, .. } => {
+                *self = Self::Failed {
+                    error: std::mem::take(error),
+                    previous: Some(raster.clone()),
+                };
+            }
+            _ => {}
+        }
+    }
+
+    fn validation(&self) -> Option<&PictureValidation> {
+        match self {
+            Self::Validated { edit, .. } | Self::ApplyFailed { edit, .. } => Some(edit),
+            _ => None,
+        }
+    }
 }
 
 impl ImageDraft {
@@ -183,19 +387,11 @@ impl ImageDraft {
 
     fn clean(&self) -> bool {
         self.drag.is_none()
-            && !self.preview.checking
+            && !self.preview.checking()
             && self
                 .committed()
                 .is_some_and(|placement| self.area == Some(placement.area))
     }
-}
-
-#[derive(Default)]
-struct DraftPreview {
-    image: Option<Arc<RenderImage>>,
-    bounds: Option<Rect>,
-    checking: bool,
-    error: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -492,24 +688,25 @@ fn text_width(page: &PageInfo, block: &TextBlock) -> f64 {
     (x.min(y) - 6.).max(1.)
 }
 
-impl DraftPreview {
-    fn ready(&self) -> bool {
-        self.image.is_some() && !self.checking && self.error.is_none()
-    }
-}
-
 impl Draft {
-    fn status(&self) -> &DraftPreview {
+    fn preview_error(&self) -> Option<&String> {
         match self {
-            Self::Text(text) => &text.preview,
-            Self::Image(image) => &image.preview,
+            Self::Text(text) => text.preview.error(),
+            Self::Image(image) => image.preview.error(),
         }
     }
 
-    fn preview(&mut self) -> &mut DraftPreview {
+    fn preview_ready(&self) -> bool {
         match self {
-            Self::Text(text) => &mut text.preview,
-            Self::Image(image) => &mut image.preview,
+            Self::Text(text) => text.preview.ready(),
+            Self::Image(image) => image.preview.ready(),
+        }
+    }
+
+    fn fail_preview(&mut self, error: String) {
+        match self {
+            Self::Text(text) => text.preview.fail(error),
+            Self::Image(image) => image.preview.fail(error),
         }
     }
 }

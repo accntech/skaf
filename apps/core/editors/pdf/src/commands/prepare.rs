@@ -13,7 +13,7 @@ impl Editor {
             let supported = if self.word().is_some() {
                 !matches!(change, alignment::Change::SnapPage)
             } else {
-                self.doc().is_some() && !self.grid
+                self.doc().is_some() && !self.grid()
             };
             if self.dialog.is_none() && !self.combine_open() && supported {
                 let mut updated = self.prefs.clone();
@@ -48,18 +48,18 @@ impl Editor {
         let width = f32::from(window.viewport_size().width);
         let compact = crate::ui::compact_workspace(width);
         if compact
-            && (!self.grid || crate::ui::compact_organizer(width))
+            && (!self.grid() || crate::ui::compact_organizer(width))
             && matches!(cmd, ToggleLeft)
             && !self.combine_open()
         {
             self.leave_focus_mode();
-            self.compact_navigation_open = !self.compact_navigation_open;
-            if self.grid || !desktop_shell::sidebar::below_page(window) {
-                self.compact_inspector_open = false;
-            }
-            if self.compact_navigation_open && !self.grid {
+            self.compact_drawers.set_navigation(
+                !self.compact_drawers.navigation(),
+                self.grid() || !desktop_shell::sidebar::below_page(window),
+            );
+            if self.compact_drawers.navigation() && !self.grid() {
                 self.reveal_page(self.page());
-            } else if !self.compact_navigation_open {
+            } else if !self.compact_drawers.navigation() {
                 window.focus(&self.focus, cx);
             }
             return Ok(None);

@@ -18,10 +18,10 @@ impl Editor {
         let preview = self.preview.image(n, false);
         let id = if grid { "grid-page" } else { "nav-page" };
         let drag_page = doc.map(|doc| DragPage::new(doc, n));
-        let moving = cx.has_active_drag()
-            && self.dragging_page.is_some_and(|drag| {
-                drag.source == n || (on && self.selection.contains(&drag.source))
-            });
+        let moving = self
+            .page_reorder
+            .dragging()
+            .is_some_and(|drag| drag.source == n || (on && self.selection.contains(&drag.source)));
         let button = Thumbnail {
             page: n,
             grid,
@@ -97,8 +97,7 @@ impl Editor {
                         .on_drag(page, move |drag, grab, _, cx| {
                             if let Some(editor) = editor.upgrade() {
                                 editor.update(cx, |editor, cx| {
-                                    editor.dragging_page = Some(*drag);
-                                    editor.grid_reorder = None;
+                                    editor.page_reorder = PageReorder::Dragging(*drag);
                                     cx.notify();
                                 });
                             }
@@ -214,12 +213,12 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Div {
         let c = self.colors();
-        let split = self.split_setup.as_ref().map(|_| self.split_marks(cx));
+        let split = self.split_setup().map(|_| self.split_marks(cx));
         let cols = ((width - 28.) / GRID_COL).floor().max(1.) as usize;
         let range = self.visible_thumbs(width, height, true);
         let before = (range.start / cols) as f32 * GRID_ROW;
         let after = (self.count().saturating_sub(range.end).div_ceil(cols)) as f32 * GRID_ROW;
-        let reorder = self.grid_reorder.as_ref().and_then(|reorder| {
+        let reorder = self.page_reorder.settling().and_then(|reorder| {
             reorder
                 .progress(self.doc()?, window, cx)
                 .map(|t| (reorder, t))

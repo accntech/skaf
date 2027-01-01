@@ -112,13 +112,13 @@ pub(super) fn property_block(
 
 impl Editor {
     pub(crate) fn studio_has_context(&self) -> bool {
-        self.studio.placing.is_some() || self.studio_target().is_some()
+        self.studio.canvas.placing().is_some() || self.studio_target().is_some()
     }
 
     pub(crate) fn studio_title(&self) -> &'static str {
         if self.studio.reviewing() {
             "Review fields"
-        } else if self.studio.placing.is_some() {
+        } else if self.studio.canvas.placing().is_some() {
             "Field placement"
         } else if self.studio_target().is_some() {
             "Field properties"
@@ -129,7 +129,7 @@ impl Editor {
 
     pub(crate) fn studio_compact_prompt(&self, cx: &Context<Self>) -> Option<Div> {
         let c = self.colors();
-        let (symbol, title, caption, command) = if let Some(kind) = self.studio.placing {
+        let (symbol, title, caption, command) = if let Some(kind) = self.studio.canvas.placing() {
             let title = if self.studio.selected.is_some() {
                 "Add radio option"
             } else {
@@ -148,10 +148,10 @@ impl Editor {
                 ),
             )
         } else if self.studio.reviewing() {
-            let current = self.studio.review_name.as_deref();
-            let caption = if self.studio.job.is_some() {
+            let current = self.studio.review.focused();
+            let caption = if self.studio.review.detecting() {
                 "Detecting fields…"
-            } else if current.is_some_and(|n| self.studio.excluded.contains(n)) {
+            } else if current.is_some_and(|n| self.studio.review.excluded(n)) {
                 "Skipped"
             } else if current.is_some() {
                 "Included"
@@ -219,7 +219,7 @@ impl Editor {
     }
 
     pub(crate) fn studio_footer(&self, short: bool, cx: &Context<Self>) -> Option<Div> {
-        if self.reviewing_fields() || self.studio.placing.is_some() || short {
+        if self.reviewing_fields() || self.studio.canvas.placing().is_some() || short {
             return None;
         }
         Some(
@@ -279,7 +279,7 @@ impl Editor {
         if self.studio.reviewing() {
             return self.review_rows(inner, cx);
         }
-        if let Some(kind) = self.studio.placing {
+        if let Some(kind) = self.studio.canvas.placing() {
             let label = if self.studio.selected.is_some() {
                 "Add radio option"
             } else {
@@ -414,7 +414,7 @@ impl Editor {
                     .w_full()
                     .justify_center(),
                 )
-                .when_some(self.studio.review_notice.clone(), |p, text| {
+                .when_some(self.studio.review.notice().cloned(), |p, text| {
                     p.child(
                         LiveRegion::new("studio-status", text)
                             .text_size(px(12.))

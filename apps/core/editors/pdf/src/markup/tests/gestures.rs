@@ -222,7 +222,7 @@ fn resizing_in_view_axes_survives_save_and_undo(cx: &mut TestAppContext) {
                 assert!(!e.markup.draft_changed(cx));
                 let height = e.markup.size_fields().unwrap().inputs[1].clone();
                 height.update(cx, |i, cx| i.set_value("9999", w, cx));
-                assert!(!e.finish_markup_size(w, cx));
+                assert!(!e.commit_markup_size(w, cx));
                 height.update(cx, |i, cx| i.set_value("65", w, cx));
                 let bytes = e.workspace.primary.session.save_bytes(id).unwrap();
                 e.workspace
@@ -234,7 +234,7 @@ fn resizing_in_view_axes_survives_save_and_undo(cx: &mut TestAppContext) {
                 assert!(!resized.current(doc, 0));
                 e.markup.after_save(doc, resized.generation);
                 assert!(e.markup.size_fields().unwrap().frame.current(doc, 0));
-                assert!(e.finish_markup_size(w, cx));
+                assert!(e.commit_markup_size(w, cx));
                 assert_eq!(
                     e.markup
                         .size_fields()

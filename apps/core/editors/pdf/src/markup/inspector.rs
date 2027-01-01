@@ -2,13 +2,13 @@ use super::*;
 
 impl Markup {
     pub(crate) fn inspected_comment(&self, doc: &Document) -> Option<(usize, usize)> {
-        let target = self.inspector.as_ref()?.target.as_ref()?;
+        let target = self.inspector.as_ref()?.target()?;
         (target.doc == doc.id && target.generation == doc.edit_generation())
             .then_some((target.page, target.index))
     }
 
     pub(crate) fn comment_target(&self, doc: &Document, page: usize) -> Option<(usize, usize)> {
-        if let Some(target) = self.inspector.as_ref().and_then(|i| i.target.as_ref()) {
+        if let Some(target) = self.inspector.as_ref().and_then(|i| i.target()) {
             return (target.doc == doc.id && target.generation == doc.edit_generation())
                 .then_some((target.page, target.index));
         }
@@ -59,18 +59,18 @@ impl Markup {
             .map_or(NoteIcon::Comment, |a| a.icon)
     }
     pub(crate) fn visible(&self, p: Panel, tool: Tool) -> bool {
-        self.inspector.as_ref().is_some_and(|i| match i.target {
-            Some(_) => p == Panel::Comments,
-            None => p == Panel::Edit && i.tool == tool,
+        self.inspector.as_ref().is_some_and(|i| match i.mode {
+            InspectorMode::Existing(_) => p == Panel::Comments,
+            InspectorMode::ToolDefaults => p == Panel::Edit && i.tool == tool,
         })
     }
     pub(super) fn size_fields(&self) -> Option<&SizeFields> {
-        self.inspector.as_ref()?.target.as_ref()?.size.as_ref()
+        self.inspector.as_ref()?.target()?.size.as_ref()
     }
 
     pub(crate) fn draft_changed(&self, cx: &App) -> bool {
         self.inspector.as_ref().is_some_and(|i| {
-            i.target.as_ref().is_some_and(|t| {
+            i.target().is_some_and(|t| {
                 i.current != t.original || t.size.as_ref().is_some_and(|s| s.changed(cx))
             })
         })
@@ -92,7 +92,7 @@ impl Markup {
     }
     pub(crate) fn cancel_existing(&mut self) {
         self.movement.selected = None;
-        if self.inspector.as_ref().is_some_and(|i| i.target.is_some()) {
+        if self.inspector.as_ref().is_some_and(|i| i.target().is_some()) {
             self.close();
         }
     }
@@ -102,13 +102,13 @@ impl Markup {
             .entry(tool)
             .or_insert_with(|| Appearance::initial(tool))
             .clone();
-        self.inspect(tool, current, None, w, cx);
+        self.inspect(tool, current, InspectorMode::ToolDefaults, w, cx);
     }
     pub(super) fn inspect(
         &mut self,
         tool: Tool,
         current: Appearance,
-        target: Option<Target>,
+        mode: InspectorMode,
         w: &mut Window,
         cx: &mut Context<Editor>,
     ) {
@@ -132,7 +132,7 @@ impl Markup {
                     return;
                 };
                 match event {
-                    InputEvent::Change if inspector.target.is_none() => {
+                    InputEvent::Change if inspector.target().is_none() => {
                         // Keep the insertion point stable until the user finishes typing.
                         let value = field.read(cx).value();
                         let hex = matches!(property, Property::Color | Property::Fill);
@@ -148,7 +148,7 @@ impl Markup {
                         } else if (!hex || value.trim().trim_start_matches('#').len() == 6)
                             && let Some(i) = editor.markup.inspector.as_mut()
                             && property.parse(&value, &mut i.current, i.tool).is_some()
-                            && i.target.is_none()
+                            && i.target().is_none()
                         {
                             editor.markup.defaults.insert(i.tool, i.current.clone());
                         }
@@ -156,8 +156,14 @@ impl Markup {
                     }
                     InputEvent::Change => cx.notify(),
                     InputEvent::Blur | InputEvent::PressEnter { .. } => {
-                        let blur = matches!(event, InputEvent::Blur);
-                        if editor.finish_markup_field(property, field, blur, w, cx) && !blur {
+                        let finish = if matches!(event, InputEvent::Blur) {
+                            PropertyFinish::Blur
+                        } else {
+                            PropertyFinish::Enter
+                        };
+                        if editor.finish_markup_field(property, field, finish, w, cx)
+                            && finish == PropertyFinish::Enter
+                        {
                             w.focus(&editor.focus, cx);
                         }
                         cx.notify();
@@ -170,7 +176,7 @@ impl Markup {
         }
         self.inspector = Some(Inspector {
             tool,
-            target,
+            mode,
             current,
             fields,
             open_colors: None,
@@ -190,7 +196,7 @@ impl Markup {
         if i.tool == Tool::Box {
             i.current.corners.radius = i.current.corners.radius.min(i.radius_limit());
         }
-        if i.target.is_none() {
+        if i.target().is_none() {
             self.defaults.insert(i.tool, i.current.clone());
         }
         for (&prop, input) in &i.fields {
@@ -200,5 +206,33 @@ impl Markup {
             }
         }
         cx.notify();
+    }
+}
+
+
+impl Inspector {
+    pub(super) fn target(&self) -> Option<&Target> {
+        match &self.mode {
+            InspectorMode::ToolDefaults => None,
+            InspectorMode::Existing(target) => Some(target),
+        }
+    }
+
+    pub(super) fn target_mut(&mut self) -> Option<&mut Target> {
+        match &mut self.mode {
+            InspectorMode::ToolDefaults => None,
+            InspectorMode::Existing(target) => Some(target),
+        }
+    }
+
+    pub(super) fn pending_property(&self, w: &Window, cx: &App) -> Option<(Property, Entity<InputState>)> {
+        self.fields.iter().find_map(|(&property, input)| {
+            let state = input.read(cx);
+            let pending = match self.mode {
+                InspectorMode::Existing(_) => state.value().as_str() != property.value(&self.current),
+                InspectorMode::ToolDefaults => state.focus_handle(cx).is_focused(w),
+            };
+            pending.then(|| (property, input.clone()))
+        })
     }
 }

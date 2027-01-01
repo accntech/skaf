@@ -96,7 +96,7 @@ impl Editor {
         };
         let c = self.colors();
         let tool = i.tool;
-        let existing = i.target.is_some();
+        let existing = i.target().is_some();
         let title = TOOLS
             .iter()
             .find(|(t, _)| *t == tool)
@@ -131,7 +131,7 @@ impl Editor {
                         .child(title),
                 )
                 .child(spacer())
-                .when_some(i.target.as_ref(), |r, t| {
+                .when_some(i.target(), |r, t| {
                     r.child(
                         div()
                             .text_color(c.muted)
@@ -319,7 +319,7 @@ impl Inspector {
                 let mut style = style.clone();
                 style.width = style.width.clamp(1., 4.);
                 let mut corners = self.current.corners;
-                if self.target.is_some() {
+                if self.target().is_some() {
                     let fraction = corners.radius / self.radius_limit().max(f64::EPSILON);
                     corners.radius = fraction.min(1.) * (16. - style.width) * 0.5;
                 }

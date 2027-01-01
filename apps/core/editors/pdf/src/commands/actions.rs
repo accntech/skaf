@@ -87,7 +87,7 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.grid {
+        if self.grid() {
             self.selection = (0..self.count()).collect();
             self.sync_organizer_range(window, cx);
         } else if let Some(t) = self.preview.text(page) {

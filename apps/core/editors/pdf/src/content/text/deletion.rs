@@ -10,7 +10,7 @@ pub(super) struct Raster<'a> {
 
 /// Work in whole raster pixels and return page fractions to align both images.
 pub(super) fn plan(
-    painted: &PaintedText,
+    painted: &PaintedText<&str>,
     value: &str,
     start: usize,
     glyphs: &[CellBox],
@@ -159,7 +159,7 @@ mod tests {
     use crate::content::handles::BoxFrame;
 
     struct Sample {
-        painted: PaintedText,
+        painted: PaintedText<&'static str>,
         glyphs: Vec<CellBox>,
         size: [usize; 2],
         old: Vec<u8>,
@@ -184,7 +184,7 @@ mod tests {
                 .collect();
             Self {
                 painted: PaintedText {
-                    value: "abc".into(),
+                    value: "abc",
                     area: BoxFrame::from_rect([0., 0., 32., 16.]),
                 },
                 glyphs,

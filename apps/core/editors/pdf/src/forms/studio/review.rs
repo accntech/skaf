@@ -8,7 +8,7 @@ use suggestions::{Suggestion, suggestion_rows};
 
 impl Studio {
     pub(super) fn suggestion(&self, index: usize) -> Option<Suggestion<'_>> {
-        suggestion_rows(&self.suggestions)
+        suggestion_rows(self.review.suggestions())
             .into_iter()
             .find(|row| row.index == index)
     }
@@ -107,7 +107,8 @@ impl Editor {
             let page = &doc.info.pages[self.page()];
             let bounds = self
                 .studio
-                .suggestions
+                .review
+                .suggestions()
                 .iter()
                 .filter_map(|edit| match edit {
                     Edit::AddField {
@@ -129,17 +130,19 @@ impl Editor {
                 self.reveal_page_rect(bounds, px(18.));
             }
         }
-        self.studio.review_name = Some(name);
-        self.scroll_to_suggestion();
+        if let Some(proposal) = self.studio.review.proposal_mut() {
+            proposal.focused = Some(name);
+            self.scroll_to_suggestion();
+        }
     }
 
     pub(super) fn scroll_to_suggestion(&self) {
-        if self.studio.review_name.is_none() {
+        if self.studio.review.focused().is_none() {
             return;
         }
-        if let Some(index) = suggestion_rows(&self.studio.suggestions)
+        if let Some(index) = suggestion_rows(self.studio.review.suggestions())
             .iter()
-            .position(|row| Some(row.name) == self.studio.review_name.as_deref())
+            .position(|row| Some(row.name) == self.studio.review.focused())
         {
             self.studio.scroll.scroll_to_item(index);
         }
@@ -152,9 +155,10 @@ impl Editor {
             .session
             .get(self.id()?)
             .context("Open a PDF first.")?;
-        self.studio.review_name = suggestions::revise(
-            &mut self.studio.suggestions,
-            &mut self.studio.excluded,
+        let proposal = self.studio.review.proposal_mut().context("Select a suggestion first.")?;
+        proposal.focused = suggestions::revise(
+            &mut proposal.edits,
+            &mut proposal.excluded,
             &doc.form,
             index,
             value,
@@ -178,7 +182,7 @@ impl Editor {
         )
         .outline()
         .justify_center();
-        if self.studio.job.is_some() {
+        if self.studio.review.detecting() {
             return header
                 .child(
                     row()
@@ -188,8 +192,8 @@ impl Editor {
                 )
                 .child(cancel.w_full());
         }
-        let total = suggestion_rows(&self.studio.suggestions).len();
-        let count = total.saturating_sub(self.studio.excluded.len());
+        let total = suggestion_rows(self.studio.review.suggestions()).len();
+        let count = total.saturating_sub(self.studio.review.proposal().map_or(0, |proposal| proposal.excluded.len()));
         let add = format!("Add {count} field{}", if count == 1 { "" } else { "s" });
         header
             .child(
@@ -234,7 +238,7 @@ impl Editor {
     pub(super) fn review_rows(&self, inner: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
         let c = self.colors();
         inner.pt(px(8.)).gap(px(4.)).children(
-            suggestion_rows(&self.studio.suggestions)
+            suggestion_rows(self.studio.review.suggestions())
                 .into_iter()
                 .enumerate()
                 .map(|(row_index, suggestion)| {
@@ -244,8 +248,8 @@ impl Editor {
                         kind,
                         options,
                     } = suggestion;
-                    let active = self.studio.review_name.as_deref() == Some(name);
-                    let checked = !self.studio.excluded.contains(name);
+                    let active = self.studio.review.focused() == Some(name);
+                    let checked = !self.studio.review.excluded(name);
                     let detail = if options.is_empty() {
                         kind.label().to_owned()
                     } else {

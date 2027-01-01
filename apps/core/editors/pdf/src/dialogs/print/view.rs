@@ -160,7 +160,7 @@ impl Controls<'_> {
     ) -> Div {
         let printer = label == "Printer";
         let loading = label == "Paper"
-            && (self.setup.driver_lookup.is_some() || self.setup.discovering.is_some());
+            && (self.setup.loading_driver() || self.setup.discovering_printers());
         let value = if loading {
             "Loading sizes".to_string()
         } else {
@@ -171,7 +171,7 @@ impl Controls<'_> {
         };
         let enabled = !loading && !names.is_empty();
         let trigger = self.setup.trigger_info(label, self.cx);
-        let open = self.setup.picker.as_ref().is_some_and(|p| p.label == label);
+        let open = self.setup.choices().is_some_and(|p| p.label == label);
         let select = std::rc::Rc::new(select);
         let button = ::ui::action_button(
             if printer { "print-destination" } else { label },
@@ -252,7 +252,7 @@ impl Controls<'_> {
     }
 
     fn field(&self, label: &'static str, field: &Entity<InputState>) -> Div {
-        let input = ::ui::field(field, self.setup.invalid.as_ref() == Some(field), |input| {
+        let input = ::ui::field(field, self.setup.invalid_field() == Some(field), |input| {
             ::ui::input_height(input.aria_label(label), self.target())
         });
         self.field_row(label, field, input)
@@ -277,7 +277,7 @@ impl Controls<'_> {
         };
         let field = self.setup.fields.input(field);
         let input = ::ui::NumberControl::new(field, label, unit)
-            .invalid(self.setup.invalid.as_ref() == Some(field))
+            .invalid(self.setup.invalid_field() == Some(field))
             .height(self.target())
             .range(min, max, 1.)
             .fallback(fallback)
@@ -286,7 +286,7 @@ impl Controls<'_> {
     }
 
     fn field_row(&self, label: &'static str, field: &Entity<InputState>, input: Div) -> Div {
-        let invalid = self.setup.invalid.as_ref() == Some(field);
+        let invalid = self.setup.invalid_field() == Some(field);
         col()
             .flex_none()
             .gap(px(5.))
@@ -298,7 +298,7 @@ impl Controls<'_> {
                     .child(input.flex_1().m(px(-::ui::FIELD_GUTTER))),
             )
             .when(invalid, |s| {
-                s.child(self.error(self.setup.problem.clone().unwrap_or_default()))
+                s.child(self.error(self.setup.problem().map(str::to_owned).unwrap_or_default()))
             })
     }
 }
@@ -329,7 +329,7 @@ impl Setup {
                 "Choose a printer".into()
             }
         });
-        if self.discovering.is_some() || self.driver_lookup.is_some() {
+        if self.discovering_printers() || self.loading_driver() {
             return (destination, "Checking printer settings…".into());
         }
         let paper = self.paper_label();
@@ -456,7 +456,7 @@ impl Setup {
             .flex_1()
             .mt(px(if compact { 8. } else { 16. }))
             .gap(px(8.));
-        if self.expanded {
+        if self.preview_expanded() {
             return content.child(self.expanded_preview(c, compact, layout, window, cx));
         }
         let controls = Controls {
@@ -465,7 +465,7 @@ impl Setup {
             c,
             compact,
         };
-        if self.submitting {
+        if self.submitting() {
             return content
                 .items_center()
                 .justify_center()
@@ -496,13 +496,13 @@ impl Setup {
             );
         }
         let validation = self.validation(cx);
-        let inline = self.invalid.is_some()
+        let inline = self.invalid_field().is_some()
             || self.copies(cx).is_err()
             || self.destination_problem().is_some();
         let preview_error = compact && self.show_preview && validation.is_some();
         if let Some(error) = validation
             .filter(|_| !inline || preview_error)
-            .or_else(|| self.submission_error.clone())
+            .or_else(|| self.submission_error().map(str::to_owned))
         {
             content = content.child(
                 row()
@@ -527,7 +527,7 @@ impl Setup {
                                     if let Some(s) = e.print_setup() {
                                         s.show_preview = false;
                                         s.reveal_error.set(true);
-                                        let field = s.invalid.clone().or_else(|| {
+                                        let field = s.invalid_field().cloned().or_else(|| {
                                             s.copies(cx).is_err().then(|| s.fields.copies.clone())
                                         });
                                         if let Some(field) = field {

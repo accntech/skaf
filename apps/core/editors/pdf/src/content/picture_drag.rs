@@ -6,22 +6,51 @@ pub(super) struct PictureDrag {
     key: InventoryKey,
     targets: Vec<PictureTarget>,
     from: Rect,
-    token: Arc<()>,
-    layers: Option<Layers>,
-    dropped: Option<Rect>,
+    phase: PictureDragPhase,
+    placement: DragPlacement,
+}
+
+enum PictureDragPhase {
+    Rendering(Arc<()>),
+    Ready(Layers),
+}
+
+#[derive(Clone, Copy)]
+enum DragPlacement {
+    Selected,
+    HoldingDrop(Rect),
 }
 
 struct Layers {
     paper: Arc<RenderImage>,
     pictures: Arc<RenderImage>,
-    full_page: bool,
+    kind: LayerKind,
+}
+
+#[derive(PartialEq, Eq)]
+enum LayerKind {
+    FullPage,
+    InsertionTile,
+}
+
+impl PictureDragPhase {
+    fn layers(&self) -> Option<&Layers> {
+        match self {
+            Self::Ready(layers) => Some(layers),
+            Self::Rendering(_) => None,
+        }
+    }
+
+    fn owns_request(&self, request: &std::sync::Weak<()>) -> bool {
+        matches!(self, Self::Rendering(owner) if request.ptr_eq(&Arc::downgrade(owner)))
+    }
 }
 
 impl Editor {
     pub(super) fn discard_picture_drag(&mut self, cx: &mut App) {
         if let Some(drag) = self.content.picture_drag.take()
-            && let Some(layers) = drag.layers
-            && layers.full_page
+            && let PictureDragPhase::Ready(layers) = drag.phase
+            && layers.kind == LayerKind::FullPage
         {
             cx.defer(move |cx| {
                 cx.drop_image(layers.paper, None);
@@ -33,7 +62,7 @@ impl Editor {
     pub(crate) fn expire_picture_drag(&mut self, cx: &mut App) {
         if self.content.picture_drag.as_ref().is_some_and(|drag| {
             self.inventory_key() != Some(drag.key)
-                || (drag.dropped.is_some()
+                || (matches!(drag.placement, DragPlacement::HoldingDrop(_))
                     && (self.preview.main_ready(drag.key.1) || self.preview.error().is_some()))
         }) {
             self.discard_picture_drag(cx);
@@ -65,7 +94,9 @@ impl Editor {
             return;
         };
         if self.content.picture_drag.as_ref().is_some_and(|drag| {
-            drag.key == key && drag.targets == targets && drag.dropped.is_none()
+            drag.key == key
+                && drag.targets == targets
+                && matches!(drag.placement, DragPlacement::Selected)
         }) {
             return;
         }
@@ -110,9 +141,8 @@ impl Editor {
             key,
             targets,
             from,
-            token: owner,
-            layers: None,
-            dropped: None,
+            phase: PictureDragPhase::Rendering(owner),
+            placement: DragPlacement::Selected,
         });
         let worker = token.clone();
         let work = cx.background_spawn(async move {
@@ -122,7 +152,7 @@ impl Editor {
             Some(Layers {
                 paper: raster(paper.width, paper.height, paper.rgba.to_vec()).ok()?,
                 pictures: raster(pictures.width, pictures.height, pictures.rgba.to_vec()).ok()?,
-                full_page: true,
+                kind: LayerKind::FullPage,
             })
         });
         cx.spawn(async move |editor, cx| {
@@ -131,10 +161,11 @@ impl Editor {
                 let current = editor.inventory_key();
                 if let Some(drag) = editor.content.picture_drag.as_mut()
                     && Some(drag.key) == current
-                    && token.ptr_eq(&Arc::downgrade(&drag.token))
+                    && drag.phase.owns_request(&token)
                 {
-                    drag.layers = layers;
-                    if drag.layers.is_none() {
+                    if let Some(layers) = layers {
+                        drag.phase = PictureDragPhase::Ready(layers);
+                    } else {
                         editor.content.picture_drag = None;
                     }
                     cx.notify();
@@ -159,13 +190,12 @@ impl Editor {
             key,
             targets: vec![placement.target],
             from: placement.area.bounds(),
-            token: Arc::new(()),
-            layers: Some(Layers {
+            phase: PictureDragPhase::Ready(Layers {
                 paper,
                 pictures,
-                full_page: false,
+                kind: LayerKind::InsertionTile,
             }),
-            dropped: None,
+            placement: DragPlacement::Selected,
         });
     }
 
@@ -181,7 +211,10 @@ impl Editor {
             && let Some(drag) = self.content.picture_drag.as_mut()
             && drag.key == old
             && drag.targets == [before.target]
-            && drag.layers.as_ref().is_some_and(|layers| !layers.full_page)
+            && drag
+                .phase
+                .layers()
+                .is_some_and(|layers| layers.kind == LayerKind::InsertionTile)
         {
             drag.key = new;
             drag.targets[0] = after.target;
@@ -195,7 +228,7 @@ impl Editor {
             && drag.key == old
         {
             drag.key = key;
-            drag.dropped = Some(to);
+            drag.placement = DragPlacement::HoldingDrop(to);
         }
     }
 
@@ -207,14 +240,14 @@ impl Editor {
         if drag.key.1 != page || self.inventory_key() != Some(drag.key) {
             return None;
         }
-        let layers = drag.layers.as_ref()?;
+        let layers = drag.phase.layers()?;
         // The inline QR editor draws its own live preview on the clean page.
         if let Some(index) = self.editing_qr_index()
             && drag.targets == [PictureTarget::Added(index)]
         {
             return Some((layers.paper.clone(), div().into_any_element()));
         }
-        let to = if let Some(to) = drag.dropped {
+        let to = if let DragPlacement::HoldingDrop(to) = drag.placement {
             (!self.preview.main_ready(page)).then_some(to)?
         } else if self.tool == Tool::Move {
             self.moving_component_bounds()?
@@ -224,12 +257,12 @@ impl Editor {
             };
             let original = draft.committed()?;
             if drag.targets != [original.target]
-                || (draft.drag.is_none() && !draft.preview.checking)
+                || (draft.drag.is_none() && !draft.preview.checking())
             {
                 return None;
             }
             let to = draft.area.filter(|area| *area != original.area)?;
-            if !layers.full_page {
+            if layers.kind == LayerKind::InsertionTile {
                 return Some((
                     layers.paper.clone(),
                     picture_tile(layers.pictures.clone(), to, self.scale),
@@ -245,7 +278,7 @@ impl Editor {
             to.bounds()
         };
         let image = img(layers.pictures.clone()).object_fit(ObjectFit::Fill);
-        let foreground = if layers.full_page {
+        let foreground = if layers.kind == LayerKind::FullPage {
             let info = self.doc()?.info.pages.get(page)?;
             let [w, h] = dimensions(drag.from);
             let [dw, dh] = dimensions(to);

@@ -6,7 +6,7 @@ impl Controls<'_> {
         let mut block = col()
             .flex_none()
             .gap(px(if self.compact { 6. } else { 8. }));
-        if s.discovering.is_some() {
+        if s.discovering_printers() {
             return block.child(
                 row()
                     .h(self.target())
@@ -15,16 +15,16 @@ impl Controls<'_> {
             );
         }
         let names = s
-            .printers
+            .printers()
             .iter()
             .map(printer_name)
             .chain(s.can_save.then(|| "Save as PDF".into()))
             .collect();
-        let selected = s.printer.or_else(|| s.can_save.then_some(s.printers.len()));
+        let selected = s.printer.or_else(|| s.can_save.then_some(s.printers().len()));
         block = block
             .child(self.selector("Printer", names, selected, |i, e, w, cx| {
                 if let Some(s) = e.dialog.as_mut().and_then(|d| d.body.print_mut()) {
-                    let index = (i < s.printers.len()).then_some(i);
+                    let index = (i < s.printers().len()).then_some(i);
                     if s.printer != index {
                         s.load_printer(index, &e.prefs.printing, w, cx);
                         e.refresh_print(w, cx);
@@ -75,7 +75,7 @@ impl Controls<'_> {
                     |s, v| s.options.collate = v,
                 ));
             }
-            for (i, driver) in s.driver.iter().enumerate() {
+            for (i, driver) in s.driver_choices().iter().enumerate() {
                 let choices = std::iter::once(("Printer default", (i, None)))
                     .chain(
                         driver
@@ -91,7 +91,7 @@ impl Controls<'_> {
                     &choices,
                     (i, driver.selected),
                     |s, (i, selected)| {
-                        if let Some(choice) = s.driver.get_mut(i) {
+                        if let Some(choice) = s.driver_choice_mut(i) {
                             choice.selected = selected;
                         }
                     },
@@ -107,7 +107,7 @@ impl Controls<'_> {
                             if let Err(err) = pdf::open_printer_preferences(&name)
                                 && let Some(s) = e.print_setup()
                             {
-                                s.submission_error = Some(err.to_string());
+                                s.set_submission_error(Some(err.to_string()));
                                 cx.notify();
                             }
                         }),

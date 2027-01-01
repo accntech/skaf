@@ -119,7 +119,7 @@ impl Setup {
             as_image: options.as_image,
             grayscale: options.grayscale,
             dpi: options.dpi,
-            match_document: self.match_document,
+            match_document: self.match_document(),
             fallback_paper: self.selected_paper().size,
         }
     }
@@ -224,9 +224,9 @@ impl Setup {
     }
 
     pub(super) fn destination_problem(&self) -> Option<&'static str> {
-        if self.discovering.is_some() || self.printer.is_some() || self.can_save {
+        if self.discovering_printers() || self.printer.is_some() || self.can_save {
             None
-        } else if self.printers.is_empty() {
+        } else if self.printers().is_empty() {
             Some("No printer found. This PDF does not allow saving a print copy.")
         } else {
             Some("Choose a printer to continue.")
@@ -243,7 +243,7 @@ impl Setup {
                 f.select_all(w, cx);
             }
         });
-        self.submission_error = None;
+        self.set_submission_error(None);
         cx.notify();
     }
 
@@ -272,8 +272,8 @@ impl Setup {
     }
 
     pub(super) fn validation(&self, cx: &App) -> Option<String> {
-        if let Some(problem) = &self.problem {
-            return Some(problem.clone());
+        if let Some(problem) = self.problem() {
+            return Some(problem.to_owned());
         }
         if let Some(problem) = self.destination_problem() {
             return Some(problem.into());
@@ -287,18 +287,18 @@ impl Setup {
     }
 
     pub(in crate::dialogs) fn action(&self, cx: &App) -> (&'static str, bool) {
-        let label = if self.printer.is_some() || !self.can_save || self.discovering.is_some() {
+        let label = if self.printer.is_some() || !self.can_save || self.discovering_printers() {
             "Print"
         } else {
             "Save PDF"
         };
         (
             label,
-            !self.submitting
+            !self.submitting()
                 && !self.nested()
-                && self.discovering.is_none()
-                && self.driver_lookup.is_none()
-                && self.image.is_some()
+                && !self.discovering_printers()
+                && !self.loading_driver()
+                && self.current_image().is_some()
                 && self.prepared.is_some()
                 && self.validation(cx).is_none(),
         )

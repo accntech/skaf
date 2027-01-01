@@ -33,7 +33,7 @@ impl Editor {
             text: draft.source.editor_text.clone(),
             style: BlockStyle::default(),
             area: draft.original,
-            framed: draft.saved_frame,
+            frame: draft.frame.original(),
             index: draft.index,
             bounds: draft.source.rect,
             glyphs,
@@ -53,7 +53,7 @@ impl Editor {
     pub(crate) fn clean_text_format(&self, cx: &App) -> bool {
         matches!(self.content.draft.as_ref(), Some(Draft::Text(d)) if
             d.format_history.as_ref().is_some_and(|h| !h.undo.is_empty() || !h.redo.is_empty())
-                && !d.changed(cx) && !d.preview.checking)
+                && !d.changed(cx) && !d.preview.checking())
     }
 
     pub(crate) fn can_step_text_format(&self, undo: bool, cx: &App) -> bool {
@@ -118,21 +118,26 @@ impl Editor {
         let Some(history) = draft.format_history.as_mut() else {
             return false;
         };
-        let Some(prepared) = draft.prepared.take() else {
+        let Some(ParagraphResult {
+            prepared,
+            after,
+            bounds,
+            ..
+        }) = draft.preview.take_ready()
+        else {
             return false;
         };
         if let Err(error) = self.workspace.primary.session.commit_paragraph(
             &mut history.source,
             prepared,
-            draft.format_pending,
+            draft.format == FormatIntent::ApplyAfterPreview,
         ) {
-            draft.preview.error = Some(error.to_string());
+            draft.preview.fail(error.to_string());
             return false;
         }
-        let after = draft.after.take();
-        let bounds = draft.preview.bounds.unwrap_or(history.applied.bounds);
+        let bounds = bounds.unwrap_or(history.applied.bounds);
         let value = draft.input.read(cx).value().to_string();
-        let index = after.as_ref().and_then(|after| {
+        let index = (|| {
             let text = value.split_whitespace().collect::<String>();
             let mut candidates = after.blocks.iter().enumerate().filter(|(_, block)| {
                 intersects(bounds, block.rect)
@@ -140,12 +145,12 @@ impl Editor {
             });
             let (index, _) = candidates.next()?;
             candidates.next().is_none().then_some(index)
-        });
+        })();
         let state = FormatState {
             text: value,
             style: draft.style.clone(),
             area: draft.area,
-            framed: draft.framed,
+            frame: draft.frame,
             index,
             bounds,
             glyphs: draft.glyphs.clone(),
@@ -160,11 +165,11 @@ impl Editor {
             history.undo.remove(0);
         }
         history.redo.clear();
-        let image = draft.preview.image.take();
+        let image = draft.preview.image().cloned();
         draft.show_committed_format(w, cx);
         draft.backdrop = None;
         self.preview.invalidate();
-        self.install_text_preview(page, after, image, cx);
+        self.install_text_preview(page, Some(after), image, cx);
         self.refresh_after_change(cx);
         cx.notify();
         true

@@ -12,10 +12,10 @@ impl Editor {
 
 impl Editor {
     pub(in crate::content) fn component_overlays(&self) -> Vec<AnyElement> {
-        let drag = self.content.components.drag.as_ref();
-        let offset = drag.map_or([0.; 2], |drag| drag.offset);
+        let pointer = self.content.components.pointer;
+        let offset = pointer.offset().unwrap_or([0.; 2]);
         let blue = rgb(0x116cca);
-        let cursor = if drag.is_some() {
+        let cursor = if pointer.press().is_some() {
             CursorStyle::ClosedHand
         } else {
             CursorStyle::OpenHand
@@ -53,7 +53,7 @@ impl Editor {
                     .items_center()
                     .justify_center()
                     .cursor(cursor)
-                    .child(::ui::move_handle(drag.is_some_and(|drag| drag.started)))
+                    .child(::ui::move_handle(matches!(pointer, Pointer::Dragging { .. })))
                     .into_any_element(),
             );
         }

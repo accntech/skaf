@@ -11,17 +11,40 @@ pub(super) struct Selection {
     key: Option<InventoryKey>,
     items: Vec<(ComponentTarget, Rect)>,
     pending: Vec<([f64; 2], bool)>,
-    pressed: Option<Point<Pixels>>,
-    drag: Option<ComponentDrag>,
+    pointer: Pointer,
     reselect: Vec<MovedComponent>,
 }
 
-struct ComponentDrag {
+#[derive(Clone, Copy)]
+struct ComponentPress {
     start: Point<Pixels>,
     bounds: Rect,
     collapse_to: Option<ComponentTarget>,
-    started: bool,
-    offset: [f64; 2],
+}
+
+#[derive(Clone, Copy, Default)]
+enum Pointer {
+    #[default]
+    Idle,
+    AwaitingInventory(Point<Pixels>),
+    Pressed(ComponentPress),
+    Dragging { press: ComponentPress, offset: [f64; 2] },
+}
+
+impl Pointer {
+    fn press(self) -> Option<ComponentPress> {
+        match self {
+            Self::Pressed(press) | Self::Dragging { press, .. } => Some(press),
+            _ => None,
+        }
+    }
+
+    fn offset(self) -> Option<[f64; 2]> {
+        match self {
+            Self::Dragging { offset, .. } => Some(offset),
+            _ => None,
+        }
+    }
 }
 
 impl Editor {
@@ -44,7 +67,7 @@ impl Editor {
                 return false;
             }
             if self.markup.draft_changed(cx)
-                || self.content.loading
+                || self.content.image_load.active()
                 || self
                     .content
                     .draft
@@ -79,8 +102,11 @@ impl Editor {
                 ..Default::default()
             };
         }
-        self.content.components.drag = None;
-        self.content.components.pressed = (!shift).then_some(ev.position);
+        self.content.components.pointer = if shift {
+            Pointer::Idle
+        } else {
+            Pointer::AwaitingInventory(ev.position)
+        };
         self.content.components.pending.push((at, shift));
         self.prepare_content_targets(cx);
         self.finish_component_clicks(cx);
@@ -198,9 +224,14 @@ impl Editor {
             .into_iter()
             .peekable();
         while let Some((at, shift)) = clicks.next() {
-            let start = (clicks.peek().is_none() && !shift)
-                .then(|| self.content.components.pressed.take())
-                .flatten();
+            let start = if clicks.peek().is_none() && !shift
+                && let Pointer::AwaitingInventory(at) = self.content.components.pointer
+            {
+                self.content.components.pointer = Pointer::Idle;
+                Some(at)
+            } else {
+                None
+            };
             let grip = !shift
                 && self
                     .component_handle()
@@ -224,12 +255,10 @@ impl Editor {
             if let Some(start) = start
                 && let Some(bounds) = self.component_bounds()
             {
-                self.content.components.drag = Some(ComponentDrag {
+                self.content.components.pointer = Pointer::Pressed(ComponentPress {
                     start,
                     bounds,
                     collapse_to: hit.map(|(target, _)| target),
-                    started: false,
-                    offset: [0.; 2],
                 });
             }
         }
@@ -286,18 +315,19 @@ impl Editor {
 
     fn update_component_drag(&mut self, position: Point<Pixels>, shift: bool) -> Option<[f64; 2]> {
         let size = self.component_page_size()?;
-        let selection = &mut self.content.components;
-        let drag = selection.drag.as_mut()?;
-        let travel = position - drag.start;
+        let pointer = &mut self.content.components.pointer;
+        let press = pointer.press()?;
+        let travel = position - press.start;
         let [x, y] = [f64::from(travel.x), f64::from(travel.y)];
-        drag.started |= x.hypot(y) >= 3.;
-        if drag.started {
-            let scale = f64::from(self.scale);
-            let snap = self.prefs.alignment.snap(size, self.scale);
-            let delta = snap.movement(drag.bounds, [x / scale, y / scale], shift && snap.enabled());
-            drag.offset = bounded_offset(drag.bounds, delta, size);
+        if matches!(pointer, Pointer::Pressed(_)) && x.hypot(y) < 3. {
+            return Some([0.; 2]);
         }
-        Some(drag.offset)
+        let scale = f64::from(self.scale);
+        let snap = self.prefs.alignment.snap(size, self.scale);
+        let delta = snap.movement(press.bounds, [x / scale, y / scale], shift && snap.enabled());
+        let offset = bounded_offset(press.bounds, delta, size);
+        *pointer = Pointer::Dragging { press, offset };
+        Some(offset)
     }
 
     pub(crate) fn component_mouse_move(
@@ -330,46 +360,48 @@ impl Editor {
         if self.tool != Tool::Move || self.content.components.key != self.inventory_key() {
             return false;
         }
-        self.content.components.pressed = None;
         self.update_component_drag(ev.position, ev.modifiers.shift);
-        if let Some(drag) = self.content.components.drag.take() {
-            if drag.started {
-                self.move_component_selection(drag.offset, w, cx);
-            } else if let Some(target) = drag.collapse_to {
-                self.content
-                    .components
-                    .items
-                    .retain(|(current, _)| *current == target);
-                self.prepare_component_pictures(cx);
+        match std::mem::take(&mut self.content.components.pointer) {
+            Pointer::Dragging { offset, .. } => {
+                self.move_component_selection(offset, w, cx);
+                cx.notify();
             }
-            cx.notify();
+            Pointer::Pressed(press) => {
+                if let Some(target) = press.collapse_to {
+                    self.content.components.items.retain(|(current, _)| *current == target);
+                    self.prepare_component_pictures(cx);
+                }
+                cx.notify();
+            }
+            Pointer::Idle | Pointer::AwaitingInventory(_) => {}
         }
         true
     }
 
     pub(crate) fn cancel_component_drag(&mut self, cx: &mut Context<Self>) -> bool {
         let selection = &mut self.content.components;
-        let pressed = selection.pressed.take().is_some();
-        if pressed {
+        let old = std::mem::take(&mut selection.pointer);
+        if matches!(old, Pointer::AwaitingInventory(_)) {
             selection.pending.pop();
         }
-        let dragging = selection.drag.take().is_some();
-        if dragging || pressed {
+        let canceled = !matches!(old, Pointer::Idle);
+        if canceled {
             cx.notify();
         }
-        dragging || pressed
+        canceled
     }
 
     pub(crate) fn component_dragging(&self) -> bool {
         let selection = &self.content.components;
-        selection.key == self.inventory_key()
-            && (selection.drag.is_some() || selection.pressed.is_some())
+        selection.key == self.inventory_key() && !matches!(selection.pointer, Pointer::Idle)
     }
 
     pub(crate) fn moving_component_bounds(&self) -> Option<Rect> {
-        let drag = self.content.components.drag.as_ref()?;
-        (drag.started && self.content.components.key == self.inventory_key())
-            .then(|| translated(drag.bounds, drag.offset))
+        let Pointer::Dragging { press, offset } = self.content.components.pointer else {
+            return None;
+        };
+        (self.content.components.key == self.inventory_key())
+            .then(|| translated(press.bounds, offset))
     }
 
     pub(crate) fn nudge_component_selection(
@@ -381,7 +413,7 @@ impl Editor {
         if self.tool != Tool::Move {
             return false;
         }
-        if self.content.components.drag.is_some()
+        if self.content.components.pointer.press().is_some()
             || !self.content.components.pending.is_empty()
             || !self.content.components.reselect.is_empty()
         {

@@ -273,7 +273,7 @@ fn comment_deletion_is_immediate_and_undoable_with_or_without_replies(cx: &mut T
                     editor.dispatch(Command::RemoveNote(target), w, cx);
                     assert!(editor.dialog.is_none());
                     assert!(editor.doc().unwrap().info.annotations.is_empty());
-                    assert!(matches!(&editor.notices.notice_action, Some(Command::Undo)));
+                    assert!(matches!(editor.notices.notice_action(), Some(Command::Undo)));
                     editor.dispatch(Command::Undo, w, cx);
                     assert_eq!(
                         editor.doc().unwrap().info.annotations[0]
@@ -282,7 +282,7 @@ fn comment_deletion_is_immediate_and_undoable_with_or_without_replies(cx: &mut T
                         Some("Question")
                     );
                     assert!(
-                        editor.notices.toast.is_none() && editor.notices.notice_action.is_none()
+                        editor.notices.toast().is_none() && editor.notices.notice_action().is_none()
                     );
                 };
             delete_and_undo(editor, w, cx);

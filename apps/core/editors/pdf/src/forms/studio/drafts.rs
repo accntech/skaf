@@ -4,19 +4,17 @@ use super::*;
 
 impl Editor {
     pub(crate) fn park_studio_review(&mut self) {
-        if self.studio.generation.is_some()
-            && let Some(origin) = self.studio.origin
-        {
+        if let Some(source) = self.studio.review.source() {
             let draft = std::mem::take(&mut self.studio);
-            if self.workspace.primary.session.get(origin.0).is_some() {
-                self.studio_drafts.insert(origin, draft);
+            if self.workspace.primary.session.get(source.origin.0).is_some() {
+                self.studio_drafts.insert(source.origin, draft);
             }
         }
     }
 
     pub(crate) fn navigate_studio_review(&mut self, page: usize) {
         let destination = self.pdf_active().map(|id| (id, page));
-        if self.studio.origin.is_none() || self.studio.origin != destination {
+        if self.studio.review.origin().is_none() || self.studio.review.origin() != destination {
             self.park_studio_review();
             self.studio.reset_page();
         }
@@ -31,14 +29,14 @@ impl Editor {
         }
         let Some(id) = self.pdf_active() else { return };
         let key = (id, self.page());
-        if self.studio.origin.is_none()
+        if self.studio.review.origin().is_none()
             && let Some(draft) = self.studio_drafts.remove(&key)
         {
             self.studio = draft;
         }
-        if self.studio.origin == Some(key)
-            && let Some(revision) = self.studio.generation
-            && self.doc().map(Document::edit_generation) != Some(revision)
+        if let Some(source) = self.studio.review.source()
+            && source.origin == key
+            && self.doc().map(Document::edit_generation) != Some(source.revision)
         {
             self.studio = Studio::outdated(key);
         }
@@ -62,33 +60,34 @@ impl Editor {
         else {
             return;
         };
-        let draft = if self.studio.origin == Some(key) {
+        let draft = if self.studio.review.origin() == Some(key) {
             &mut self.studio
         } else if let Some(parked) = self.studio_drafts.get_mut(&key) {
             parked
         } else {
             return;
         };
-        if draft.generation != Some(revision) || draft.job.is_none() {
+        let source = ReviewSource { origin: key, revision };
+        if !matches!(draft.review, Review::Detecting { source: pending, .. } if pending == source) {
             return;
         }
-        draft.job = None;
         if current != revision {
             *draft = Studio::outdated(key);
         } else {
-            match result {
-                Ok(edits) if edits.is_empty() => {
-                    draft.review_notice = Some("No new fields found on this page.".into());
-                }
-                Ok(mut edits) => {
+            draft.review = match result {
+                Ok(mut edits) if !edits.is_empty() => {
                     suggestions::normalize_detected(&mut edits);
-                    draft.suggestions = edits;
+                    Review::Proposed {
+                        source,
+                        proposal: Proposal { edits, ..Proposal::default() },
+                    }
                 }
-                Err(error) => draft.review_notice = Some(error.to_string()),
-            }
-            if draft.suggestions.is_empty() {
-                draft.generation = None;
-            }
+                Ok(_) => Review::Notice {
+                    origin: key,
+                    message: "No new fields found on this page.".into(),
+                },
+                Err(error) => Review::Notice { origin: key, message: error.to_string() },
+            };
         }
         cx.notify();
     }
@@ -97,8 +96,10 @@ impl Editor {
 impl Studio {
     fn outdated(origin: (DocId, usize)) -> Self {
         Self {
-            origin: Some(origin),
-            review_notice: Some("The PDF changed. Detect fields again to review this page.".into()),
+            review: Review::Notice {
+                origin,
+                message: "The PDF changed. Detect fields again to review this page.".into(),
+            },
             ..Self::default()
         }
     }
@@ -115,20 +116,18 @@ mod tests {
         view.update(|w, cx| {
             editor.update(cx, |e, cx| {
                 let id = e.id().unwrap();
-                let revision = e.doc().unwrap().edit_generation();
-                e.studio.origin = Some((id, 0));
-                e.studio.generation = Some(revision);
-                e.studio.suggestions.push(Edit::AddField {
+                let proposal = e.stage_test_review();
+                proposal.edits.push(Edit::AddField {
                     page: 0,
                     rect: [20., 40., 120., 60.],
                     kind: NewField::Text { multiline: false },
                     name: Some("Company".into()),
                 });
-                e.studio.excluded.insert("Company".into());
+                proposal.excluded.insert("Company".into());
                 e.goto(1, cx);
                 assert!(!e.studio.reviewing());
                 e.goto(0, cx);
-                assert!(e.studio.excluded.contains("Company"));
+                assert!(e.studio.review.excluded("Company"));
                 let bytes = e
                     .workspace
                     .primary
@@ -146,7 +145,7 @@ mod tests {
                 assert!(!e.studio.reviewing());
                 e.switch(Some(id), cx);
                 e.dispatch(Command::TogglePanel(Panel::Studio), w, cx);
-                assert!(e.studio.excluded.contains("Company"));
+                assert!(e.studio.review.excluded("Company"));
                 e.dispatch(Command::Studio(Action::Cancel), w, cx);
                 e.goto(1, cx);
                 e.goto(0, cx);
@@ -182,11 +181,11 @@ mod tests {
         view.run_until_parked();
         view.update(|w, cx| {
             editor.update(cx, |e, cx| {
-                assert!(e.studio.suggestions.is_empty());
+                assert!(e.studio.review.suggestions().is_empty());
                 e.switch(Some(id), cx);
                 e.dispatch(Command::TogglePanel(Panel::Studio), w, cx);
-                assert!(!e.studio.suggestions.is_empty());
-                assert!(e.studio.job.is_none());
+                assert!(!e.studio.review.suggestions().is_empty());
+                assert!(!e.studio.review.detecting());
             })
         });
     }
@@ -199,8 +198,7 @@ mod tests {
         view.update(|_, cx| {
             editor.update(cx, |e, cx| {
                 let id = e.id().unwrap();
-                e.studio.origin = Some((id, 0));
-                e.studio.generation = Some(e.doc().unwrap().edit_generation());
+                e.stage_test_review();
                 e.goto(1, cx);
                 e.workspace
                     .primary
@@ -217,8 +215,8 @@ mod tests {
                 assert!(!e.studio.reviewing());
                 assert!(
                     e.studio
-                        .review_notice
-                        .as_deref()
+                        .review
+                        .notice()
                         .unwrap()
                         .contains("PDF changed")
                 );

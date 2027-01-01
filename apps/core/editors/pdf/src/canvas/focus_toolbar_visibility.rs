@@ -3,11 +3,60 @@ use super::*;
 pub(super) struct FocusToolbarVisibility {
     pub(super) bounds: Rc<Cell<Bounds<Pixels>>>,
     pub(super) controls: FocusHandle,
-    hide_timer: Option<Task<()>>,
-    hide_at: Instant,
+    reveal: ToolbarReveal,
     pointer: Option<Point<Pixels>>,
     hovered: bool,
     pub(super) menu_open: bool,
+}
+
+enum ToolbarReveal {
+    Inactive,
+    Until { deadline: Instant, _timer: Task<()> },
+}
+
+impl ToolbarReveal {
+    fn active(&self) -> bool {
+        matches!(self, Self::Until { .. })
+    }
+
+    fn on_timer(&mut self, now: Instant) -> Option<Instant> {
+        match self {
+            Self::Until { deadline, .. } if *deadline > now => Some(*deadline),
+            Self::Until { .. } | Self::Inactive => {
+                *self = Self::Inactive;
+                None
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum FullscreenToolbarMotion {
+    Settled { fullscreen: bool },
+    Transitioning { fullscreen: bool, started: Instant },
+}
+
+impl FullscreenToolbarMotion {
+    const DURATION: Duration = Duration::from_millis(180);
+
+    fn observe(self, fullscreen: bool, now: Instant) -> Option<Self> {
+        let previous = match self {
+            Self::Settled { fullscreen } | Self::Transitioning { fullscreen, .. } => fullscreen,
+        };
+        (previous != fullscreen).then_some(Self::Transitioning { fullscreen, started: now })
+    }
+
+    fn sample(self, now: Instant) -> (Self, Option<f32>) {
+        let Self::Transitioning { fullscreen, started } = self else {
+            return (self, None);
+        };
+        let elapsed = now.saturating_duration_since(started);
+        if elapsed >= Self::DURATION {
+            (Self::Settled { fullscreen }, None)
+        } else {
+            (self, Some(elapsed.as_secs_f32() / Self::DURATION.as_secs_f32()))
+        }
+    }
 }
 
 impl Editor {
@@ -16,20 +65,20 @@ impl Editor {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let fullscreen = window.is_fullscreen();
-        if self.toolbar_fullscreen != fullscreen {
-            self.toolbar_fullscreen = fullscreen;
-            self.toolbar_fullscreen_started = Some(cx.background_executor().now());
+        if let Some(next) = self.toolbar_fullscreen_motion.get().observe(
+            window.is_fullscreen(),
+            cx.background_executor().now(),
+        ) {
+            self.toolbar_fullscreen_motion.set(next);
             self.reveal_focus_toolbar(cx);
         }
-        if let Some(mode) = &mut self.focus_mode
+        if let Some(mode) = self.focus_mode_mut()
             && mode.toolbar.is_none()
         {
             mode.toolbar = Some(FocusToolbarVisibility {
                 bounds: Default::default(),
                 controls: cx.focus_handle(),
-                hide_timer: None,
-                hide_at: cx.background_executor().now(),
+                reveal: ToolbarReveal::Inactive,
                 pointer: None,
                 hovered: false,
                 menu_open: false,
@@ -39,23 +88,18 @@ impl Editor {
     }
 
     pub(super) fn fullscreen_toolbar_progress(&self, window: &mut Window, cx: &App) -> f32 {
-        let Some(start) = self.toolbar_fullscreen_started else {
-            return 1.;
-        };
-        let duration = Duration::from_millis(180);
-        let elapsed = cx
-            .background_executor()
-            .now()
-            .saturating_duration_since(start);
-        if cx.reduce_motion() || elapsed >= duration {
-            return 1.;
+        let (motion, progress) = self.toolbar_fullscreen_motion.get().sample(cx.background_executor().now());
+        self.toolbar_fullscreen_motion.set(motion);
+        if let Some(progress) = progress.filter(|_| !cx.reduce_motion()) {
+            window.request_animation_frame();
+            motion::ease_out(progress)
+        } else {
+            1.
         }
-        window.request_animation_frame();
-        motion::ease_out(elapsed.as_secs_f32() / duration.as_secs_f32())
     }
 
     fn focus_toolbar_visibility_mut(&mut self) -> Option<&mut FocusToolbarVisibility> {
-        self.focus_mode.as_mut()?.toolbar.as_mut()
+        self.focus_mode_mut()?.toolbar.as_mut()
     }
 
     pub(super) fn reveal_focus_toolbar(&mut self, cx: &mut Context<Self>) {
@@ -63,13 +107,17 @@ impl Editor {
             return;
         };
         // Pointer movement extends a single timer, including while dragging the grip.
-        state.hide_at = cx.background_executor().now() + Duration::from_millis(2200);
-        if state.hide_timer.is_some() {
+        let deadline = cx.background_executor().now() + Duration::from_millis(2200);
+        if let ToolbarReveal::Until {
+            deadline: current, ..
+        } = &mut state.reveal
+        {
+            *current = deadline;
             return;
         }
         cx.notify();
-        let mut deadline = state.hide_at;
-        state.hide_timer = Some(cx.spawn(async move |this, cx| {
+        let timer = cx.spawn(async move |this, cx| {
+            let mut deadline = deadline;
             loop {
                 let executor = cx.background_executor();
                 executor
@@ -77,18 +125,21 @@ impl Editor {
                     .await;
                 let Ok(Some(next)) = this.update(cx, |editor, cx| {
                     let state = editor.focus_toolbar_visibility_mut()?;
-                    if state.hide_at > cx.background_executor().now() {
-                        return Some(state.hide_at);
+                    let next = state.reveal.on_timer(cx.background_executor().now());
+                    if next.is_none() {
+                        cx.notify();
                     }
-                    state.hide_timer = None;
-                    cx.notify();
-                    None
+                    next
                 }) else {
                     break;
                 };
                 deadline = next;
             }
-        }));
+        });
+        state.reveal = ToolbarReveal::Until {
+            deadline,
+            _timer: timer,
+        };
     }
 
     pub(crate) fn focus_toolbar_pointer_moved(
@@ -143,12 +194,11 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Option<f32> {
         let show = self
-            .focus_mode
-            .as_ref()
+            .focus_mode()
             .and_then(|mode| mode.toolbar.as_ref())
             .is_some_and(|state| {
                 let focused = state.controls.contains_focused(window, cx);
-                let show = state.hide_timer.is_some()
+                let show = state.reveal.active()
                     || state.hovered
                     || cx.has_active_drag()
                     || state.menu_open

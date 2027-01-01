@@ -81,20 +81,166 @@ impl Fields {
     }
 }
 
+enum JumpStyle {
+    Instant,
+    Animated,
+}
+
+#[derive(Default)]
+enum PreviewMotion {
+    #[default]
+    User,
+    Jump(motion::PageJump),
+}
+
+#[derive(Clone, Copy)]
+enum ExpandedReveal {
+    Idle,
+    Requested { index: usize },
+}
+
+impl ExpandedReveal {
+    fn targets(self, index: usize) -> bool {
+        matches!(self, Self::Requested { index: target } if target == index)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ThumbScrollOwner {
+    User,
+    Following { expected: Pixels },
+}
+
+impl ThumbScrollOwner {
+    fn follows(self, current: Pixels) -> bool {
+        matches!(self, Self::Following { expected } if expected == current)
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+enum PreviewPan {
+    #[default]
+    Idle,
+    Dragging {
+        start: Point<Pixels>,
+        origin: Point<Pixels>,
+    },
+}
+
+impl PreviewPan {
+    fn active(self) -> bool {
+        matches!(self, Self::Dragging { .. })
+    }
+}
+
+enum PrinterCatalog {
+    Discovering { _task: Task<()> },
+    Ready(Vec<Printer>),
+}
+
+enum PrinterCapabilities {
+    None,
+    Loading { printer: String, _task: Task<()> },
+    Ready(Vec<DriverChoice>),
+}
+
+enum PrintPresentation {
+    Settings,
+    Choosing(picker::Picker),
+    ExpandedPreview,
+}
+
+enum PaperSelection {
+    MatchDocument(PrinterPaper),
+    Printer(PrinterPaper),
+}
+
+enum PrinterPaper {
+    Default(usize),
+    Selected {
+        index: usize,
+        preferred: PaperChoice,
+    },
+    Fallback {
+        index: usize,
+        preferred: PaperChoice,
+    },
+}
+
+impl PrinterPaper {
+    fn resolved(index: usize, paper: &PaperChoice, preferred: Option<PaperChoice>) -> Self {
+        match preferred {
+            Some(preferred)
+                if desktop_shell::print::same_paper_size(paper.size, preferred.size) =>
+            {
+                Self::Selected { index, preferred }
+            }
+            Some(preferred) => Self::Fallback { index, preferred },
+            None => Self::Default(index),
+        }
+    }
+
+    fn index(&self) -> usize {
+        match self {
+            Self::Default(index) | Self::Selected { index, .. } | Self::Fallback { index, .. } => {
+                *index
+            }
+        }
+    }
+
+    fn preferred(&self) -> Option<&PaperChoice> {
+        match self {
+            Self::Default(_) => None,
+            Self::Selected { preferred, .. } | Self::Fallback { preferred, .. } => Some(preferred),
+        }
+    }
+}
+
+impl PaperSelection {
+    fn printer_paper(&self) -> &PrinterPaper {
+        match self {
+            Self::MatchDocument(paper) | Self::Printer(paper) => paper,
+        }
+    }
+
+    fn update_printer_paper(&mut self, paper: PrinterPaper) {
+        match self {
+            Self::MatchDocument(current) | Self::Printer(current) => *current = paper,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum SettingOrigin {
+    Automatic,
+    Explicit,
+}
+
+impl SettingOrigin {
+    fn from_explicit(explicit: bool) -> Self {
+        if explicit {
+            Self::Explicit
+        } else {
+            Self::Automatic
+        }
+    }
+
+    fn is_explicit(self) -> bool {
+        matches!(self, Self::Explicit)
+    }
+}
+
 pub(crate) struct Setup {
     source: Source,
     docs: Option<DocsState>,
-    match_document: bool,
-    printers: Vec<Printer>,
+    printer_catalog: PrinterCatalog,
     printer: Option<usize>,
-    discovering: Option<Task<()>>,
-    driver_lookup: Option<Task<()>>,
-    driver: Vec<DriverChoice>,
+    capabilities: PrinterCapabilities,
     papers: Vec<PaperChoice>,
-    explicit_paper: Option<PaperChoice>,
+    paper_selection: PaperSelection,
     letter_document: bool,
-    explicit_sizing: bool,
-    explicit_orientation: bool,
+    sizing_origin: SettingOrigin,
+    orientation_origin: SettingOrigin,
     changed: bool,
     can_save: bool,
     options: Options,
@@ -105,9 +251,8 @@ pub(crate) struct Setup {
     subset: Subset,
     reverse: bool,
     more: bool,
-    picker: Option<picker::Picker>,
+    presentation: PrintPresentation,
     triggers: std::cell::RefCell<HashMap<&'static str, picker::Trigger>>,
-    expanded: bool,
     continuous: bool,
     preview_zoom: PreviewZoom,
     show_thumbs: bool,
@@ -121,37 +266,128 @@ pub(crate) struct Setup {
     thumb_offsets: std::rc::Rc<std::cell::RefCell<Vec<(f32, f32)>>>,
     expanded_scroll_y: std::rc::Rc<Cell<Pixels>>,
     inline_scroll_y: std::rc::Rc<Cell<Pixels>>,
-    expanded_jump: std::cell::RefCell<Option<motion::PageJump>>,
-    inline_jump: std::cell::RefCell<Option<motion::PageJump>>,
-    following_thumb: Cell<Option<Pixels>>,
-    pending_scroll: Cell<Option<usize>>,
-    preview_pan: Option<(Point<Pixels>, Point<Pixels>)>,
+    expanded_motion: std::cell::RefCell<PreviewMotion>,
+    inline_motion: std::cell::RefCell<PreviewMotion>,
+    thumb_scroll_owner: Cell<ThumbScrollOwner>,
+    expanded_reveal: Cell<ExpandedReveal>,
+    preview_pan: PreviewPan,
     preview_wheel: ::ui::PageWheel,
-    displayed_image: Option<Arc<RenderImage>>,
-    displayed_sides: usize,
-    displayed_spec: Option<String>,
+    preview_raster: PreviewRaster,
     side_images: HashMap<usize, Arc<RenderImage>>,
-    sheet_worker: Option<Task<()>>,
-    sheet_request: std::rc::Rc<()>,
+    sheet_batch: RasterBatch,
     thumbs: HashMap<usize, Arc<RenderImage>>,
-    thumb_worker: Option<Task<()>>,
-    thumb_request: std::rc::Rc<()>,
-    invalid: Option<Entity<InputState>>,
+    thumb_batch: RasterBatch,
     reveal_error: std::rc::Rc<std::cell::Cell<bool>>,
     scroll: ScrollHandle,
     pub(super) show_preview: bool,
     index: usize,
     prepared: Option<backend::Prepared>,
-    image: Option<Arc<RenderImage>>,
-    problem: Option<String>,
-    pub(super) submitting: bool,
-    submission_error: Option<String>,
-    worker: Option<Task<()>>,
-    preview_request: std::rc::Rc<()>,
+    preview_issue: Option<PreviewIssue>,
+    submission: Submission,
+    preview_work: PreviewWork,
     #[cfg(test)]
     preview_gate: Option<tests::PreviewGate>,
     #[cfg(test)]
     submission_gate: Option<tests::SubmissionGate>,
+}
+
+struct DisplayedSheet {
+    image: Arc<RenderImage>,
+    sides: usize,
+    spec: Option<String>,
+}
+
+#[derive(Default)]
+enum PreviewRaster {
+    #[default]
+    Empty,
+    Current(DisplayedSheet),
+    Retained(DisplayedSheet),
+}
+
+impl PreviewRaster {
+    fn displayed(&self) -> Option<&DisplayedSheet> {
+        match self {
+            Self::Current(sheet) | Self::Retained(sheet) => Some(sheet),
+            Self::Empty => None,
+        }
+    }
+}
+
+struct PreviewIssue {
+    message: String,
+    field: Option<Entity<InputState>>,
+}
+
+enum PreviewWork {
+    Idle,
+    Preparing { request: Rc<()>, _task: Task<()> },
+    RenderingSide { request: Rc<()>, _task: Task<()> },
+}
+
+impl PreviewWork {
+    fn matches(&self, expected: &Rc<()>) -> bool {
+        match self {
+            Self::Preparing { request, .. } | Self::RenderingSide { request, .. } => {
+                Rc::ptr_eq(request, expected)
+            }
+            Self::Idle => false,
+        }
+    }
+
+    #[cfg(test)]
+    fn take_task(&mut self) -> Option<Task<()>> {
+        match std::mem::replace(self, Self::Idle) {
+            Self::Preparing { _task, .. } | Self::RenderingSide { _task, .. } => Some(_task),
+            Self::Idle => None,
+        }
+    }
+}
+
+enum RasterBatch {
+    Idle,
+    Rendering { request: Rc<()>, _task: Task<()> },
+}
+
+impl RasterBatch {
+    fn matches(&self, expected: &Rc<()>) -> bool {
+        matches!(self, Self::Rendering { request, .. } if Rc::ptr_eq(request, expected))
+    }
+
+    fn finish(&mut self, request: &Rc<()>) {
+        if self.matches(request) {
+            *self = Self::Idle;
+        }
+    }
+}
+
+enum Submission {
+    Ready,
+    Sending { notice: Option<String> },
+    Failed(String),
+}
+
+impl Setup {
+    pub(super) fn submitting(&self) -> bool {
+        matches!(self.submission, Submission::Sending { .. })
+    }
+
+    fn submission_error(&self) -> Option<&str> {
+        match &self.submission {
+            Submission::Ready => None,
+            Submission::Sending { notice } => notice.as_deref(),
+            Submission::Failed(error) => Some(error),
+        }
+    }
+
+    fn set_submission_error(&mut self, error: Option<String>) {
+        match &mut self.submission {
+            Submission::Sending { notice } => *notice = error,
+            Submission::Ready | Submission::Failed(_) => {
+                self.submission = error.map_or(Submission::Ready, Submission::Failed);
+            }
+        }
+    }
 }
 
 // Only offer device settings advertised by this print queue.
@@ -174,21 +410,81 @@ impl Setup {
         }
     }
 
-    fn next_preview_request(&mut self) -> std::rc::Rc<()> {
-        self.preview_request = std::rc::Rc::new(());
-        self.preview_request.clone()
+    fn problem(&self) -> Option<&str> {
+        self.preview_issue.as_ref().map(|issue| issue.message.as_str())
+    }
+
+    fn invalid_field(&self) -> Option<&Entity<InputState>> {
+        self.preview_issue.as_ref()?.field.as_ref()
+    }
+
+    fn fail_preview(&mut self, error: anyhow::Error) {
+        let field = error
+            .downcast_ref::<plan::PlanError>()
+            .and_then(plan::PlanError::field)
+            .map(|field| self.fields.input(field).clone());
+        self.preview_issue = Some(PreviewIssue { message: error.to_string(), field });
     }
 
     fn printer(&self) -> Option<&Printer> {
-        self.printer.and_then(|i| self.printers.get(i))
+        self.printer.and_then(|i| self.printers().get(i))
+    }
+
+    fn printers(&self) -> &[Printer] {
+        match &self.printer_catalog {
+            PrinterCatalog::Discovering { .. } => &[],
+            PrinterCatalog::Ready(printers) => printers,
+        }
+    }
+
+    #[cfg(test)]
+    fn printers_mut(&mut self) -> &mut Vec<Printer> {
+        if matches!(self.printer_catalog, PrinterCatalog::Discovering { .. }) {
+            self.printer_catalog = PrinterCatalog::Ready(Vec::new());
+        }
+        match &mut self.printer_catalog {
+            PrinterCatalog::Ready(printers) => printers,
+            PrinterCatalog::Discovering { .. } => unreachable!("catalog made ready above"),
+        }
+    }
+
+    fn discovering_printers(&self) -> bool {
+        matches!(self.printer_catalog, PrinterCatalog::Discovering { .. })
+    }
+
+    fn loading_driver(&self) -> bool {
+        matches!(self.capabilities, PrinterCapabilities::Loading { .. })
+    }
+
+    fn driver_choices(&self) -> &[DriverChoice] {
+        match &self.capabilities {
+            PrinterCapabilities::Ready(choices) => choices,
+            _ => &[],
+        }
+    }
+
+    fn driver_choice_mut(&mut self, index: usize) -> Option<&mut DriverChoice> {
+        match &mut self.capabilities {
+            PrinterCapabilities::Ready(choices) => choices.get_mut(index),
+            _ => None,
+        }
+    }
+
+
+    fn match_document(&self) -> bool {
+        matches!(self.paper_selection, PaperSelection::MatchDocument(_))
+    }
+
+    fn paper_index(&self) -> usize {
+        self.paper_selection.printer_paper().index()
     }
 
     fn selected_paper(&self) -> &PaperChoice {
-        &self.papers[self.options.paper]
+        &self.papers[self.paper_index()]
     }
 
     pub(super) fn paper_label(&self) -> String {
-        if !self.match_document {
+        if !self.match_document() {
             return self.selected_paper().label.clone();
         }
         let sizes: Vec<(f64, f64)> = if let Some(job) = &self.prepared {
@@ -221,7 +517,7 @@ impl Setup {
     }
 
     fn effective_paper(&self, pages: &[PageInfo]) -> (f64, f64) {
-        if self.match_document
+        if self.match_document()
             && let Some(first) = pages.first()
         {
             let (w, h) = (f64::from(first.width), f64::from(first.height));
@@ -244,15 +540,15 @@ impl Setup {
         image: Arc<RenderImage>,
         cx: &mut Context<Editor>,
     ) {
-        if let Some(old) = self.image.replace(image.clone()) {
-            Self::drop_if_unused(old, cx);
-        }
-        if let Some(old) = self.displayed_image.replace(image.clone()) {
-            Self::drop_if_unused(old, cx);
-        }
-        if let Some(job) = &self.prepared {
-            self.displayed_sides = job.sheets().len();
-            self.displayed_spec = self.sheet_spec(false);
+        let Some(job) = &self.prepared else { return };
+        let current = DisplayedSheet {
+            image: image.clone(),
+            sides: job.sheets().len(),
+            spec: self.sheet_spec(false),
+        };
+        let previous = std::mem::replace(&mut self.preview_raster, PreviewRaster::Current(current));
+        if let PreviewRaster::Current(old) | PreviewRaster::Retained(old) = previous {
+            Self::drop_if_unused(old.image, cx);
         }
         if let Some(old) = self.side_images.insert(index, image) {
             Self::drop_if_unused(old, cx);
@@ -276,26 +572,31 @@ impl Setup {
         }
     }
 
-    fn clear_image(&mut self, cx: &mut Context<Editor>) {
-        if let Some(image) = self.image.take() {
-            // Keep the last painted image visible until the new raster arrives so the stage never flickers.
-            if let Some(old) = self.displayed_image.replace(image) {
-                Self::drop_if_unused(old, cx);
-            }
+    fn current_image(&self) -> Option<&Arc<RenderImage>> {
+        match &self.preview_raster {
+            PreviewRaster::Current(sheet) => Some(&sheet.image),
+            _ => None,
         }
     }
 
-    fn clear_displayed(&mut self, cx: &mut Context<Editor>) {
-        self.displayed_sides = 0;
-        self.displayed_spec = None;
-        if let Some(old) = self.displayed_image.take() {
-            Self::drop_if_unused(old, cx);
+    fn retain_displayed(&mut self) {
+        if matches!(self.preview_raster, PreviewRaster::Current(_))
+            && let PreviewRaster::Current(sheet) = std::mem::take(&mut self.preview_raster)
+        {
+            self.preview_raster = PreviewRaster::Retained(sheet);
+        }
+    }
+
+    fn clear_retained(&mut self, cx: &mut Context<Editor>) {
+        if matches!(self.preview_raster, PreviewRaster::Retained(_))
+            && let PreviewRaster::Retained(sheet) = std::mem::take(&mut self.preview_raster)
+        {
+            Self::drop_if_unused(sheet.image, cx);
         }
     }
 
     fn clear_side_images(&mut self, cx: &mut Context<Editor>) {
-        self.sheet_worker = None;
-        self.sheet_request = std::rc::Rc::new(());
+        self.sheet_batch = RasterBatch::Idle;
         let old: Vec<_> = self.side_images.drain().map(|(_, image)| image).collect();
         for image in old {
             Self::drop_if_unused(image, cx);
@@ -303,8 +604,7 @@ impl Setup {
     }
 
     fn clear_thumbs(&mut self, cx: &mut Context<Editor>) {
-        self.thumb_worker = None;
-        self.thumb_request = std::rc::Rc::new(());
+        self.thumb_batch = RasterBatch::Idle;
         let old: Vec<_> = self.thumbs.drain().map(|(_, image)| image).collect();
         for image in old {
             Self::drop_if_unused(image, cx);
@@ -316,18 +616,17 @@ impl Setup {
             .get(&index)
             .or_else(|| {
                 (index == self.index)
-                    .then_some(self.image.as_ref())
+                    .then_some(self.current_image())
                     .flatten()
             })
             .or_else(|| self.thumbs.get(&index))
     }
 
     fn fallback_image(&self) -> Option<&Arc<RenderImage>> {
-        self.image
-            .as_ref()
+        self.current_image()
             .or_else(|| self.side_images.get(&self.index))
             .or_else(|| self.thumbs.get(&self.index))
-            .or(self.displayed_image.as_ref())
+            .or_else(|| self.preview_raster.displayed().map(|sheet| &sheet.image))
     }
 
     fn continuous_window(&self, total: usize) -> std::ops::Range<usize> {
@@ -337,8 +636,18 @@ impl Setup {
     }
 
     fn follow_thumbnail(&self) {
-        self.following_thumb
-            .set(Some(self.thumbs_scroll.offset().y));
+        self.thumb_scroll_owner.set(ThumbScrollOwner::Following {
+            expected: self.thumbs_scroll.offset().y,
+        });
+    }
+
+    fn request_expanded_reveal(&self, index: usize) {
+        self.expanded_reveal
+            .set(ExpandedReveal::Requested { index });
+    }
+
+    fn cancel_preview_pan(&mut self) -> bool {
+        std::mem::take(&mut self.preview_pan).active()
     }
 
     fn thumbnail_offset(&self, index: usize) -> Pixels {
@@ -359,62 +668,60 @@ impl Setup {
         px(-clamped.min(max_scroll))
     }
 
-    fn start_continuous_jump(&self, animate: bool, cx: &App) {
+    fn start_continuous_jump(&self, style: JumpStyle, cx: &App) {
         if !self.continuous {
             return;
         }
-        let (scroll, jump) = if self.expanded {
-            (&self.preview_scroll, &self.expanded_jump)
+        let (scroll, motion) = if self.preview_expanded() {
+            (&self.preview_scroll, &self.expanded_motion)
         } else {
-            (&self.inline_scroll, &self.inline_jump)
+            (&self.inline_scroll, &self.inline_motion)
         };
-        *jump.borrow_mut() = Some(if animate {
-            motion::PageJump::animated(scroll.offset(), cx)
-        } else {
-            motion::PageJump::Instant
+        *motion.borrow_mut() = PreviewMotion::Jump(match style {
+            JumpStyle::Instant => motion::PageJump::Instant,
+            JumpStyle::Animated => motion::PageJump::animated(scroll.offset(), cx),
         });
     }
 
-    fn cancel_continuous_jump(&self, expanded: bool) {
-        let jump = if expanded {
-            &self.expanded_jump
+    fn continuous_motion(&self, expanded: bool) -> &std::cell::RefCell<PreviewMotion> {
+        if expanded {
+            &self.expanded_motion
         } else {
-            &self.inline_jump
-        };
-        *jump.borrow_mut() = None;
+            &self.inline_motion
+        }
+    }
+
+    fn user_controls_continuous_scroll(&self, expanded: bool) {
+        *self.continuous_motion(expanded).borrow_mut() = PreviewMotion::User;
     }
 
     fn is_jumping(&self, expanded: bool) -> bool {
-        let jump = if expanded {
-            &self.expanded_jump
-        } else {
-            &self.inline_jump
-        };
-        jump.borrow().is_some()
+        matches!(
+            *self.continuous_motion(expanded).borrow(),
+            PreviewMotion::Jump(_)
+        )
     }
 
     fn apply_continuous_jump(&self, expanded: bool, max_scroll: f32, window: &Window, cx: &App) {
-        let (scroll, offsets, last_y, jump_cell) = if expanded {
+        let (scroll, offsets, last_y) = if expanded {
             (
                 &self.preview_scroll,
                 &self.expanded_sheet_offsets,
                 &self.expanded_scroll_y,
-                &self.expanded_jump,
             )
         } else {
             (
                 &self.inline_scroll,
                 &self.inline_sheet_offsets,
                 &self.inline_scroll_y,
-                &self.inline_jump,
             )
         };
-        let mut jump_guard = jump_cell.borrow_mut();
-        let Some(jump) = jump_guard.as_ref() else {
+        let mut motion = self.continuous_motion(expanded).borrow_mut();
+        let PreviewMotion::Jump(jump) = &*motion else {
             return;
         };
         let Some(&(top, _)) = offsets.borrow().get(self.index) else {
-            *jump_guard = None;
+            *motion = PreviewMotion::User;
             return;
         };
         let target_y = px(-top.clamp(0., max_scroll.max(0.)));
@@ -423,7 +730,7 @@ impl Setup {
         scroll.set_offset(next);
         last_y.set(next.y);
         if (f32::from(next.y) - f32::from(target_y)).abs() <= 0.5 {
-            *jump_guard = None;
+            *motion = PreviewMotion::User;
         }
     }
 
@@ -527,7 +834,7 @@ impl Editor {
                     .selection
                     .iter()
                     .copied()
-                    .filter(|_| self.grid || self.selection.len() > 1)
+                    .filter(|_| self.grid() || self.selection.len() > 1)
                     .collect();
                 (
                     source,
@@ -604,7 +911,7 @@ impl Editor {
             cx.subscribe_in(&input, w, move |editor, _, ev, w, cx| {
                 if matches!(ev, InputEvent::Change) {
                     if let Some(s) = editor.print_setup() {
-                        s.submission_error = None;
+                        s.set_submission_error(None);
                     }
                     if !copies {
                         if let Some(s) = editor.print_setup() {
@@ -638,8 +945,7 @@ impl Editor {
                         .iter()
                         .position(|p| Some(&p.name) == e.prefs.last_printer.as_ref())
                         .or_else(|| printers.iter().position(|p| p.default));
-                    setup.printers = printers;
-                    setup.discovering = None;
+                    setup.printer_catalog = PrinterCatalog::Ready(printers);
                     if preferred.is_some() {
                         setup.load_printer(preferred, &e.prefs.printing, w, cx);
                         e.refresh_print(w, cx);
@@ -649,10 +955,8 @@ impl Editor {
             });
         });
         let (papers, paper) = paper_choices(Vec::new(), None, None, None, letter_document);
-        let mut options = Options {
-            paper,
-            ..Options::from_preset::<DocumentJob>(None, letter_document)
-        };
+        let mut options = Options::from_preset::<DocumentJob>(None, letter_document);
+        let default_paper = PrinterPaper::Default(paper);
         if is_docs {
             options.sizing = SizeMode::Actual;
             options.orientation = Orientation::Auto;
@@ -661,17 +965,18 @@ impl Editor {
         let setup = Setup {
             source,
             docs,
-            match_document: is_docs,
-            printers: vec![],
+            printer_catalog: PrinterCatalog::Discovering { _task: discovering },
             printer: None,
-            discovering: Some(discovering),
-            driver_lookup: None,
-            driver: Vec::new(),
+            capabilities: PrinterCapabilities::None,
             papers,
-            explicit_paper: None,
+            paper_selection: if is_docs {
+                PaperSelection::MatchDocument(default_paper)
+            } else {
+                PaperSelection::Printer(default_paper)
+            },
             letter_document,
-            explicit_sizing: false,
-            explicit_orientation: false,
+            sizing_origin: SettingOrigin::Automatic,
+            orientation_origin: SettingOrigin::Automatic,
             changed: false,
             can_save,
             options,
@@ -682,9 +987,8 @@ impl Editor {
             subset: Subset::All,
             reverse: false,
             more: false,
-            picker: None,
+            presentation: PrintPresentation::Settings,
             triggers: Default::default(),
-            expanded: false,
             continuous: true,
             preview_zoom: PreviewZoom::Fit,
             show_thumbs: true,
@@ -698,33 +1002,25 @@ impl Editor {
             thumb_offsets: Default::default(),
             expanded_scroll_y: Default::default(),
             inline_scroll_y: Default::default(),
-            expanded_jump: Default::default(),
-            inline_jump: Default::default(),
-            following_thumb: Cell::new(None),
-            pending_scroll: Cell::new(None),
-            preview_pan: None,
+            expanded_motion: Default::default(),
+            inline_motion: Default::default(),
+            thumb_scroll_owner: Cell::new(ThumbScrollOwner::User),
+            expanded_reveal: Cell::new(ExpandedReveal::Idle),
+            preview_pan: PreviewPan::Idle,
             preview_wheel: ::ui::PageWheel::default(),
-            displayed_image: None,
-            displayed_sides: 0,
-            displayed_spec: None,
+            preview_raster: PreviewRaster::Empty,
             side_images: HashMap::new(),
-            sheet_worker: None,
-            sheet_request: std::rc::Rc::new(()),
+            sheet_batch: RasterBatch::Idle,
             thumbs: HashMap::new(),
-            thumb_worker: None,
-            thumb_request: std::rc::Rc::new(()),
-            invalid: None,
+            thumb_batch: RasterBatch::Idle,
             reveal_error: Default::default(),
             scroll: ScrollHandle::new(),
             show_preview: false,
             index: 0,
             prepared: None,
-            image: None,
-            problem: None,
-            submitting: false,
-            submission_error: None,
-            worker: None,
-            preview_request: std::rc::Rc::new(()),
+            preview_issue: None,
+            submission: Submission::Ready,
+            preview_work: PreviewWork::Idle,
             #[cfg(test)]
             preview_gate: None,
             #[cfg(test)]
@@ -807,26 +1103,20 @@ impl Editor {
         let Some(setup) = self.print_setup() else {
             return;
         };
-        setup.worker = None;
-        let request = setup.next_preview_request();
-        setup.clear_image(cx);
+        setup.preview_work = PreviewWork::Idle;
+        setup.retain_displayed();
         setup.clear_side_images(cx);
         setup.clear_thumbs(cx);
-        setup.preview_pan = None;
+        setup.cancel_preview_pan();
         setup.prepared = None;
-        setup.problem = None;
-        setup.invalid = None;
-        setup.submission_error = None;
+        setup.preview_issue = None;
+        setup.set_submission_error(None);
         cx.notify();
         let (plan, snapshot) = match plan {
             Ok(plan) => plan,
             Err(error) => {
-                setup.clear_displayed(cx);
-                setup.invalid = error
-                    .downcast_ref::<plan::PlanError>()
-                    .and_then(plan::PlanError::field)
-                    .map(|field| setup.fields.input(field).clone());
-                setup.problem = Some(error.to_string());
+                setup.clear_retained(cx);
+                setup.fail_preview(error);
                 return;
             }
         };
@@ -835,7 +1125,9 @@ impl Editor {
         let gate = setup.preview_gate.take();
         // Keeping the task in the dialog cancels obsolete updates and the debounce timer.
         let timer = cx.background_executor().timer(Duration::from_millis(120));
-        setup.worker = Some(cx.spawn_in(w, async move |editor, cx| {
+        let request = Rc::new(());
+        let expected = request.clone();
+        let task = cx.spawn_in(w, async move |editor, cx| {
             timer.await;
             let result = cx
                 .background_spawn(async move {
@@ -854,16 +1146,17 @@ impl Editor {
                 editor.update(cx, |editor, cx| {
                     let Some(setup) = editor
                         .print_setup()
-                        .filter(|setup| std::rc::Rc::ptr_eq(&setup.preview_request, &request))
+                        .filter(|setup| setup.preview_work.matches(&expected))
                     else {
                         return;
                     };
+                    setup.preview_work = PreviewWork::Idle;
                     match result {
                         Ok((job, index, image)) => {
                             setup.index = index;
                             setup.prepared = Some(job);
                             setup.set_current_image(index, image, cx);
-                            let should_thumbs = setup.expanded && setup.show_thumbs;
+                            let should_thumbs = setup.preview_expanded() && setup.show_thumbs;
                             let should_continuous = setup.continuous;
                             if should_thumbs {
                                 editor.ensure_print_thumbs(cx);
@@ -873,14 +1166,15 @@ impl Editor {
                             }
                         }
                         Err(err) => {
-                            setup.clear_displayed(cx);
-                            setup.problem = Some(err.to_string());
+                            setup.clear_retained(cx);
+                            setup.fail_preview(err);
                         }
                     }
                     cx.notify();
                 })
             });
-        }));
+        });
+        setup.preview_work = PreviewWork::Preparing { request, _task: task };
     }
 
     fn refresh_docs_print(
@@ -904,7 +1198,7 @@ impl Editor {
             .filter(|(cached_key, ..)| *cached_key == key)
             .map(|(_, bytes, pages)| (bytes.clone(), pages.clone()));
         let snapshot = docs.snapshot.clone();
-        let match_document = setup.match_document;
+        let match_document = setup.match_document();
         let input = setup.docs_plan_input(cx);
         let cached_plan = if let Some(error) = active_error {
             Err(error)
@@ -919,26 +1213,20 @@ impl Editor {
         let Some(setup) = self.print_setup() else {
             return;
         };
-        setup.worker = None;
-        let request = setup.next_preview_request();
-        setup.clear_image(cx);
+        setup.preview_work = PreviewWork::Idle;
+        setup.retain_displayed();
         setup.clear_side_images(cx);
         setup.clear_thumbs(cx);
-        setup.preview_pan = None;
+        setup.cancel_preview_pan();
         setup.prepared = None;
-        setup.problem = None;
-        setup.invalid = None;
-        setup.submission_error = None;
+        setup.preview_issue = None;
+        setup.set_submission_error(None);
         cx.notify();
         let (cached_job, source_to_render) = match cached_plan {
             Ok(pair) => pair,
             Err(error) => {
-                setup.clear_displayed(cx);
-                setup.invalid = error
-                    .downcast_ref::<plan::PlanError>()
-                    .and_then(plan::PlanError::field)
-                    .map(|field| setup.fields.input(field).clone());
-                setup.problem = Some(error.to_string());
+                setup.clear_retained(cx);
+                setup.fail_preview(error);
                 return;
             }
         };
@@ -946,7 +1234,9 @@ impl Editor {
         #[cfg(test)]
         let gate = setup.preview_gate.take();
         let timer = cx.background_executor().timer(Duration::from_millis(120));
-        setup.worker = Some(cx.spawn_in(w, async move |editor, cx| {
+        let request = Rc::new(());
+        let expected = request.clone();
+        let task = cx.spawn_in(w, async move |editor, cx| {
             timer.await;
             let result = cx
                 .background_spawn(async move {
@@ -986,10 +1276,11 @@ impl Editor {
                 editor.update(cx, |editor, cx| {
                     let Some(setup) = editor
                         .print_setup()
-                        .filter(|setup| std::rc::Rc::ptr_eq(&setup.preview_request, &request))
+                        .filter(|setup| setup.preview_work.matches(&expected))
                     else {
                         return;
                     };
+                    setup.preview_work = PreviewWork::Idle;
                     match result {
                         Ok((outcome, rendered)) => {
                             if let Some((rendered_key, bytes, pages)) = rendered
@@ -1003,7 +1294,7 @@ impl Editor {
                                     setup.index = index;
                                     setup.prepared = Some(job);
                                     setup.set_current_image(index, image, cx);
-                                    let should_thumbs = setup.expanded && setup.show_thumbs;
+                                    let should_thumbs = setup.preview_expanded() && setup.show_thumbs;
                                     let should_continuous = setup.continuous;
                                     if should_thumbs {
                                         editor.ensure_print_thumbs(cx);
@@ -1013,24 +1304,21 @@ impl Editor {
                                     }
                                 }
                                 Err(err) => {
-                                    setup.clear_displayed(cx);
-                                    setup.invalid = err
-                                        .downcast_ref::<plan::PlanError>()
-                                        .and_then(plan::PlanError::field)
-                                        .map(|field| setup.fields.input(field).clone());
-                                    setup.problem = Some(err.to_string());
+                                    setup.clear_retained(cx);
+                                    setup.fail_preview(err);
                                 }
                             }
                         }
                         Err(err) => {
-                            setup.clear_displayed(cx);
-                            setup.problem = Some(err.to_string());
+                            setup.clear_retained(cx);
+                            setup.fail_preview(err);
                         }
                     }
                     cx.notify();
                 })
             });
-        }));
+        });
+        setup.preview_work = PreviewWork::Preparing { request, _task: task };
     }
 
     fn preview_side(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -1044,13 +1332,13 @@ impl Editor {
             return;
         }
         setup.index = index;
-        setup.preview_pan = None;
-        setup.problem = None;
-        setup.start_continuous_jump(true, cx);
-        if setup.expanded && setup.show_thumbs {
+        setup.cancel_preview_pan();
+        setup.preview_issue = None;
+        setup.start_continuous_jump(JumpStyle::Animated, cx);
+        if setup.preview_expanded() && setup.show_thumbs {
             setup.follow_thumbnail();
         }
-        let should_thumbs = setup.expanded && setup.show_thumbs;
+        let should_thumbs = setup.preview_expanded() && setup.show_thumbs;
         let should_continuous = setup.continuous;
         #[cfg(test)]
         let gate = setup.preview_gate.take();
@@ -1060,10 +1348,11 @@ impl Editor {
             .is_none()
             .then(|| setup.side_images.get(&index).cloned())
             .flatten();
-        setup.clear_image(cx);
-        let request = setup.next_preview_request();
+        setup.retain_displayed();
+        let request = Rc::new(());
+        let expected = request.clone();
         let timer = cx.background_executor().timer(Duration::from_millis(45));
-        setup.worker = Some(cx.spawn(async move |editor, cx| {
+        let task = cx.spawn(async move |editor, cx| {
             timer.await;
             let result = if let Some(image) = cached {
                 Ok(image)
@@ -1081,10 +1370,11 @@ impl Editor {
             let _ = editor.update(cx, |editor, cx| {
                 let Some(setup) = editor
                     .print_setup()
-                    .filter(|setup| std::rc::Rc::ptr_eq(&setup.preview_request, &request))
+                    .filter(|setup| setup.preview_work.matches(&expected))
                 else {
                     return;
                 };
+                setup.preview_work = PreviewWork::Idle;
                 match result {
                     Ok(image) => {
                         setup.set_current_image(index, image, cx);
@@ -1093,13 +1383,14 @@ impl Editor {
                         }
                     }
                     Err(err) => {
-                        setup.clear_displayed(cx);
-                        setup.problem = Some(err.to_string());
+                        setup.clear_retained(cx);
+                        setup.fail_preview(err);
                     }
                 }
                 cx.notify();
             });
-        }));
+        });
+        setup.preview_work = PreviewWork::RenderingSide { request, _task: task };
         if should_thumbs {
             self.ensure_print_thumbs(cx);
         }
@@ -1129,7 +1420,7 @@ impl Editor {
         if let Some(cached) = setup.side_images.get(&visible).cloned() {
             setup.set_current_image(visible, cached, cx);
         }
-        let should_thumbs = setup.expanded && setup.show_thumbs;
+        let should_thumbs = setup.preview_expanded() && setup.show_thumbs;
         if should_thumbs {
             self.ensure_print_thumbs(cx);
         }
@@ -1162,9 +1453,9 @@ impl Editor {
         if missing.is_empty() {
             return;
         }
-        setup.sheet_request = std::rc::Rc::new(());
-        let request = setup.sheet_request.clone();
-        setup.sheet_worker = Some(cx.spawn(async move |editor, cx| {
+        let request = Rc::new(());
+        let expected = request.clone();
+        let task = cx.spawn(async move |editor, cx| {
             for index in missing {
                 let job = job.clone();
                 let rendered = cx.background_spawn(async move { job.preview(index) }).await;
@@ -1172,12 +1463,12 @@ impl Editor {
                     .update(cx, |editor, cx| {
                         let Some(setup) = editor
                             .print_setup()
-                            .filter(|s| std::rc::Rc::ptr_eq(&s.sheet_request, &request))
+                            .filter(|s| s.sheet_batch.matches(&expected))
                         else {
                             return false;
                         };
                         if let Ok(image) = rendered {
-                            if index == setup.index && setup.image.is_none() {
+                            if index == setup.index && setup.current_image().is_none() {
                                 setup.set_current_image(index, image, cx);
                             } else {
                                 if let Some(old) = setup.side_images.insert(index, image) {
@@ -1191,17 +1482,23 @@ impl Editor {
                     })
                     .unwrap_or(false);
                 if !keep_going {
-                    break;
+                    return;
                 }
             }
-        }));
+            let _ = editor.update(cx, |editor, _| {
+                if let Some(setup) = editor.print_setup() {
+                    setup.sheet_batch.finish(&expected);
+                }
+            });
+        });
+        setup.sheet_batch = RasterBatch::Rendering { request, _task: task };
     }
 
     fn ensure_print_thumbs(&mut self, cx: &mut Context<Self>) {
         let Some(setup) = self.print_setup() else {
             return;
         };
-        if !setup.expanded || !setup.show_thumbs {
+        if !setup.preview_expanded() || !setup.show_thumbs {
             return;
         }
         let Some(job) = setup.prepared.clone() else {
@@ -1218,9 +1515,9 @@ impl Editor {
         if missing.is_empty() {
             return;
         }
-        setup.thumb_request = std::rc::Rc::new(());
-        let request = setup.thumb_request.clone();
-        setup.thumb_worker = Some(cx.spawn(async move |editor, cx| {
+        let request = Rc::new(());
+        let expected = request.clone();
+        let task = cx.spawn(async move |editor, cx| {
             for index in missing {
                 let job = job.clone();
                 let rendered = cx
@@ -1230,7 +1527,7 @@ impl Editor {
                     .update(cx, |editor, cx| {
                         let Some(setup) = editor
                             .print_setup()
-                            .filter(|s| std::rc::Rc::ptr_eq(&s.thumb_request, &request))
+                            .filter(|s| s.thumb_batch.matches(&expected))
                         else {
                             return false;
                         };
@@ -1242,10 +1539,16 @@ impl Editor {
                     })
                     .unwrap_or(false);
                 if !keep_going {
-                    break;
+                    return;
                 }
             }
-        }));
+            let _ = editor.update(cx, |editor, _| {
+                if let Some(setup) = editor.print_setup() {
+                    setup.thumb_batch.finish(&expected);
+                }
+            });
+        });
+        setup.thumb_batch = RasterBatch::Rendering { request, _task: task };
     }
 }
 

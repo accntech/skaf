@@ -673,7 +673,7 @@ fn closing_a_save_toast_over_the_word_ruler_does_not_edit_the_document(cx: &mut 
     view.simulate_click(close, Modifiers::default());
     view.update(|w, cx| {
         let e = editor.read(cx);
-        assert!(e.notices.toast.is_none());
+        assert!(e.notices.toast().is_none());
         assert_eq!(e.word().unwrap().session().rev(), revision);
         w.draw(cx).clear(cx);
     });

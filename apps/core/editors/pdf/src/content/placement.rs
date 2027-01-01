@@ -33,15 +33,15 @@ impl Editor {
         thumbnail: Arc<RenderImage>,
         area: Option<BoxFrame>,
     ) {
-        self.content.draft = Some(Draft::Image(Box::new(ImageDraft {
-            thumbnail: Some(thumbnail),
-            qr_code: matches!(source, ImageSource::QrCode { .. }),
-            source,
-            area,
-            drag: None,
-            preview: Default::default(),
-            validated: None,
-        })));
+        self.content
+            .replace_draft(Some(Draft::Image(Box::new(ImageDraft {
+                thumbnail: Some(thumbnail),
+                qr_code: matches!(source, ImageSource::QrCode { .. }),
+                source,
+                area,
+                drag: None,
+                preview: Default::default(),
+            }))));
     }
 
     pub(crate) fn stage_qr_code(
@@ -90,7 +90,7 @@ impl Editor {
         let path = path.to_owned();
         let name = document::name(&path);
         let ticket = self.content.ticket.fetch_add(1, Ordering::Relaxed) + 1;
-        self.content.loading = true;
+        self.content.image_load = ImageLoad::Loading { ticket };
         let open = cx.background_spawn(async move {
             let bytes = skaf_pdf_engine::input::read(&path)?;
             let (width, height, rgba) = skaf_pdf_engine::Document::canvas_image_thumbnail(&bytes)
@@ -110,10 +110,11 @@ impl Editor {
             let result = open.await;
             let _ = cx.update(|window, cx| {
                 editor.update(cx, |editor, cx| {
-                    if editor.content.ticket.load(Ordering::Relaxed) != ticket {
+                    if editor.content.ticket.load(Ordering::Relaxed) != ticket
+                        || !editor.content.image_load.finish(ticket)
+                    {
                         return;
                     }
-                    editor.content.loading = false;
                     match result {
                         Ok((source, thumbnail)) => editor.place_new_image(source, thumbnail, None),
                         Err(error) if error.is::<InvalidImage>() => {
@@ -155,8 +156,8 @@ impl Editor {
             return 0;
         }
         draft
-            .validated
-            .as_ref()
+            .preview
+            .validation()
             .and_then(|validated| validated.placement)
             .map(|placement| placement.area)
             .or(draft.area)
@@ -165,7 +166,7 @@ impl Editor {
     }
 
     pub(crate) fn begin_qr_edit(&mut self, index: usize, rect: Rect, cx: &mut Context<Self>) {
-        self.content.draft = None;
+        self.content.replace_draft(None);
         self.prepare_picture_drag(vec![PictureTarget::Added(index)], rect, cx);
     }
 

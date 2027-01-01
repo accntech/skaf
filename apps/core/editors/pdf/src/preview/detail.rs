@@ -97,8 +97,13 @@ struct DraftKey {
 
 struct Draft {
     key: DraftKey,
-    image: Option<Arc<RenderImage>>,
-    _task: Task<()>,
+    phase: DraftRender,
+}
+
+enum DraftRender {
+    Rendering { _task: Task<()> },
+    Ready(Arc<RenderImage>),
+    Unavailable,
 }
 
 #[derive(Default)]
@@ -118,7 +123,15 @@ impl Detail {
         if let Some((_, image)) = self.page.take() {
             discard(image, cx);
         }
-        if let Some(image) = self.draft.take().and_then(|d| d.image) {
+        self.clear_draft(cx);
+    }
+
+    fn clear_draft(&mut self, cx: &mut App) {
+        if let Some(Draft {
+            phase: DraftRender::Ready(image),
+            ..
+        }) = self.draft.take()
+        {
             discard(image, cx);
         }
     }
@@ -165,9 +178,7 @@ impl Detail {
             })
         });
         if self.draft.as_ref().map(|d| d.key) != key {
-            if let Some(image) = self.draft.take().and_then(|d| d.image) {
-                discard(image, cx);
-            }
+            self.clear_draft(cx);
             if let Some(key) = key {
                 let task = cx.spawn(async move |editor, cx| {
                     // Coalesce fast edits to a numeric field before rasterizing.
@@ -189,29 +200,33 @@ impl Detail {
                             key.corners.squircle,
                         )
                     });
-                    let Ok(Some(job)) = job else { return };
-                    let image = cx
-                        .background_spawn(async move {
-                            let out = job().ok()?;
-                            ::ui::raster_bgra(out.width, out.height, out.bgra).ok()
-                        })
-                        .await;
-                    if let Some(image) = image {
-                        let _ = editor.update(cx, |e, cx| {
-                            if let Some(d) = &mut e.preview.detail.draft
-                                && d.key == key
-                                && e.preview.generation == key.request.tag
-                            {
-                                d.image = Some(image);
+                    let image = match job {
+                        Ok(Some(job)) => {
+                            cx.background_spawn(async move {
+                                let out = job().ok()?;
+                                ::ui::raster_bgra(out.width, out.height, out.bgra).ok()
+                            })
+                            .await
+                        }
+                        _ => None,
+                    };
+                    let _ = editor.update(cx, |e, cx| {
+                        if let Some(d) = &mut e.preview.detail.draft
+                            && d.key == key
+                            && e.preview.generation == key.request.tag
+                            && matches!(d.phase, DraftRender::Rendering { .. })
+                        {
+                            let visible = image.is_some();
+                            d.phase = image.map_or(DraftRender::Unavailable, DraftRender::Ready);
+                            if visible {
                                 cx.notify();
                             }
-                        });
-                    }
+                        }
+                    });
                 });
                 self.draft = Some(Draft {
                     key,
-                    image: None,
-                    _task: task,
+                    phase: DraftRender::Rendering { _task: task },
                 });
             }
         }
@@ -264,7 +279,10 @@ impl Preview {
                     && d.key.request.tag == self.generation
                     && self.main_ready(page)
             })
-            .and_then(|d| layer(d.key.request, d.image.as_ref()?));
+            .and_then(|d| match &d.phase {
+                DraftRender::Ready(image) => layer(d.key.request, image),
+                _ => None,
+            });
         [base, draft].into_iter().flatten()
     }
 }

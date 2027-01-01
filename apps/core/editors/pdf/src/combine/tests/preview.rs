@@ -1,3 +1,4 @@
+use super::super::PreviewBatch;
 use super::*;
 
 #[test]
@@ -59,7 +60,7 @@ fn combine_preview_holds_the_painted_page_during_rapid_turns(cx: &mut TestAppCon
     let assert_preview = |view: &mut VisualTestContext, requested, shown| {
         view.update(|_, cx| {
             let ws = editor.read(cx).combine.as_ref().unwrap();
-            assert!(ws.overlay == Some(Overlay::Preview(detail(requested))));
+            assert!(ws.overlay() == Some(Overlay::Preview(detail(requested))));
             // Prioritize the requested page, then forward, then backward, even
             // while an older image is still painted.
             let expected: &[usize] = match requested {
@@ -97,7 +98,7 @@ fn combine_preview_holds_the_painted_page_during_rapid_turns(cx: &mut TestAppCon
     view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
             let ws = editor.combine.as_mut().unwrap();
-            ws.preview_busy = true;
+            ws.preview_batch = PreviewBatch::Rendering;
             ws.retain_images(|key| key.size != PreviewSize::Detail || key.page == 0, cx);
         });
     });
@@ -123,7 +124,7 @@ fn combine_preview_holds_the_painted_page_during_rapid_turns(cx: &mut TestAppCon
         editor.update(cx, |editor, cx| {
             let ws = editor.combine.as_mut().unwrap();
             ws.retain_images(|key| *key != detail(1), cx);
-            ws.preview_busy = false;
+            ws.preview_batch = PreviewBatch::Idle;
             cx.notify();
         });
     });
@@ -135,7 +136,7 @@ fn combine_preview_holds_the_painted_page_during_rapid_turns(cx: &mut TestAppCon
     view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
             let ws = editor.combine.as_mut().unwrap();
-            ws.preview_busy = true;
+            ws.preview_batch = PreviewBatch::Rendering;
             ws.retain_images(|key| *key != detail(1), cx);
         });
     });
@@ -144,7 +145,7 @@ fn combine_preview_holds_the_painted_page_during_rapid_turns(cx: &mut TestAppCon
     assert_eq!(painted(&mut view, "Page 3 of 4"), third);
     view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
-            editor.combine.as_mut().unwrap().preview_busy = false;
+            editor.combine.as_mut().unwrap().preview_batch = PreviewBatch::Idle;
             cx.notify();
         });
     });
@@ -161,7 +162,17 @@ fn combine_preview_holds_the_painted_page_during_rapid_turns(cx: &mut TestAppCon
     view.simulate_click(point(px(450.), px(315.)), Modifiers::default());
     assert_preview(&mut view, 3, 3);
     view.simulate_click(point(px(8.), px(315.)), Modifiers::default());
-    view.update(|_, cx| assert!(editor.read(cx).combine.as_ref().unwrap().overlay.is_none()));
+    view.update(|_, cx| {
+        assert!(
+            editor
+                .read(cx)
+                .combine
+                .as_ref()
+                .unwrap()
+                .overlay()
+                .is_none()
+        )
+    });
 }
 
 #[test]

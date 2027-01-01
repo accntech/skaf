@@ -1,3 +1,4 @@
+use super::super::PreviewWork;
 use super::*;
 
 #[gpui::test]
@@ -9,7 +10,7 @@ fn obsolete_print_save_picker_cannot_write_or_close_a_new_print_dialog(cx: &mut 
     assert!(cx.did_prompt_for_new_path());
     view.update(|w, cx| {
         editor.update(cx, |editor, cx| {
-            assert!(setup(editor).submitting);
+            assert!(setup(editor).submitting());
             // Ordinary dismissal is disabled while submitting. Exercise programmatic replacement.
             editor.show(Form::Print, w, cx);
         });
@@ -20,10 +21,10 @@ fn obsolete_print_save_picker_cannot_write_or_close_a_new_print_dialog(cx: &mut 
     click(&mut view, "accept");
     let (image, expected) = view.update(|_, cx| {
         let s = setup(editor.read(cx));
-        assert!(s.submitting);
+        assert!(s.submitting());
         assert!(!s.action(cx).1);
         (
-            s.image.as_ref().unwrap().clone(),
+            s.current_image().unwrap().clone(),
             s.prepared.as_ref().unwrap().pdf().unwrap(),
         )
     });
@@ -37,10 +38,10 @@ fn obsolete_print_save_picker_cannot_write_or_close_a_new_print_dialog(cx: &mut 
         let current = editor.read(cx);
         assert!(current.dialog.as_ref().unwrap().scope == scope);
         let s = setup(current);
-        assert!(s.submitting);
+        assert!(s.submitting());
         assert!(!s.action(cx).1);
-        assert!(s.submission_error.is_none());
-        assert!(std::sync::Arc::ptr_eq(s.image.as_ref().unwrap(), &image));
+        assert!(s.submission_error().is_none());
+        assert!(std::sync::Arc::ptr_eq(s.current_image().unwrap(), &image));
     });
 
     let path = dir.path().join("current.pdf");
@@ -82,7 +83,7 @@ fn obsolete_spool_failure_preserves_new_submission_and_saved_preset(cx: &mut Tes
     let (release_old, finished_old) = hold_submission(&mut view);
     let old_scope = view.update(|w, cx| {
         editor.update(cx, |editor, cx| {
-            assert!(setup(editor).submitting);
+            assert!(setup(editor).submitting());
             assert!(Preferences::load().printing["Office"].mode == Mode::Poster);
             let old_scope = editor.dialog.as_ref().unwrap().scope.clone();
             editor.show(Form::Print, w, cx);
@@ -96,7 +97,7 @@ fn obsolete_spool_failure_preserves_new_submission_and_saved_preset(cx: &mut Tes
         let editor = editor.read(cx);
         let new_scope = editor.dialog.as_ref().unwrap().scope.clone();
         assert!(old_scope != new_scope);
-        (new_scope, setup(editor).image.as_ref().unwrap().clone())
+        (new_scope, setup(editor).current_image().unwrap().clone())
     });
 
     release_old.try_send(()).unwrap();
@@ -106,10 +107,10 @@ fn obsolete_spool_failure_preserves_new_submission_and_saved_preset(cx: &mut Tes
         let editor = editor.read(cx);
         assert!(editor.dialog.as_ref().unwrap().scope == new_scope);
         let s = setup(editor);
-        assert!(s.submitting);
+        assert!(s.submitting());
         assert!(!s.action(cx).1);
-        assert!(s.submission_error.is_none());
-        assert!(std::sync::Arc::ptr_eq(s.image.as_ref().unwrap(), &image));
+        assert!(s.submission_error().is_none());
+        assert!(std::sync::Arc::ptr_eq(s.current_image().unwrap(), &image));
         for prefs in [&editor.prefs, &Preferences::load()] {
             assert_eq!(prefs.last_printer.as_deref(), Some("Office"));
             assert!(prefs.printing["Office"].mode == Mode::Multiple);
@@ -124,11 +125,10 @@ fn obsolete_spool_failure_preserves_new_submission_and_saved_preset(cx: &mut Tes
         let current = editor.read(cx);
         assert!(current.dialog.as_ref().unwrap().scope == new_scope);
         let s = setup(current);
-        assert!(!s.submitting);
+        assert!(!s.submitting());
         assert!(s.action(cx).1);
         assert!(
-            s.submission_error
-                .as_deref()
+            s.submission_error()
                 .is_some_and(|message| message.contains("Native printing is disabled in tests."))
         );
     });
@@ -161,7 +161,11 @@ fn compact_tools_open_print_and_cancel_pending_work(cx: &mut TestAppContext) {
     assert!(!probe.release.is_closed());
     view.update(|_, cx| {
         let s = setup(editor.read(cx));
-        assert!(s.worker.is_some() && s.image.is_none() && s.prepared.is_none());
+        assert!(
+            matches!(s.preview_work, PreviewWork::Preparing { .. })
+                && s.current_image().is_none()
+                && s.prepared.is_none()
+        );
         assert!(!s.action(cx).1);
     });
     click(&mut view, "cancel");
@@ -181,15 +185,15 @@ fn cancelled_and_failed_print_exports_keep_the_dialog(cx: &mut TestAppContext) {
     assert!(cx.did_prompt_for_new_path());
     view.update(|_, cx| {
         let s = setup(editor.read(cx));
-        assert!(s.submitting);
+        assert!(s.submitting());
         assert!(!s.action(cx).1);
     });
     cx.simulate_new_path_selection(|_| None);
     view.run_until_parked();
     view.update(|_, cx| {
         let s = setup(editor.read(cx));
-        assert!(!s.submitting);
-        assert!(s.submission_error.is_none());
+        assert!(!s.submitting());
+        assert!(s.submission_error().is_none());
         assert!(s.action(cx).1);
     });
 
@@ -200,8 +204,8 @@ fn cancelled_and_failed_print_exports_keep_the_dialog(cx: &mut TestAppContext) {
     view.run_until_parked();
     view.update(|_, cx| {
         let s = setup(editor.read(cx));
-        assert!(!s.submitting);
-        assert!(s.submission_error.is_some());
+        assert!(!s.submitting());
+        assert!(s.submission_error().is_some());
         assert!(s.action(cx).1);
     });
 
@@ -220,9 +224,9 @@ fn print_click_remembers_the_queue_and_settings_even_if_spooling_fails(cx: &mut 
         editor.update(cx, |e, cx| {
             let s = e.print_setup().unwrap();
             add_printer(s);
-            s.printers[0].default = false;
+            s.printers_mut()[0].default = false;
             cx.notify();
-            s.printers[0].clone()
+            s.printers_mut()[0].clone()
         })
     });
     click(&mut view, "Range");
@@ -235,7 +239,7 @@ fn print_click_remembers_the_queue_and_settings_even_if_spooling_fails(cx: &mut 
     settle(&mut view);
     view.update(|_, cx| {
         let e = editor.read(cx);
-        assert!(setup(e).submission_error.is_some());
+        assert!(setup(e).submission_error().is_some());
         assert!(Preferences::load().printing.contains_key("Office"));
     });
     click(&mut view, "Size");

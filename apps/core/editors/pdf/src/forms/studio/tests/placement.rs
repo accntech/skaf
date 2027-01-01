@@ -153,7 +153,7 @@ fn compact_placement_has_a_direct_route_back_to_properties(cx: &mut TestAppConte
         editor.update(cx, |e, cx| {
             e.dispatch(Command::Studio(StudioAction::Place(Kind::Radio)), w, cx);
             e.dispatch(Command::Studio(StudioAction::Center), w, cx);
-            assert!(!e.compact_inspector_open);
+            assert!(!e.compact_drawers.inspector());
         });
         w.draw(cx).clear(cx);
     });
@@ -163,14 +163,14 @@ fn compact_placement_has_a_direct_route_back_to_properties(cx: &mut TestAppConte
     let back = view.debug_bounds("studio-return").unwrap();
     view.simulate_click(back.center(), Modifiers::default());
     view.update(|w, cx| {
-        assert!(editor.read(cx).compact_inspector_open);
+        assert!(editor.read(cx).compact_drawers.inspector());
         w.draw(cx).clear(cx);
     });
     assert!(view.debug_bounds("studio-radio-add").is_some());
     assert!(view.debug_bounds("studio-return").is_none());
     view.simulate_keystrokes("escape");
     view.update(|w, cx| {
-        assert!(!editor.read(cx).compact_inspector_open);
+        assert!(!editor.read(cx).compact_drawers.inspector());
         w.draw(cx).clear(cx);
     });
     assert!(view.debug_bounds("studio-return").is_some());
@@ -201,9 +201,9 @@ fn cancelling_a_studio_drag_prevents_a_late_release_from_inserting_a_field(
     view.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            assert!(e.studio.drag.is_some());
+            assert!(e.studio.canvas.drag().is_some());
             e.dispatch(Command::Studio(StudioAction::Cancel), w, cx);
-            assert!(e.studio.drag.is_none());
+            assert!(e.studio.canvas.drag().is_none());
         })
     });
     view.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());

@@ -34,8 +34,8 @@ fn late_print_preview_cannot_replace_the_current_sheet_or_pdf(cx: &mut TestAppCo
             editor
                 .print_setup()
                 .unwrap()
-                .worker
-                .take()
+                .preview_work
+                .take_task()
                 .unwrap()
                 .detach();
         });
@@ -47,7 +47,7 @@ fn late_print_preview_cannot_replace_the_current_sheet_or_pdf(cx: &mut TestAppCo
     view.update(|_, cx| {
         let setup = setup(editor.read(cx));
         assert!(!setup.action(cx).1);
-        assert!(setup.image.is_none());
+        assert!(setup.current_image().is_none());
         assert!(setup.prepared.is_none());
     });
     settle(&mut view);
@@ -56,7 +56,7 @@ fn late_print_preview_cannot_replace_the_current_sheet_or_pdf(cx: &mut TestAppCo
         assert!(setup.action(cx).1);
         let job = setup.prepared.as_ref().unwrap();
         assert_eq!(pdf::sheet_pages(job.sheets()), vec![vec![1]]);
-        let image = setup.image.as_ref().unwrap();
+        let image = setup.current_image().unwrap();
         assert_ne!(first_image.as_bytes(0), image.as_bytes(0));
         assert_eq!(image.as_bytes(0), job.preview(0).unwrap().as_bytes(0));
         (image.clone(), job.pdf().unwrap())
@@ -71,7 +71,7 @@ fn late_print_preview_cannot_replace_the_current_sheet_or_pdf(cx: &mut TestAppCo
     view.update(|_, cx| {
         let setup = setup(editor.read(cx));
         assert!(std::sync::Arc::ptr_eq(
-            setup.image.as_ref().unwrap(),
+            setup.current_image().unwrap(),
             &second_image
         ));
         assert_eq!(
@@ -118,7 +118,7 @@ fn late_print_sheet_cannot_replace_the_current_image_or_job(cx: &mut TestAppCont
     view.update(|_, cx| {
         let s = setup(editor.read(cx));
         assert_eq!(s.index, 1);
-        assert!(s.image.is_none());
+        assert!(s.current_image().is_none());
         assert!(Arc::ptr_eq(
             &s.prepared.as_ref().unwrap().pdf().unwrap(),
             &pdf
@@ -134,8 +134,8 @@ fn late_print_sheet_cannot_replace_the_current_image_or_job(cx: &mut TestAppCont
             editor
                 .print_setup()
                 .unwrap()
-                .worker
-                .take()
+                .preview_work
+                .take_task()
                 .unwrap()
                 .detach();
         });
@@ -146,7 +146,7 @@ fn late_print_sheet_cannot_replace_the_current_image_or_job(cx: &mut TestAppCont
         let s = setup(editor.read(cx));
         assert_eq!(s.index, 0);
         assert!(s.action(cx).1);
-        let image = s.image.as_ref().unwrap();
+        let image = s.current_image().unwrap();
         assert_ne!(image.as_bytes(0), obsolete.as_bytes(0));
         assert_eq!(image.as_bytes(0), job.preview(0).unwrap().as_bytes(0));
         image.clone()
@@ -158,12 +158,12 @@ fn late_print_sheet_cannot_replace_the_current_image_or_job(cx: &mut TestAppCont
     view.update(|_, cx| {
         let s = setup(editor.read(cx));
         assert_eq!(s.index, 0);
-        assert!(Arc::ptr_eq(s.image.as_ref().unwrap(), &current_image));
+        assert!(Arc::ptr_eq(s.current_image().unwrap(), &current_image));
         assert!(Arc::ptr_eq(
             &s.prepared.as_ref().unwrap().pdf().unwrap(),
             &pdf
         ));
-        assert!(s.problem.is_none());
+        assert!(s.problem().is_none());
         assert!(s.action(cx).1);
     });
     assert!(view.debug_bounds("print-paper").is_some());
@@ -251,8 +251,8 @@ fn capture_print() -> anyhow::Result<()> {
                 ) {
                     add_printer(s);
                     if name.starts_with("destination") {
-                        s.printers[0].description = "EPSON L5290 Series-2BC2AC".into();
-                        s.printers.push(super::super::Printer {
+                        s.printers_mut()[0].description = "EPSON L5290 Series-2BC2AC".into();
+                        s.printers_mut().push(super::super::Printer {
                             name: "Office2".into(),
                             description: "EPSON L5290 Series Office".into(),
                             default: false,
@@ -260,7 +260,7 @@ fn capture_print() -> anyhow::Result<()> {
                         });
                     }
                     if name == "long" {
-                        s.printers[0].description =
+                        s.printers_mut()[0].description =
                             "Finance Department LaserJet Pro MFP 4101fdw".into();
                     }
                     if name == "regular" {
@@ -279,7 +279,7 @@ fn capture_print() -> anyhow::Result<()> {
                         e.refresh_print(w, cx);
                     }
                 } else if matches!(name, "zoom" | "small-zoom") {
-                    s.expanded = true;
+                    s.expand_preview();
                 }
             });
         })?;
@@ -326,7 +326,7 @@ fn capture_print() -> anyhow::Result<()> {
             })?;
             cx.run_until_parked();
             cx.update_window(window.into(), |_, w, cx| {
-                assert_eq!(setup(editor.read(cx)).picker.as_ref().unwrap().label, label);
+                assert_eq!(setup(editor.read(cx)).choices().unwrap().label, label);
                 w.draw(cx).clear(cx)
             })?;
         }

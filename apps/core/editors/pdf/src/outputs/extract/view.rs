@@ -3,7 +3,7 @@ use super::*;
 impl Editor {
     pub(crate) fn organizer_panel(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let c = self.colors();
-        let busy = self.organizer.busy;
+        let busy = self.organizer.busy();
         let presets = self.page_range_presets(cx);
         let range = &self.organizer.range;
         let invalid = self.organizer.range_error.is_some();
@@ -177,7 +177,7 @@ impl Editor {
     fn page_range_presets(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         use gpui_component::menu::DropdownMenu as _;
         let editor = cx.weak_entity();
-        let busy = self.organizer.busy;
+        let busy = self.organizer.busy();
         let c = self.colors();
         ::ui::ComboControl::trigger("page-range-presets", "Page selection presets", !busy, c)
             .debug_selector(|| "page-range-presets".into())
@@ -214,7 +214,7 @@ impl Editor {
     fn extract_popover(&self, cx: &Context<Self>) -> Popover {
         let c = self.colors();
         let state = &self.organizer;
-        let busy = state.busy;
+        let busy = state.busy();
         let allowed = !self.selection.is_empty() && state.range_error.is_none();
         let can_delete = self.selection.len() < self.count();
         let confirm = if busy { "Extracting…" } else { "Extract" };
@@ -231,7 +231,7 @@ impl Editor {
         .px(px(7.))
         .gap(px(5.))
         .outline()
-        .selected(state.extract_open)
+        .selected(state.extraction.is_open())
         .enabled(allowed && !busy)
         .tip("Extract pages")
         .child(icon("file-output", 15.))
@@ -265,10 +265,12 @@ impl Editor {
                 ::ui::Checkbox::new(
                     "extract-delete",
                     "Delete pages after extracting",
-                    state.delete && can_delete,
+                    state.extraction.options().delete && can_delete,
                     cx.listener(|editor, value: &bool, _, cx| {
-                        editor.organizer.delete = *value;
-                        editor.organizer.extract_error = None;
+                        editor
+                            .organizer
+                            .extraction
+                            .edit_options(|options| options.delete = *value);
                         cx.notify();
                     }),
                 )
@@ -280,10 +282,12 @@ impl Editor {
                 ::ui::Checkbox::new(
                     "extract-separate",
                     "Extract pages as separate files",
-                    state.separate,
+                    state.extraction.options().separate,
                     cx.listener(|editor, value: &bool, _, cx| {
-                        editor.organizer.separate = *value;
-                        editor.organizer.extract_error = None;
+                        editor
+                            .organizer
+                            .extraction
+                            .edit_options(|options| options.separate = *value);
                         cx.notify();
                     }),
                 )
@@ -307,7 +311,7 @@ impl Editor {
                         .child("Extracted PDFs open without the source password."),
                 )
             })
-            .when_some(state.extract_error.clone(), |card, error| {
+            .when_some(state.extraction.error().map(str::to_owned), |card, error| {
                 card.child(div().text_size(px(12.)).text_color(c.danger).child(error))
             })
             .child(
@@ -317,7 +321,10 @@ impl Editor {
                         confirm,
                         cx.listener(|editor, _, window, cx| {
                             if let Err(error) = editor.start_extraction(window, cx) {
-                                editor.organizer.extract_error = Some(format!("{error:#}"));
+                                editor
+                                    .organizer
+                                    .extraction
+                                    .set_error(Some(format!("{error:#}")));
                                 cx.notify();
                             }
                         }),
@@ -333,14 +340,14 @@ impl Editor {
         Popover::new("extract-popover")
             .anchor(Anchor::LeftCenter)
             .offset(px(8.))
-            .open(state.extract_open)
+            .open(state.extraction.is_open())
             .overlay_closable(!busy)
             .trigger_with(move |_, _, _| trigger.into_any_element())
             .on_open_change(move |open, _, cx| {
                 let _ = editor.update(cx, |editor, cx| {
-                    if !editor.organizer.busy {
+                    if !editor.organizer.busy() {
                         if *open && allowed {
-                            editor.organizer.extract_open = true;
+                            editor.organizer.extraction.open();
                         } else {
                             editor.organizer.dismiss();
                         }

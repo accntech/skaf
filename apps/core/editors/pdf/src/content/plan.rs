@@ -15,13 +15,37 @@ pub(super) fn capped_scale(page: &PageInfo, requested: f32) -> f32 {
     requested.min(cap)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FrameSource {
+    Automatic,
+    Drawn,
+    Saved,
+}
+
+impl FrameSource {
+    pub(super) fn transformed(self, moved: bool) -> Self {
+        if self == Self::Automatic && moved {
+            Self::Drawn
+        } else {
+            self
+        }
+    }
+
+    pub(super) fn original(self) -> Self {
+        if self == Self::Saved {
+            Self::Saved
+        } else {
+            Self::Automatic
+        }
+    }
+}
+
 pub(super) struct Paragraph {
     pub page: usize,
     pub block: Option<usize>,
     pub area: BoxFrame,
     pub original: BoxFrame,
-    pub framed: bool,
-    pub saved_frame: bool,
+    pub frame: FrameSource,
     pub invisible: bool,
     pub text: String,
     pub style: BlockStyle,
@@ -32,7 +56,7 @@ pub(super) struct Paragraph {
 impl Paragraph {
     pub(super) fn request(self, info: &PageInfo) -> ParagraphRequest {
         let mut style = self.style;
-        let mut frame = self.framed.then(|| to_pdf(self.area, info));
+        let mut frame = (self.frame != FrameSource::Automatic).then(|| to_pdf(self.area, info));
         if self.block.is_some()
             && let Some(placement) = frame
         {
@@ -50,7 +74,9 @@ impl Paragraph {
             let b = origin(self.original);
             let delta = [a[0] - b[0], a[1] - b[1]];
             style.offset = (delta[0].hypot(delta[1]) > 1e-5).then_some(delta);
-            if self.saved_frame || (self.area.size[0] - self.original.size[0]).abs() > 1e-5 {
+            if self.frame == FrameSource::Saved
+                || (self.area.size[0] - self.original.size[0]).abs() > 1e-5
+            {
                 style.width = Some(placement.size[0].max(4.));
             }
             // Scans need the existing paper/ink replacement path. Never turn
@@ -101,8 +127,7 @@ mod tests {
             block: Some(1),
             area: moved,
             original,
-            framed: true,
-            saved_frame: false,
+            frame: FrameSource::Drawn,
             invisible: true,
             text: "new".into(),
             style: Default::default(),
@@ -114,6 +139,32 @@ mod tests {
         assert_eq!(request.style.offset, Some([5., -8.]));
         assert_eq!(request.style.width, Some(40.));
         assert_eq!(request.box_rect, [5., 282., 45., 292.]);
+    }
+
+    #[test]
+    fn saved_text_frame_keeps_its_width_when_drawing_alone_would_not() {
+        let area = BoxFrame::from_rect([0., 0., 20., 10.]);
+        let request = |frame| {
+            Paragraph {
+                page: 0,
+                block: Some(1),
+                area,
+                original: area,
+                frame,
+                invisible: false,
+                text: "new".into(),
+                style: Default::default(),
+                reflow: false,
+                imports: vec![],
+            }
+            .request(&test_page())
+        };
+        assert!(request(FrameSource::Automatic).frame.is_none());
+        assert!(request(FrameSource::Drawn).frame.is_some());
+        assert_eq!(request(FrameSource::Drawn).style.width, None);
+        assert_eq!(request(FrameSource::Saved).style.width, Some(20.));
+        assert!(FrameSource::Drawn.original() == FrameSource::Automatic);
+        assert!(FrameSource::Saved.transformed(false) == FrameSource::Saved);
     }
 
     #[test]

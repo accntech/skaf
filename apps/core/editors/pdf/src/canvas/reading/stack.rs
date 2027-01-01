@@ -2,20 +2,45 @@ use super::*;
 
 impl PageStack {
     pub(crate) fn jump(&mut self) {
-        self.key_scroll.cancel();
-        self.following_thumbnail = None;
-        self.jump = Some(PageJump::Instant);
+        self.thumbnail_scroll = ThumbnailScroll::Manual;
+        self.motion = ReadingMotion::Jump(PageJump::Instant);
     }
 
     pub(crate) fn animating_jump(&self) -> bool {
-        matches!(self.jump, Some(PageJump::Animated { .. }))
+        matches!(self.motion, ReadingMotion::Jump(PageJump::Animated { .. }))
     }
 
     pub(crate) fn animate_jump(&mut self, from: Point<Pixels>, sidebar: Pixels, cx: &App) {
-        self.key_scroll.cancel();
-        self.following_thumbnail = Some(sidebar);
+        self.follow_thumbnail(sidebar);
         self.last_scroll = -from.y;
-        self.jump = Some(PageJump::animated(from, cx));
+        self.motion = ReadingMotion::Jump(PageJump::animated(from, cx));
+    }
+
+    pub(super) fn follow_thumbnail(&mut self, expected: Pixels) {
+        self.thumbnail_scroll = ThumbnailScroll::Following { expected };
+    }
+
+    pub(super) fn cancel_jump(&mut self) {
+        if matches!(self.motion, ReadingMotion::Jump(_)) {
+            self.motion = ReadingMotion::Manual;
+        }
+    }
+
+    pub(super) fn key_step(
+        &mut self,
+        offset: Pixels,
+        limit: Pixels,
+        delta: Pixels,
+        now: std::time::Instant,
+    ) {
+        let mut scroll = match std::mem::take(&mut self.motion) {
+            ReadingMotion::Keyboard(scroll) => scroll,
+            _ => ::ui::ScrollMotion::default(),
+        };
+        scroll.key_step(offset, limit, delta, now);
+        if scroll.is_active() {
+            self.motion = ReadingMotion::Keyboard(scroll);
+        }
     }
 
     pub(super) fn jump_offset(
@@ -24,14 +49,17 @@ impl PageStack {
         window: &Window,
         cx: &App,
     ) -> Option<Point<Pixels>> {
-        let jump = self.jump.take()?;
-        let top = self.sheets.get(page)?.scroll_top;
-        let target = point(px(0.), -top.min(self.max_scroll(self.key?.viewport)));
-        let offset = jump.offset(target, window, cx);
-        if offset != target {
-            self.jump = Some(jump);
+        let ReadingMotion::Jump(jump) = &self.motion else {
+            return None;
+        };
+        let target = self.sheets.get(page).zip(self.key).map(|(sheet, key)| {
+            point(px(0.), -sheet.scroll_top.min(self.max_scroll(key.viewport)))
+        });
+        let offset = target.map(|target| jump.offset(target, window, cx));
+        if offset == target {
+            self.motion = ReadingMotion::Manual;
         }
-        Some(offset)
+        offset
     }
 
     fn layout(&mut self, key: StackKey, doc: &Document) {

@@ -108,14 +108,13 @@ fn invalid_image_shows_a_toast_without_starting_placement(cx: &mut TestAppContex
     view.run_until_parked();
     view.update(|_, cx| {
         let editor = editor.read(cx);
-        assert!(!editor.content.loading);
+        assert!(!editor.content.image_load.active());
         assert!(editor.content.draft.is_none());
         assert!(editor.dialog.is_none());
         assert!(
             editor
                 .notices
-                .toast
-                .as_ref()
+                .toast()
                 .unwrap()
                 .1
                 .contains("selected image")
@@ -129,7 +128,7 @@ fn invalid_image_shows_a_toast_without_starting_placement(cx: &mut TestAppContex
     view.run_until_parked();
     view.update(|_, cx| {
         let editor = editor.read(cx);
-        assert!(editor.notices.toast.is_none());
+        assert!(editor.notices.toast().is_none());
         assert!(editor.dialog.is_some());
     });
 }
@@ -332,7 +331,7 @@ fn save_as_resumes_after_confirming_an_overlapping_picture(cx: &mut TestAppConte
             assert!(e.nudge_image([40., 0.], w, cx));
             e.dispatch(Command::Save(true), w, cx);
             assert!(e.dialog.is_none());
-            assert!(e.content.pending_command.is_some());
+            assert!(e.content.continuation.command().is_some());
         })
     });
     view.run_until_parked();
@@ -454,7 +453,7 @@ fn delete_key_removes_only_the_selected_image_and_undo_restores_it(cx: &mut Test
         assert_eq!(images.len(), 1);
         assert_eq!(images[0].rect, neighbor);
         assert!(e.dialog.is_none() && e.content.draft.is_none());
-        assert!(matches!(e.notices.notice_action, Some(Command::Undo)));
+        assert!(matches!(e.notices.notice_action(), Some(Command::Undo)));
     });
 
     let undo = if cfg!(target_os = "macos") {

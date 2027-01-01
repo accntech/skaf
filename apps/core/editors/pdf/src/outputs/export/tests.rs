@@ -64,7 +64,7 @@ fn custom_page_tiles_and_range_share_the_export_order(cx: &mut TestAppContext) {
     view.update(|_, cx| {
         let editor = editor.read(cx);
         let form = form(editor);
-        let export = form.export.as_deref().unwrap();
+        let export = form.export().unwrap();
         assert_eq!(export.range.read(cx).value(), "4, 2-3");
         assert!(matches!(form.plan(cx, false).unwrap().operation,
             Operation::Images(pages, _, _) if pages == [3, 1, 2]));
@@ -97,8 +97,7 @@ fn image_export_uses_options_from_the_active_format(cx: &mut TestAppContext) {
     click(&mut view, "JPEG");
     view.update(|w, cx| {
         let quality = form(editor.read(cx))
-            .export
-            .as_deref()
+            .export()
             .unwrap()
             .jpeg_quality
             .clone();
@@ -134,8 +133,7 @@ fn compact_export_keeps_the_footer_visible_during_preview_scroll(cx: &mut TestAp
     assert!(footer.bottom() < px(460.));
     view.update(|w, cx| {
         let scroll = form(editor.read(cx))
-            .export
-            .as_deref()
+            .export()
             .unwrap()
             .scroll
             .clone();
@@ -204,8 +202,7 @@ fn invalid_resolution_blocks_enter_and_old_picker_cannot_save(cx: &mut TestAppCo
     click(&mut view, "TIFF");
     let resolution = view.update(|_, cx| {
         form(editor.read(cx))
-            .export
-            .as_ref()
+            .export()
             .unwrap()
             .resolution
             .clone()
@@ -554,7 +551,7 @@ fn save_as_pdf_preserves_open_tab_and_externally_changed_destinations(cx: &mut T
     view.update(|w, cx| {
         editor.update(cx, |editor, cx| {
             assert!(editor.dialog.is_none());
-            let (_, message) = editor.notices.toast.as_ref().unwrap();
+            let (_, message) = editor.notices.toast().unwrap();
             assert!(message.contains("open in another document"));
             let doc = editor.doc().unwrap();
             assert!(doc.dirty);

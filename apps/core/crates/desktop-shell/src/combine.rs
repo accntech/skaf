@@ -82,39 +82,46 @@ impl Item {
     }
 }
 
-pub fn toggle_pages(items: &mut Vec<Item>, index: usize) -> Option<usize> {
-    if !can_toggle(items, index) {
-        return None;
+enum Toggle {
+    Expand,
+    Collapse,
+}
+
+fn toggle_action(items: &[Item], index: usize) -> Option<Toggle> {
+    let item = items.get(index)?;
+    match &item.pages {
+        Pages::File(pages) => (pages.len() > 1).then_some(Toggle::Expand),
+        Pages::Page(_) => [index.checked_sub(1), index.checked_add(1)]
+            .into_iter()
+            .flatten()
+            .filter_map(|i| items.get(i))
+            .any(|other| other.is_page_of(item.source))
+            .then_some(Toggle::Collapse),
     }
+}
+
+pub fn toggle_pages(items: &mut Vec<Item>, index: usize) -> Option<usize> {
+    let action = toggle_action(items, index)?;
     let item = &items[index];
     let source = item.source;
-    let selected = match &item.pages {
-        Pages::File(pages) => {
-            let expanded = pages.iter().map(|&page| Item { source, pages: Pages::Page(page) }).collect::<Vec<_>>();
+    match action {
+        Toggle::Expand => {
+            let expanded = item.pages.included().iter().map(|&page| Item { source, pages: Pages::Page(page) }).collect::<Vec<_>>();
             items.splice(index..=index, expanded);
-            index
+            Some(index)
         }
-        Pages::Page(_) => {
+        Toggle::Collapse => {
             let first = (0..index).rev().take_while(|&i| items[i].is_page_of(source)).last().unwrap_or(index);
             let last = (index + 1..items.len()).take_while(|&i| items[i].is_page_of(source)).last().unwrap_or(index);
             let pages = items[first..=last].iter().flat_map(|item| item.pages.included().iter().copied()).collect();
             items.splice(first..=last, [Item { source, pages: Pages::File(pages) }]);
-            first
+            Some(first)
         }
-    };
-    Some(selected)
+    }
 }
 
 pub fn can_toggle(items: &[Item], index: usize) -> bool {
-    let Some(item) = items.get(index) else {
-        return false;
-    };
-    match &item.pages {
-        Pages::File(pages) => pages.len() > 1,
-        Pages::Page(_) => {
-            [index.checked_sub(1), index.checked_add(1)].into_iter().flatten().filter_map(|i| items.get(i)).any(|other| other.is_page_of(item.source))
-        }
-    }
+    toggle_action(items, index).is_some()
 }
 
 pub fn folder_files(folders: Vec<PathBuf>) -> Result<Vec<PathBuf>> {

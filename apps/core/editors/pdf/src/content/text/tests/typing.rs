@@ -17,8 +17,8 @@ fn deleting_only_a_space_waits_for_redraw_and_preserves_focus(cx: &mut TestAppCo
         let Some(Draft::Text(d)) = e.content.draft.as_ref() else {
             panic!()
         };
-        assert_eq!(d.painted_text.as_ref().unwrap().value, "a b");
-        assert!(d.preview.image.is_some());
+        assert_eq!(d.preview.painted_text().unwrap().value, "a b");
+        assert!(d.preview.image().is_some());
         let input = d.input.clone();
         let depth = e.doc().unwrap().undo_depth();
         super::super::select(&input, 1, 1, cx);
@@ -31,9 +31,9 @@ fn deleting_only_a_space_waits_for_redraw_and_preserves_focus(cx: &mut TestAppCo
         let Some(Draft::Text(d)) = e.content.draft.as_ref() else {
             panic!()
         };
-        assert!(d.preview.checking && !d.painted_reflowed);
-        assert_eq!(d.painted_text.as_ref().unwrap().value, "a b");
-        assert!(d.preview.image.is_some() && e.preview.main_ready(e.page()));
+        assert!(d.preview.checking() && !d.preview.reflowed());
+        assert_eq!(d.preview.painted_text().unwrap().value, "a b");
+        assert!(d.preview.image().is_some() && e.preview.main_ready(e.page()));
         assert!(e.preview.image(e.page(), true).is_some());
         assert_eq!(d.input.read(cx).value().as_str(), "ab");
         assert!(d.input.read(cx).focus_handle(cx).is_focused(w));
@@ -46,8 +46,8 @@ fn deleting_only_a_space_waits_for_redraw_and_preserves_focus(cx: &mut TestAppCo
         let Some(Draft::Text(d)) = e.content.draft.as_ref() else {
             panic!()
         };
-        assert!(!d.preview.checking && d.preview.image.is_some());
-        assert_eq!(d.painted_text.as_ref().unwrap().value, "ab");
+        assert!(!d.preview.checking() && d.preview.image().is_some());
+        assert_eq!(d.preview.painted_text().unwrap().value, "ab");
         assert!(d.input.read(cx).focus_handle(cx).is_focused(w));
         assert_eq!(e.doc().unwrap().undo_depth(), depth);
     });
@@ -112,7 +112,7 @@ fn click_into_another_paragraph_keeps_the_next_keystrokes(cx: &mut TestAppContex
             let Some(Draft::Text(d)) = editor.read(cx).content.draft.as_ref() else {
                 panic!("Missing first text draft")
             };
-            d.rendering.expect("The preview is still pending")
+            d.render.ticket().expect("The preview is still pending")
         })
     };
     type_key(&mut view, "a");
@@ -191,8 +191,8 @@ fn click_into_another_paragraph_keeps_the_next_keystrokes(cx: &mut TestAppContex
             panic!("Missing deletion draft")
         };
         assert_eq!(d.input.read(cx).value().as_str(), "ac");
-        assert!(d.preview.checking && d.preview.image.is_none());
-        assert_eq!(d.painted_text.as_ref().unwrap().value, "abc");
+        assert!(d.preview.checking() && d.preview.image().is_none());
+        assert_eq!(d.preview.painted_text().unwrap().value, "abc");
         let before = e.preview.image(0, true).unwrap();
         let info = &e.doc().unwrap().info.pages[0];
         let preview = d
@@ -230,8 +230,8 @@ fn click_into_another_paragraph_keeps_the_next_keystrokes(cx: &mut TestAppContex
         let Some(Draft::Text(d)) = editor.read(cx).content.draft.as_ref() else {
             panic!("Missing completed deletion draft")
         };
-        assert!(!d.preview.checking && d.preview.image.is_some());
-        assert_eq!(d.painted_text.as_ref().unwrap().value, "ac");
+        assert!(!d.preview.checking() && d.preview.image().is_some());
+        assert_eq!(d.preview.painted_text().unwrap().value, "ac");
     });
     #[cfg(debug_assertions)]
     assert!(view.debug_bounds("pending-text-deletion").is_none());
@@ -281,7 +281,7 @@ fn click_into_another_paragraph_keeps_the_next_keystrokes(cx: &mut TestAppContex
             let Some(Draft::Text(d)) = editor.read(cx).content.draft.as_ref() else {
                 panic!("Missing draft during background rendering")
             };
-            assert!(d.preview.checking && !d.show_validation);
+            assert!(d.preview.checking() && !d.show_validation);
         });
         view.simulate_click(second, Modifiers::default());
         view.run_until_parked();

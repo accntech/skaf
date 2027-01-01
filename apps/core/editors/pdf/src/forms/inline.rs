@@ -7,12 +7,12 @@ use skaf_pdf_engine::form_appearance::ListRows;
 const MENU_ROW: f32 = 27.;
 const MAX_MENU_HEIGHT: f32 = 216.;
 
-enum FieldInput {
-    Single(Entity<InputState>),
-    Multiple(Entity<TextareaState>),
+enum FieldInput<'a> {
+    Single(&'a Entity<InputState>),
+    Multiple(&'a Entity<TextareaState>),
 }
 
-impl FieldInput {
+impl FieldInput<'_> {
     fn value(&self, cx: &App) -> String {
         match self {
             Self::Single(input) => input.read(cx).value().to_string(),
@@ -72,15 +72,60 @@ impl FieldInput {
     }
 }
 
+struct InlineInput<S: 'static> {
+    entity: Entity<S>,
+    _events: Subscription,
+}
+
+enum InlineMode {
+    Single(InlineInput<InputState>),
+    Multiple(InlineInput<TextareaState>),
+    Choices(FieldOptions),
+    EditableCombo {
+        input: InlineInput<InputState>,
+        choices: FieldOptions,
+    },
+}
+
+impl InlineMode {
+    fn input(&self) -> Option<FieldInput<'_>> {
+        match self {
+            Self::Single(input) | Self::EditableCombo { input, .. } => {
+                Some(FieldInput::Single(&input.entity))
+            }
+            Self::Multiple(input) => Some(FieldInput::Multiple(&input.entity)),
+            Self::Choices(_) => None,
+        }
+    }
+
+    fn options(&self) -> Option<&FieldOptions> {
+        match self {
+            Self::Choices(options)
+            | Self::EditableCombo {
+                choices: options, ..
+            } => Some(options),
+            _ => None,
+        }
+    }
+
+    fn options_mut(&mut self) -> Option<&mut FieldOptions> {
+        match self {
+            Self::Choices(options)
+            | Self::EditableCombo {
+                choices: options, ..
+            } => Some(options),
+            _ => None,
+        }
+    }
+}
+
 pub(crate) struct ActiveField {
     document: DocId,
     pub(super) index: usize,
     page: usize,
-    input: Option<FieldInput>,
-    options: Option<FieldOptions>,
+    mode: InlineMode,
     focus: FocusHandle,
     error: Option<String>,
-    _input_events: Option<Subscription>,
 }
 
 #[cfg(all(test, debug_assertions))]
@@ -93,7 +138,7 @@ pub(crate) struct ActiveField {
 impl ActiveField {
     pub(super) fn mark_input(&self, w: &mut Window, cx: &mut App) {
         use gpui::EntityInputHandler as _;
-        let Some(FieldInput::Single(input)) = &self.input else {
+        let Some(FieldInput::Single(input)) = self.mode.input() else {
             panic!("expected single-line input");
         };
         input.update(cx, |state, cx| {
@@ -103,7 +148,7 @@ impl ActiveField {
     }
 
     pub(super) fn choice_scroll(&self) -> &ScrollHandle {
-        &self.options.as_ref().unwrap().scroll
+        &self.mode.options().unwrap().scroll
     }
 
     pub(super) fn choice_focused(&self, w: &Window, _cx: &App) -> bool {
@@ -113,14 +158,14 @@ impl ActiveField {
 
 impl ActiveField {
     fn select_radio_widget(&mut self, widget: usize) {
-        if let Some(options) = &mut self.options {
+        if let Some(options) = self.mode.options_mut() {
             options.state.choose_radio_widget(widget);
         }
     }
 
     fn radio_widget(&self, fallback: usize) -> usize {
-        self.options
-            .as_ref()
+        self.mode
+            .options()
             .and_then(|o| o.state.radio_widget())
             .unwrap_or(fallback)
     }
@@ -171,8 +216,7 @@ impl Editor {
             .context("This field is no longer available.")?;
         let document = self.id()?;
         let options = self.field_options(index, Some(page));
-        let mut input_events = None;
-        let input = if field.kind == FormFieldKind::Text
+        let mode = if field.kind == FormFieldKind::Text
             && field.has(field_flags::MULTILINE)
             && !field.has(field_flags::PASSWORD)
         {
@@ -181,8 +225,10 @@ impl Editor {
             if !field.has(field_flags::FILE_SELECT) {
                 crate::autocorrect::attach(&input, w, cx);
             }
-            input_events = Some(cx.subscribe_in(&input, w, Self::on_inline_input));
-            Some(FieldInput::Multiple(input))
+            InlineMode::Multiple(InlineInput {
+                _events: cx.subscribe_in(&input, w, Self::on_inline_input),
+                entity: input,
+            })
         } else if field.kind == FormFieldKind::Text
             || options
                 .as_ref()
@@ -202,31 +248,35 @@ impl Editor {
             {
                 crate::autocorrect::attach(&input, w, cx);
             }
-            input_events = Some(cx.subscribe_in(&input, w, Self::on_inline_input));
-            Some(FieldInput::Single(input))
+            let input = InlineInput {
+                _events: cx.subscribe_in(&input, w, Self::on_inline_input),
+                entity: input,
+            };
+            if let Some(choices) = options {
+                InlineMode::EditableCombo { input, choices }
+            } else {
+                InlineMode::Single(input)
+            }
         } else {
-            None
+            InlineMode::Choices(options.context("This field is no longer available.")?)
         };
         let focus = cx.focus_handle();
-        if let Some(input) = &input {
+        if let Some(input) = mode.input() {
             input.focus(true, w, cx);
         } else {
             w.focus(&focus, cx);
         }
         self.clear_notice();
-        self.dialog = None;
-        self.closing = None;
+        self.dialog = crate::dialogs::Modal::Closed;
         self.gesture = None;
         self.selected_text = None;
         self.inline_field = Some(ActiveField {
             document,
             index,
             page,
-            input,
-            options,
+            mode,
             focus,
             error: None,
-            _input_events: input_events,
         });
         self.reveal_inline_field(w, cx);
         cx.notify();
@@ -244,7 +294,10 @@ impl Editor {
             && let Some(field) = self.inline_field.as_mut()
         {
             field.error = None;
-            if let Some(options) = &mut field.options {
+            if let InlineMode::EditableCombo {
+                choices: options, ..
+            } = &mut field.mode
+            {
                 options.custom_changed();
                 options.expanded = false;
             }
@@ -317,18 +370,18 @@ impl Editor {
             return true;
         }
         let text = active
-            .input
-            .as_ref()
+            .mode
+            .input()
             .map_or_else(String::new, |input| input.value(cx));
         // Keep the original scroll position when a field edit regenerates the page.
         let position = self.canvas_scroll.offset();
-        match self.apply_field(active.index, active.options.as_ref(), text, cx) {
+        match self.apply_field(active.index, active.mode.options(), text, cx) {
             Ok(()) => {
                 self.canvas_scroll.set_offset(position);
                 if close {
                     w.focus(&self.focus, cx);
                 } else {
-                    if let Some(options) = &mut active.options {
+                    if let Some(options) = active.mode.options_mut() {
                         options.state.mark_committed();
                     }
                     active.error = None;
@@ -339,7 +392,7 @@ impl Editor {
             }
             Err(error) => {
                 active.error = Some(error.to_string());
-                if let Some(input) = &active.input {
+                if let Some(input) = active.mode.input() {
                     input.focus(false, w, cx);
                 } else {
                     w.focus(&active.focus, cx);
@@ -391,8 +444,8 @@ impl Editor {
             return false;
         };
         if active
-            .input
-            .as_ref()
+            .mode
+            .input()
             .is_some_and(|input| input.is_composing(cx))
         {
             return false;
@@ -412,23 +465,21 @@ impl Editor {
                 let index = active.index;
                 self.form_step(index, modifiers.shift, w, cx);
             }
-            "enter" if !matches!(&active.input, Some(FieldInput::Multiple(_))) => {
+            "enter" if !matches!(active.mode, InlineMode::Multiple(_)) => {
                 self.finish_inline_field(w, cx);
             }
             "up" | "down"
-                if active
-                    .options
-                    .as_ref()
-                    .is_some_and(|o| !o.state.editable_combo || o.expanded) =>
+                if matches!(&active.mode, InlineMode::Choices(_))
+                    || matches!(&active.mode, InlineMode::EditableCombo { choices, .. } if choices.expanded) =>
             {
-                if let Some(options) = &mut active.options {
+                if let Some(options) = active.mode.options_mut() {
                     options.move_highlight(key_name == "up");
                 }
                 active.error = None;
                 cx.notify();
             }
-            "space" if active.input.is_none() && active.options.is_some() => {
-                if let Some(options) = &mut active.options {
+            "space" if matches!(active.mode, InlineMode::Choices(_)) => {
+                if let InlineMode::Choices(options) = &mut active.mode {
                     options.press_space();
                 }
                 active.error = None;
@@ -443,7 +494,7 @@ impl Editor {
         let Some(active) = &mut self.inline_field else {
             return;
         };
-        let Some(options) = &mut active.options else {
+        let Some(options) = active.mode.options_mut() else {
             return;
         };
         options.state.choose(row);

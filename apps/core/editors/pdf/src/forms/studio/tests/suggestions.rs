@@ -12,7 +12,7 @@ fn suggestions_are_optional_and_apply_in_one_undo_step(cx: &mut TestAppContext) 
         view.run_until_parked();
         view.update(|w, cx| {
             editor.update(cx, |e, cx| {
-                assert!(!e.studio.suggestions.is_empty());
+                assert!(!e.studio.review.suggestions().is_empty());
                 assert!(e.doc().unwrap().form.is_empty());
                 e.dispatch(Command::Studio(action), w, cx);
             })
@@ -39,7 +39,7 @@ fn skipping_a_suggestion_drops_its_appearance_edit_too(cx: &mut TestAppContext) 
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
             e.dispatch(Command::Studio(StudioAction::Include(0)), w, cx);
-            assert_eq!(e.studio.excluded.len(), 1);
+            assert_eq!(e.studio.review.proposal().unwrap().excluded.len(), 1);
             e.dispatch(Command::Studio(StudioAction::Apply), w, cx);
             assert_eq!(e.doc().unwrap().form.len(), 1);
             assert_eq!(e.doc().unwrap().form[0].name, "Email");
@@ -53,7 +53,6 @@ fn review_treats_radio_options_as_one_suggestion(cx: &mut TestAppContext) {
     let (mut view, editor) = studio_window(cx, false);
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            e.studio.generation = Some(e.doc().unwrap().edit_generation());
             let option = |x, label: &str| Edit::AddField {
                 page: 0,
                 rect: [x, 200., x + 12., 212.],
@@ -63,7 +62,7 @@ fn review_treats_radio_options_as_one_suggestion(cx: &mut TestAppContext) {
                     export: label.into(),
                 },
             };
-            e.studio.suggestions = vec![
+            e.stage_test_review().edits = vec![
                 option(25., "Yes"),
                 Edit::AddField {
                     page: 0,
@@ -73,7 +72,7 @@ fn review_treats_radio_options_as_one_suggestion(cx: &mut TestAppContext) {
                 },
                 option(95., "No"),
             ];
-            let rows = suggestion_rows(&e.studio.suggestions);
+            let rows = suggestion_rows(e.studio.review.suggestions());
             assert_eq!(rows.len(), 2);
             assert_eq!(rows[0].options, ["Yes", "No"]);
             e.dispatch(Command::Studio(StudioAction::Include(rows[0].index)), w, cx);
@@ -97,8 +96,8 @@ fn review_selection_rename_and_type_changes_are_local_until_apply(cx: &mut TestA
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
             e.dispatch(Command::Studio(StudioAction::Reveal(0)), w, cx);
-            assert_eq!(e.studio.review_name.as_deref(), Some("Name"));
-            assert!(e.studio.excluded.is_empty());
+            assert_eq!(e.studio.review.focused(), Some("Name"));
+            assert!(e.studio.review.proposal().unwrap().excluded.is_empty());
             e.dispatch(Command::Studio(StudioAction::Include(0)), w, cx);
             assert!(
                 e.studio_set_property(
@@ -120,7 +119,7 @@ fn review_selection_rename_and_type_changes_are_local_until_apply(cx: &mut TestA
                 cx,
             )
             .unwrap();
-            assert!(e.studio.excluded.contains("Signed"));
+            assert!(e.studio.review.excluded("Signed"));
             assert!(e.doc().unwrap().form.is_empty());
             e.dispatch(Command::Studio(StudioAction::Include(0)), w, cx);
         })
@@ -155,13 +154,13 @@ fn rejected_review_keeps_edits_and_exclusions(cx: &mut TestAppContext) {
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
             e.dispatch(Command::Studio(StudioAction::Include(0)), w, cx);
-            e.studio.suggestions.push(super::super::Edit::DeleteField {
+            e.studio.review.proposal_mut().unwrap().edits.push(super::super::Edit::DeleteField {
                 name: "Missing".into(),
             });
-            let draft = e.studio.suggestions.clone();
+            let draft = e.studio.review.suggestions().to_vec();
             assert!(e.studio_action(StudioAction::Apply, w, cx).is_err());
-            assert_eq!(e.studio.suggestions, draft);
-            assert!(e.studio.excluded.contains("Name"));
+            assert_eq!(e.studio.review.suggestions(), draft);
+            assert!(e.studio.review.excluded("Name"));
             assert!(e.doc().unwrap().form.is_empty());
         })
     });
@@ -179,7 +178,7 @@ fn clicking_a_suggestion_on_paper_reveals_it_without_toggling(cx: &mut TestAppCo
     let center = view.update(|w, cx| {
         w.draw(cx).clear(cx);
         let e = editor.read(cx);
-        let super::super::Edit::AddField { rect, .. } = &e.studio.suggestions[0] else {
+        let super::super::Edit::AddField { rect, .. } = &e.studio.review.suggestions()[0] else {
             panic!()
         };
         let [x, y, u, v] = crate::geometry::user_to_view(&e.doc().unwrap().info.pages[0], *rect);
@@ -193,8 +192,8 @@ fn clicking_a_suggestion_on_paper_reveals_it_without_toggling(cx: &mut TestAppCo
     view.update(|w, cx| {
         w.draw(cx).clear(cx);
         let e = editor.read(cx);
-        assert_eq!(e.studio.review_name.as_deref(), Some("Name"));
-        assert!(e.studio.excluded.is_empty());
+        assert_eq!(e.studio.review.focused(), Some("Name"));
+        assert!(e.studio.review.proposal().unwrap().excluded.is_empty());
     });
     assert!(view.debug_bounds("studio-edit-0").is_some());
     assert!(view.debug_bounds("studio-type").is_none());
@@ -220,7 +219,7 @@ fn clicking_a_suggestion_on_paper_reveals_it_without_toggling(cx: &mut TestAppCo
         assert!(e.studio.reviewing());
         assert!(e.doc().unwrap().form.is_empty());
         assert!(
-            super::super::suggestions::suggestion_rows(&e.studio.suggestions)[0].kind
+            super::super::suggestions::suggestion_rows(e.studio.review.suggestions())[0].kind
                 == Kind::Check
         );
     });
@@ -232,11 +231,11 @@ fn splitting_a_detected_group_preserves_exclusions_and_rotation(cx: &mut TestApp
     let (mut view, editor) = studio_window(cx, false);
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            e.studio.generation = Some(e.doc().unwrap().edit_generation());
+            let proposal = e.stage_test_review();
             for (i, export) in ["Yes", "No"].into_iter().enumerate() {
                 let left = 30. + i as f64 * 50.;
                 let rect = [left, 100., left + 16., 116.];
-                e.studio.suggestions.push(Edit::AddField {
+                proposal.edits.push(Edit::AddField {
                     page: 0,
                     rect,
                     name: Some("Consent".into()),
@@ -245,7 +244,7 @@ fn splitting_a_detected_group_preserves_exclusions_and_rotation(cx: &mut TestApp
                         export: export.into(),
                     },
                 });
-                e.studio.suggestions.push(Edit::SetFieldProps {
+                proposal.edits.push(Edit::SetFieldProps {
                     name: "Consent".into(),
                     props: Box::new(FieldProps {
                         rotation: Some((i, 90)),
@@ -265,8 +264,8 @@ fn splitting_a_detected_group_preserves_exclusions_and_rotation(cx: &mut TestApp
                 cx,
             )
             .unwrap();
-            assert_eq!(e.studio.excluded.len(), 2);
-            assert!(e.studio.excluded.contains("Answer Yes"));
+            assert_eq!(e.studio.review.proposal().unwrap().excluded.len(), 2);
+            assert!(e.studio.review.excluded("Answer Yes"));
             e.dispatch(Command::Studio(StudioAction::Include(2)), w, cx);
             e.dispatch(Command::Studio(StudioAction::Apply), w, cx);
             let fields = &e.doc().unwrap().form;
@@ -291,7 +290,7 @@ fn compact_review_can_collapse_and_return_without_losing_drafts(cx: &mut TestApp
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
             e.dispatch(Command::Studio(StudioAction::Reveal(0)), w, cx);
-            assert!(!e.compact_inspector_open);
+            assert!(!e.compact_drawers.inspector());
         });
         w.draw(cx).clear(cx);
     });
@@ -299,7 +298,7 @@ fn compact_review_can_collapse_and_return_without_losing_drafts(cx: &mut TestApp
     view.simulate_click(back.center(), Modifiers::default());
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            assert!(e.compact_inspector_open);
+            assert!(e.compact_drawers.inspector());
             e.dispatch(Command::Studio(StudioAction::Include(0)), w, cx);
             e.studio_set_property(
                 Property::Suggestion {
@@ -316,16 +315,16 @@ fn compact_review_can_collapse_and_return_without_losing_drafts(cx: &mut TestApp
     view.simulate_keystrokes("escape");
     view.update(|w, cx| {
         let e = editor.read(cx);
-        assert!(!e.compact_inspector_open);
-        assert_eq!(e.studio.review_name.as_deref(), Some("Updated"));
-        assert!(e.studio.excluded.contains("Updated"));
+        assert!(!e.compact_drawers.inspector());
+        assert_eq!(e.studio.review.focused(), Some("Updated"));
+        assert!(e.studio.review.excluded("Updated"));
         w.draw(cx).clear(cx);
     });
     let back = view.debug_bounds("studio-return").unwrap();
     view.simulate_click(back.center(), Modifiers::default());
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            assert!(e.compact_inspector_open && e.studio.reviewing());
+            assert!(e.compact_drawers.inspector() && e.studio.reviewing());
             e.dispatch(Command::Studio(StudioAction::Cancel), w, cx);
             assert!(!e.studio.reviewing());
         });
@@ -353,7 +352,7 @@ fn compact_pencil_edits_only_its_own_suggestion_on_apply(cx: &mut TestAppContext
         view.simulate_click(pencil.center(), Modifiers::default());
         view.update(|w, cx| {
             let e = editor.read(cx);
-            assert!(e.compact_inspector_open);
+            assert!(e.compact_drawers.inspector());
             let input = e.dialog.as_ref().unwrap().input.clone().unwrap();
             assert_eq!(input.read(cx).value().as_str(), "Name");
             input.update(cx, |state, cx| state.set_value("Full Payment", w, cx));
@@ -366,12 +365,12 @@ fn compact_pencil_edits_only_its_own_suggestion_on_apply(cx: &mut TestAppContext
         view.update(|w, cx| {
             let e = editor.read(cx);
             assert!(e.dialog.is_none());
-            assert!(e.compact_inspector_open);
+            assert!(e.compact_drawers.inspector());
             assert_eq!(
                 e.studio.suggestion(0).unwrap().name,
                 if accept { "Full Payment" } else { "Name" }
             );
-            assert!(e.studio.excluded.is_empty());
+            assert!(e.studio.review.proposal().unwrap().excluded.is_empty());
             assert!(e.doc().unwrap().form.is_empty());
             w.draw(cx).clear(cx);
         });

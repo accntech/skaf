@@ -132,12 +132,11 @@ pub(super) struct SubmissionGate {
 }
 
 fn add_printer(s: &mut Setup) {
-    s.printers = vec![super::Printer {
+    *s.printers_mut() = vec![super::Printer {
         name: "Office".into(),
         description: "Office LaserJet".into(),
         default: true,
         two_sided: Some(true),
     }];
     s.printer = Some(0);
-    s.discovering = None;
 }

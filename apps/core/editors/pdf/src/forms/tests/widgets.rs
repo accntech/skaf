@@ -56,8 +56,8 @@ fn reset_and_flatten_apply_immediately_and_offer_undo(cx: &mut TestAppContext) {
                 let flatten = matches!(command, Command::Flatten);
                 e.dispatch(command, w, cx);
                 assert!(e.dialog.is_none());
-                assert_eq!(e.notices.toast.as_ref().unwrap().1, message);
-                assert!(matches!(e.notices.notice_action, Some(Command::Undo)));
+                assert_eq!(e.notices.toast().unwrap().1, message);
+                assert!(matches!(e.notices.notice_action(), Some(Command::Undo)));
                 let info = &e.doc().unwrap().info;
                 if flatten {
                     assert!(info.fields.is_empty());
@@ -84,7 +84,7 @@ fn reset_and_flatten_apply_immediately_and_offer_undo(cx: &mut TestAppContext) {
                     .iter()
                     .any(|a| a.contents.as_deref() == Some("Check forecast"))
             );
-            assert!(e.notices.toast.is_none() && e.notices.notice_action.is_none());
+            assert!(e.notices.toast().is_none() && e.notices.notice_action().is_none());
         });
     }
 }

@@ -1,33 +1,32 @@
 use super::*;
 
-use desktop_shell::print::same_paper_size;
-
 impl Setup {
     pub(super) fn select_match_document(&mut self) {
-        self.match_document = true;
-        self.explicit_paper = None;
-        if !self.explicit_sizing {
+        self.paper_selection =
+            PaperSelection::MatchDocument(PrinterPaper::Default(self.paper_index()));
+        if !self.sizing_origin.is_explicit() {
             self.options.sizing = SizeMode::Actual;
         }
     }
 
     pub(super) fn select_paper(&mut self, index: usize) {
         if let Some(paper) = self.papers.get(index) {
-            self.match_document = false;
-            self.options.paper = index;
-            self.explicit_paper = Some(paper.clone());
+            self.paper_selection = PaperSelection::Printer(PrinterPaper::Selected {
+                index,
+                preferred: paper.clone(),
+            });
             self.update_letter_sizing();
         }
     }
 
     pub(super) fn select_sizing(&mut self, sizing: SizeMode) {
         self.options.sizing = sizing;
-        self.explicit_sizing = true;
+        self.sizing_origin = SettingOrigin::Explicit;
     }
 
     pub(super) fn select_orientation(&mut self, orientation: Orientation) {
         self.options.orientation = orientation;
-        self.explicit_orientation = true;
+        self.orientation_origin = SettingOrigin::Explicit;
     }
 
     pub(super) fn printer_preset(
@@ -54,31 +53,29 @@ impl Setup {
         preset.reverse = self.reverse;
         preset.more = self.more;
         preset.driver = self
-            .driver
+            .driver_choices()
             .iter()
             .filter_map(DriverChoice::setting)
             .collect();
-        if self.letter_document || self.match_document {
-            preset.letter_sizing = self.explicit_sizing;
-            preset.letter_orientation = self.explicit_orientation;
+        if self.letter_document || self.match_document() {
+            preset.letter_sizing = self.sizing_origin.is_explicit();
+            preset.letter_orientation = self.orientation_origin.is_explicit();
             // A document's automatic choices should not become defaults for other page sizes.
             let fallback = Preset::default();
             let previous = previous.unwrap_or(&fallback);
-            if self.match_document
-                || self
-                    .explicit_paper
-                    .as_ref()
-                    .is_none_or(|paper| !same_paper_size(paper.size, self.selected_paper().size))
-            {
-                preset.paper.clone_from(&previous.paper);
-            } else {
+            if matches!(
+                self.paper_selection,
+                PaperSelection::Printer(PrinterPaper::Selected { .. })
+            ) {
                 preset.letter_paper = Some(self.selected_paper().clone());
+            } else {
+                preset.paper.clone_from(&previous.paper);
             }
-            if !self.explicit_sizing {
+            if !self.sizing_origin.is_explicit() {
                 preset.sizing.clone_from(&previous.sizing);
                 preset.scale = previous.scale;
             }
-            if !self.explicit_orientation {
+            if !self.orientation_origin.is_explicit() {
                 preset.orientation.clone_from(&previous.orientation);
             }
         }
@@ -86,13 +83,13 @@ impl Setup {
     }
 
     pub(super) fn update_letter_sizing(&mut self) {
-        if self.match_document {
-            if !self.explicit_sizing {
+        if self.match_document() {
+            if !self.sizing_origin.is_explicit() {
                 self.options.sizing = SizeMode::Actual;
             }
             return;
         }
-        if self.letter_document && !self.explicit_sizing {
+        if self.letter_document && !self.sizing_origin.is_explicit() {
             self.options.sizing = if is_letter(self.selected_paper().size) {
                 SizeMode::Actual
             } else {
@@ -108,13 +105,17 @@ impl Setup {
         saved: Option<&str>,
     ) -> bool {
         let previous = (self.selected_paper().size, self.options.sizing);
-        (self.papers, self.options.paper) = paper_choices(
+        let preferred = self.paper_selection.printer_paper().preferred().cloned();
+        let (papers, index) = paper_choices(
             reported,
             default,
-            self.explicit_paper.as_ref(),
+            preferred.as_ref(),
             saved,
             self.letter_document,
         );
+        self.paper_selection
+            .update_printer_paper(PrinterPaper::resolved(index, &papers[index], preferred));
+        self.papers = papers;
         self.update_letter_sizing();
         previous != (self.selected_paper().size, self.options.sizing)
     }
@@ -125,14 +126,12 @@ impl Setup {
         w: &mut Window,
         cx: &mut Context<Editor>,
     ) {
-        let paper = self.options.paper;
         self.options = Options::from_preset(Some(preset), self.letter_document);
-        self.options.paper = paper;
         if self.is_docs() {
             if self.options.mode == Mode::Poster {
                 self.options.mode = Mode::Size;
             }
-            if self.match_document && !self.explicit_sizing {
+            if self.match_document() && !self.sizing_origin.is_explicit() {
                 self.options.sizing = SizeMode::Actual;
             }
             if self.options.mode == Mode::Size {
@@ -140,9 +139,15 @@ impl Setup {
             }
         }
         if self.letter_document {
-            self.explicit_paper.clone_from(&preset.letter_paper);
-            self.explicit_sizing = preset.letter_sizing;
-            self.explicit_orientation = preset.letter_orientation;
+            let index = self.paper_index();
+            self.paper_selection
+                .update_printer_paper(PrinterPaper::resolved(
+                    index,
+                    &self.papers[index],
+                    preset.letter_paper.clone(),
+                ));
+            self.sizing_origin = SettingOrigin::from_explicit(preset.letter_sizing);
+            self.orientation_origin = SettingOrigin::from_explicit(preset.letter_orientation);
         }
         self.reverse = preset.reverse;
         self.more = preset.more;

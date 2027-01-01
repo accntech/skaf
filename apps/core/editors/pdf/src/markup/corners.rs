@@ -249,7 +249,7 @@ impl Rectangle {
 
 impl Inspector {
     pub(super) fn radius_limit(&self) -> f64 {
-        let Some(size) = self.target.as_ref().and_then(|t| t.size.as_ref()) else {
+        let Some(size) = self.target().and_then(|t| t.size.as_ref()) else {
             return f64::from(f32::MAX);
         };
         let Some(rect) = size.frame.rectangle else {
@@ -259,8 +259,7 @@ impl Inspector {
             return 0.;
         };
         let delta = self
-            .target
-            .as_ref()
+            .target()
             .map_or(0., |t| self.current.style.width - t.original.style.width);
         (rect.limit(frame) - delta * 0.5).max(0.)
     }

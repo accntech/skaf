@@ -181,8 +181,8 @@ impl Editor {
         if self.organizer.busy() {
             return;
         }
-        if self.grid
-            && (self.split_setup.is_some() || !self.organizer.selection_valid())
+        if self.grid()
+            && (self.split_setup().is_some() || !self.organizer.selection_valid())
             && matches!(
                 cmd,
                 Command::Delete | Command::Rotate(_) | Command::Duplicate | Command::Move(_)
@@ -193,9 +193,9 @@ impl Editor {
         if self.in_studio() {
             self.finish_pending_studio_property(window, cx);
         }
-        let grid = self.grid;
+        let grid = self.grid();
         let opens_page_actions = matches!(cmd, Command::Split | Command::Extract);
-        let selection = self.grid.then(|| self.selection.clone());
+        let selection = self.grid().then(|| self.selection.clone());
         let editing = self.content.is_editing();
         if let Err(err) = self.execute(cmd, window, cx) {
             self.error(format!("{err:#}"), window, cx);
@@ -204,7 +204,7 @@ impl Editor {
         if editing && !self.content.is_editing() {
             self.open_next(window, cx);
         }
-        if !self.grid {
+        if !self.grid() {
             self.organizer.inspector_open = false;
             self.organizer.dismiss();
         } else if !grid || selection.as_ref() != Some(&self.selection) {
@@ -212,10 +212,10 @@ impl Editor {
             self.leave_focus_mode();
             self.sync_organizer_range(window, cx);
         }
-        if grid != self.grid {
-            self.compact_navigation_open = self.grid && opens_page_actions;
-            if self.compact_navigation_open {
-                self.compact_inspector_open = false;
+        if grid != self.grid() {
+            self.compact_drawers.set_navigation(self.grid() && opens_page_actions, false);
+            if self.compact_drawers.navigation() {
+                self.compact_drawers.set_inspector(false, false);
             }
         }
         cx.notify();
@@ -297,8 +297,7 @@ impl Editor {
             RemoveRecent(path) => self.remove_recent_path(&path)?,
             ClearRecent => {
                 self.prefs.clear_history();
-                self.files.missing_recents.clear();
-                self.files.recent_check = None;
+                self.files.recents = RecentAvailability::default();
                 self.prefs.persist()?;
             }
             New(FileFormat::Pdf) => self.show(
@@ -360,7 +359,11 @@ impl Editor {
             Mode(tool) => self.select_editor_tool(tool, compact, window, cx),
             Grid => {
                 self.leave_focus_mode();
-                self.grid = !self.grid;
+                self.canvas_mode = if self.grid() {
+                    CanvasMode::Reading
+                } else {
+                    CanvasMode::Organizing
+                };
                 self.goto(page, cx);
                 self.tool = Tool::Select;
             }
@@ -373,42 +376,35 @@ impl Editor {
                     _ => super::Zoom::Scale(1.),
                 };
                 let id = self.id()?;
-                self.animate_zoom = matches!(zoom, super::Zoom::Scale(_)) && !self.grid;
+                self.animate_zoom = matches!(zoom, super::Zoom::Scale(_)) && !self.grid();
                 self.workspace.primary.tabs.view_mut(id).zoom = zoom;
                 self.record_reading_position(cx);
                 if !self.continuous() && !self.animate_zoom {
                     self.canvas_scroll.set_offset(Point::default());
                 }
-                self.grid = false;
+                self.close_grid();
                 self.reveal_comment_editor(window, cx);
             }
             Next(n) => self.goto_with_motion(page.saturating_add_signed(n as isize), true, cx),
             Jump(n) | ScrollToPage(n) => {
-                let animate = !self.grid
+                let animate = !self.grid()
                     && (matches!(cmd, ScrollToPage(_))
-                        || (self.focus_mode.is_some() && page.abs_diff(n) == 1));
-                self.compact_navigation_open = false;
-                self.grid = false;
+                        || (self.focus_mode().is_some() && page.abs_diff(n) == 1));
+                self.compact_drawers.set_navigation(false, false);
+                self.close_grid();
                 self.goto_with_motion(n, animate, cx);
             }
             GoToPage => {
-                self.grid = false;
+                self.close_grid();
                 self.focus_page_input(window, cx);
             }
             Search => self.focus_search(window, cx),
             Match(back) => self.next_result(back, cx),
             SelectSearchResult { page, index } => {
-                if self
-                    .find_ui
-                    .results
-                    .get(index)
-                    .is_some_and(|result| result.0 == page)
-                {
-                    self.find_ui.result = index;
-                }
+                self.find_ui.select(index, page);
                 self.goto(page, cx);
                 if compact {
-                    self.compact_inspector_open = false;
+                    self.compact_drawers.set_inspector(false, false);
                     window.focus(&self.focus, cx);
                 }
             }
@@ -422,7 +418,7 @@ impl Editor {
                 {
                     self.workspace.cancel_quit();
                 }
-                if self.dialog.is_none() && self.split_setup.take().is_some() {
+                if self.dialog.is_none() && self.close_split_setup() {
                     window.focus(&self.focus, cx);
                 }
                 self.close_dialog(window, cx);
@@ -549,13 +545,12 @@ impl Editor {
                 self.message_with_undo("PDF flattened", cx);
             }
         }
-        if !self.grid
+        if !self.grid()
             || self
-                .split_setup
-                .as_ref()
+                .split_setup()
                 .is_some_and(|setup| self.doc().is_none_or(|doc| !setup.matches(doc)))
         {
-            self.split_setup = None;
+            self.close_split_setup();
         }
         Ok(())
     }

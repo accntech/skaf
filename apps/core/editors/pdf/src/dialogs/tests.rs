@@ -511,15 +511,18 @@ fn search_advances_exactly_one_result_per_return(cx: &mut TestAppContext) {
     view.update(|w, cx| {
         entity.update(cx, |e, cx| {
             e.dispatch(Command::Search, w, cx);
-            e.find_ui.results = vec![(0, 0..2, crate::ui::FindExcerpt::new("ab", 0..2)); 5];
+            e.find_ui.set_results(
+                vec![(0, 0..2, crate::ui::FindExcerpt::new("ab", 0..2)); 5],
+                false,
+            );
             cx.notify();
         });
         w.draw(cx).clear(cx);
     });
     view.simulate_keystrokes("enter");
-    view.update(|_, cx| assert_eq!(entity.read(cx).find_ui.result, 1));
+    view.update(|_, cx| assert_eq!(entity.read(cx).find_ui.result(), Some(1)));
     view.simulate_keystrokes("shift-enter");
-    view.update(|_, cx| assert_eq!(entity.read(cx).find_ui.result, 0));
+    view.update(|_, cx| assert_eq!(entity.read(cx).find_ui.result(), Some(0)));
 }
 
 #[gpui::test]
@@ -541,7 +544,7 @@ fn compact_menus_keep_selection_and_respond_to_keyboard(cx: &mut TestAppContext)
             editor.dispatch(Command::Grid, w, cx);
             editor.selection = [0, 2].into();
             editor.dispatch(Command::TogglePanel(crate::Panel::Comments), w, cx);
-            assert!(editor.grid);
+            assert!(editor.grid());
             assert!(editor.organizer.inspector_open);
             assert_eq!(editor.panel, Some(crate::Panel::Comments));
             assert_eq!(editor.selection, [0, 2].into());

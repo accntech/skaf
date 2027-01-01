@@ -130,12 +130,12 @@ impl Editor {
             .border_1()
             .border_color(edge)
             .overflow_hidden();
-        let choice_kind = active.options.as_ref().map(|options| options.state.kind);
+        let choice_kind = active.mode.options().map(|options| options.state.kind);
         let mut overlays = vec![];
         if matches!(choice_kind, Some(ChoiceKind::Radio | ChoiceKind::Checkbox)) {
             let toggled = active
-                .options
-                .as_ref()
+                .mode
+                .options()
                 .is_some_and(|options| options.state.is_selected(active.radio_widget(i)));
             overlays.push(
                 cover
@@ -155,14 +155,14 @@ impl Editor {
             );
         } else {
             let answer = active
-                .options
-                .as_ref()
+                .mode
+                .options()
                 .and_then(|options| options.state.selected_row());
             let field_view = cover
                 .bg(c.bg)
                 .occlude()
                 .on_mouse_down(MouseButton::Left, eat_press);
-            if let Some(options) = active.options.as_ref().filter(|options| {
+            if let Some(options) = active.mode.options().filter(|options| {
                 matches!(options.state.kind, ChoiceKind::List | ChoiceKind::Multiple)
             }) {
                 let row_height = widget
@@ -182,7 +182,7 @@ impl Editor {
                 );
             } else {
                 let mut content = row().size_full().items_center().gap_0();
-                if let Some(input) = &active.input {
+                if let Some(input) = active.mode.input() {
                     content = content.child(
                         div()
                             .flex_1()
@@ -210,8 +210,8 @@ impl Editor {
                     );
                 }
                 if let Some(options) = active
-                    .options
-                    .as_ref()
+                    .mode
+                    .options()
                     .filter(|o| o.state.kind == ChoiceKind::Combo)
                 {
                     let button =
@@ -233,10 +233,10 @@ impl Editor {
                             ))
                             .on_click(cx.listener(|editor, _, w, cx| {
                                 if let Some(field) = &mut editor.inline_field
-                                    && let Some(o) = &mut field.options
+                                    && let Some(o) = field.mode.options_mut()
                                 {
                                     o.expanded = !o.expanded;
-                                    if let Some(input) = &field.input {
+                                    if let Some(input) = field.mode.input() {
                                         input.focus(false, w, cx);
                                     } else {
                                         w.focus(&field.focus, cx);
@@ -246,7 +246,7 @@ impl Editor {
                             }));
                     content = content.child(button);
                 }
-                let field_view = if active.input.is_none() {
+                let field_view = if active.mode.input().is_none() {
                     field_view
                         .track_focus(&active.focus)
                         .aria_label(label.clone())
@@ -259,8 +259,8 @@ impl Editor {
 
         let mut menu_below = false;
         if let Some(options) = active
-            .options
-            .as_ref()
+            .mode
+            .options()
             .filter(|o| o.state.kind == ChoiceKind::Combo && o.expanded)
         {
             let count = options.state.items.len().max(1) as f32;

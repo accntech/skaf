@@ -124,17 +124,19 @@ impl ReorderMotion {
     }
 
     pub fn progress(&self, window: &Window, cx: &App) -> Option<f32> {
-        let elapsed = cx
-            .background_executor()
-            .now()
-            .saturating_duration_since(self.0);
-        if cx.reduce_motion() || elapsed >= SETTLE {
-            return None;
-        }
+        let elapsed = self.active_elapsed(cx)?;
         window.request_animation_frame();
         Some(motion::ease_out(
             elapsed.as_secs_f32() / SETTLE.as_secs_f32(),
         ))
+    }
+
+    fn active_elapsed(&self, cx: &App) -> Option<Duration> {
+        let elapsed = cx
+            .background_executor()
+            .now()
+            .saturating_duration_since(self.0);
+        (!cx.reduce_motion() && elapsed < SETTLE).then_some(elapsed)
     }
 
     pub fn tile(
@@ -170,8 +172,12 @@ pub(crate) struct GridReorder {
 }
 
 impl GridReorder {
+    fn applies_to(&self, doc: &Document) -> bool {
+        self.doc == doc.id && self.revision == doc.edit_generation()
+    }
+
     pub fn progress(&self, doc: &Document, window: &Window, cx: &App) -> Option<f32> {
-        if self.doc != doc.id || self.revision != doc.edit_generation() {
+        if !self.applies_to(doc) {
             return None;
         }
         self.motion.progress(window, cx)
@@ -181,6 +187,49 @@ impl GridReorder {
         let old = *self.order.get(page)?;
         let pitch = (old / cols == page / cols).then_some(point(px(GRID_COL), px(0.)));
         ReorderMotion::tile(old, page, self.moved.contains(&page), pitch, t)
+    }
+}
+
+#[derive(Default)]
+pub(crate) enum PageReorder {
+    #[default]
+    Idle,
+    Dragging(DragPage),
+    Settling(GridReorder),
+}
+
+impl PageReorder {
+    pub(super) fn dragging(&self) -> Option<DragPage> {
+        match self {
+            Self::Dragging(page) => Some(*page),
+            _ => None,
+        }
+    }
+
+    pub(super) fn settling(&self) -> Option<&GridReorder> {
+        match self {
+            Self::Settling(reorder) => Some(reorder),
+            _ => None,
+        }
+    }
+
+    pub(super) fn refresh(&mut self, doc: Option<&Document>, cx: &App) {
+        let active = match self {
+            Self::Idle => true,
+            Self::Dragging(drag) => {
+                cx.has_active_drag()
+                    && doc.is_some_and(|doc| {
+                        doc.id == drag.doc && doc.edit_generation() == drag.revision
+                    })
+            }
+            Self::Settling(reorder) => {
+                doc.is_some_and(|doc| reorder.applies_to(doc))
+                    && reorder.motion.active_elapsed(cx).is_some()
+            }
+        };
+        if !active {
+            *self = Self::Idle;
+        }
     }
 }
 
@@ -207,10 +256,11 @@ impl Editor {
         };
         let len = pages.len();
         let to = target.min(self.count() - len);
+        self.page_reorder = PageReorder::Idle;
         match self.move_pages(pages, to, cx) {
             Ok(order) if grid && !cx.reduce_motion() => {
                 if let Some(doc) = self.doc() {
-                    self.grid_reorder = Some(GridReorder {
+                    self.page_reorder = PageReorder::Settling(GridReorder {
                         doc: doc.id,
                         revision: doc.edit_generation(),
                         motion: ReorderMotion::new(cx),

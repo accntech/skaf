@@ -46,6 +46,29 @@ pub(super) struct StackedView {
 }
 
 #[derive(Default)]
+enum ReadingMotion {
+    #[default]
+    Manual,
+    Keyboard(::ui::ScrollMotion),
+    Jump(PageJump),
+}
+
+#[derive(Default)]
+enum ThumbnailScroll {
+    #[default]
+    Manual,
+    Following {
+        expected: Pixels,
+    },
+}
+
+impl ThumbnailScroll {
+    fn take_follow(&mut self, offset: Pixels) -> bool {
+        matches!(std::mem::take(self), Self::Following { expected } if expected == offset)
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct PageStack {
     key: Option<StackKey>,
     sheets: Vec<Sheet>,
@@ -53,14 +76,13 @@ pub(crate) struct PageStack {
     width: Pixels,
     visible: Range<usize>,
     last_scroll: Pixels,
-    key_scroll: ::ui::ScrollMotion,
-    jump: Option<PageJump>,
-    following_thumbnail: Option<Pixels>,
+    motion: ReadingMotion,
+    thumbnail_scroll: ThumbnailScroll,
 }
 
 impl Editor {
     pub(crate) fn continuous(&self) -> bool {
-        if let Some(mode) = &self.focus_mode {
+        if let Some(mode) = self.focus_mode() {
             return mode.continuous;
         }
         self.pdf_active()
@@ -87,7 +109,7 @@ impl Editor {
         {
             self.record_reading_position(cx);
             self.reset_page_selection(page, cx);
-            self.page_stack.following_thumbnail = Some(self.nav_scroll.offset().y);
+            self.page_stack.follow_thumbnail(self.nav_scroll.offset().y);
         }
     }
 
@@ -121,7 +143,7 @@ impl Editor {
             .track_scroll(handle)
             .child(content);
         ::ui::smooth_scroll_with(viewport, handle).on_input(cx.listener(|this, _, _, _| {
-            this.page_stack.following_thumbnail = None;
+            this.page_stack.thumbnail_scroll = ThumbnailScroll::Manual;
         }))
     }
 
@@ -131,7 +153,7 @@ impl Editor {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let list = if self.grid {
+        let list = if self.grid() {
             PageList::Grid
         } else if self.bookmarks {
             PageList::Bookmarks
@@ -139,13 +161,15 @@ impl Editor {
             PageList::Pages
         };
         // Stop moving drop targets as soon as a drag starts.
-        let visible = if self.grid {
+        let visible = if self.grid() {
             !cx.has_active_drag()
         } else {
             sidebar_visible
         };
-        let following =
-            self.page_stack.following_thumbnail.take() == Some(self.nav_scroll.offset().y);
+        let following = self
+            .page_stack
+            .thumbnail_scroll
+            .take_follow(self.nav_scroll.offset().y);
         if following && list != PageList::Pages {
             self.reveal_page(self.page());
         }
@@ -168,7 +192,7 @@ impl Editor {
             handle.set_offset(point(px(0.), y));
         }
         if y != target {
-            self.page_stack.following_thumbnail = Some(y);
+            self.page_stack.follow_thumbnail(y);
         }
     }
 
@@ -193,7 +217,7 @@ impl Editor {
             generation: doc.edit_generation(),
             viewport,
             zoom,
-            focus: self.focus_mode.is_some(),
+            focus: self.focus_mode().is_some(),
         };
         let page = view.page;
         let follow = self.can_follow_scroll(cx);
@@ -202,24 +226,26 @@ impl Editor {
         // Let the wheel, scrollbar or keyboard take over from an animated jump.
         let manual = -offset.y != stack.last_scroll;
         if stack.animating_jump() && manual {
-            stack.jump = None;
+            stack.cancel_jump();
         }
         let reflow = stack.key != Some(key);
         if reflow {
             offset.y = -stack.reflow(key, doc, -offset.y);
         }
         // Keep the selected thumbnail active even as other sheets pass through the viewport.
-        let jump = stack.jump.is_some();
+        let jump = matches!(stack.motion, ReadingMotion::Jump(_));
         offset = stack.jump_offset(page, window, cx).unwrap_or(offset);
-        if manual || reflow || jump || !follow || cx.reduce_motion() {
-            stack.key_scroll.cancel();
-        } else if stack.key_scroll.is_active() {
-            let limit = stack.max_scroll(viewport);
-            offset.y = stack
-                .key_scroll
-                .sample(offset.y, limit, cx.background_executor().now());
-            if stack.key_scroll.is_active() {
-                window.request_animation_frame();
+        let limit = stack.max_scroll(viewport);
+        if let ReadingMotion::Keyboard(scroll) = &mut stack.motion {
+            if manual || reflow || !follow || cx.reduce_motion() {
+                stack.motion = ReadingMotion::Manual;
+            } else {
+                offset.y = scroll.sample(offset.y, limit, cx.background_executor().now());
+                if scroll.is_active() {
+                    window.request_animation_frame();
+                } else {
+                    stack.motion = ReadingMotion::Manual;
+                }
             }
         }
         let top = (-offset.y).clamp(px(0.), stack.max_scroll(viewport));
@@ -277,7 +303,7 @@ impl Editor {
     }
 
     pub(crate) fn scroll_reading_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        if !self.continuous() || self.grid {
+        if !self.continuous() || self.grid() {
             return false;
         }
         let viewport = self.canvas_scroll.bounds().size;
@@ -295,16 +321,15 @@ impl Editor {
 
     fn scroll_reading_step(&mut self, delta: Pixels, cx: &mut Context<Self>) {
         let offset = self.canvas_scroll.offset();
-        self.page_stack.jump = None;
         if !cx.reduce_motion() && self.can_follow_scroll(cx) {
-            self.page_stack.key_scroll.key_step(
+            self.page_stack.key_step(
                 offset.y,
                 self.canvas_scroll.max_offset().y,
                 delta,
                 cx.background_executor().now(),
             );
         } else {
-            self.page_stack.key_scroll.cancel();
+            self.page_stack.motion = ReadingMotion::Manual;
             self.canvas_scroll.set_offset(offset + point(px(0.), delta));
         }
         cx.notify();
@@ -341,7 +366,7 @@ impl Editor {
                                 if !this.can_follow_scroll(cx) {
                                     return;
                                 }
-                                this.page_stack.jump = None;
+                                this.page_stack.cancel_jump();
                                 this.activate_scrolled_page(n, cx);
                                 this.scale = sheet.scale;
                                 let origin = this.canvas_scroll.bounds().origin
@@ -377,8 +402,7 @@ impl Editor {
                     &self.canvas_scroll,
                 )
                 .on_input(cx.listener(|this, _, _, _| {
-                    this.page_stack.key_scroll.cancel();
-                    this.page_stack.jump = None;
+                    this.page_stack.motion = ReadingMotion::Manual;
                 })),
             )
     }

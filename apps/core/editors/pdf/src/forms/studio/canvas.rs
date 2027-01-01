@@ -17,10 +17,10 @@ fn grip_cursor(index: usize) -> CursorStyle {
 
 impl Editor {
     pub(crate) fn studio_cursor(&self) -> CursorStyle {
-        match self.studio.drag.map(|d| d.operation) {
+        match self.studio.canvas.drag().map(|d| d.operation) {
             Some(Operation::Move) => CursorStyle::ClosedHand,
             Some(Operation::Resize(i)) => grip_cursor(i),
-            _ if self.studio.placing.is_some() => CursorStyle::Crosshair,
+            _ if self.studio.canvas.placing().is_some() => CursorStyle::Crosshair,
             _ => CursorStyle::Arrow,
         }
     }
@@ -41,7 +41,7 @@ impl Editor {
             return;
         };
         if self.studio.reviewing() {
-            if let Some(name) = self.studio.suggestions.iter().rev().find_map(|edit| {
+            if let Some(name) = self.studio.review.suggestions().iter().rev().find_map(|edit| {
                 let Edit::AddField {
                     page: field_page,
                     rect,
@@ -52,8 +52,8 @@ impl Editor {
                     return None;
                 };
                 (*field_page == page
-                    && (!self.studio.excluded.contains(name)
-                        || self.studio.review_name.as_ref() == Some(name))
+                    && (!self.studio.review.excluded(name)
+                        || self.studio.review.focused() == Some(name.as_str()))
                     && contains(crate::geometry::user_to_view(info, *rect), start))
                 .then(|| name.clone())
             }) {
@@ -65,7 +65,7 @@ impl Editor {
         if !doc.allows_modification() {
             return;
         }
-        let (operation, original) = if let Some(kind) = self.studio.placing {
+        let (operation, original) = if let Some(kind) = self.studio.canvas.placing() {
             (Operation::Create(kind), [0.; 4])
         } else {
             let grip = self.studio_editable().ok().and_then(|(f, i)| {
@@ -101,7 +101,7 @@ impl Editor {
                 (Operation::Move, widget_rect(info, &field.widgets[index]))
             }
         };
-        self.studio.drag = Some(Drag {
+        self.studio.canvas = Canvas::Dragging(Drag {
             start,
             original,
             preview: original,
@@ -111,7 +111,7 @@ impl Editor {
     }
 
     pub(crate) fn studio_move(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        let Some(drag) = self.studio.drag else {
+        let Some(drag) = self.studio.canvas.drag() else {
             return;
         };
         let Some(info) = self.doc().and_then(|doc| doc.info.pages.get(self.page())) else {
@@ -124,13 +124,13 @@ impl Editor {
             self.scale,
             self.prefs.alignment.snap(page, self.scale),
         );
-        self.studio.drag = Some(Drag { preview, ..drag });
+        self.studio.canvas = Canvas::Dragging(Drag { preview, ..drag });
         cx.notify();
     }
 
     pub(crate) fn studio_up(&mut self, ev: &MouseUpEvent, _w: &mut Window, cx: &mut Context<Self>) {
         self.studio_move(ev.position, cx);
-        let Some(drag) = self.studio.drag.take() else {
+        let Some(drag) = self.studio.canvas.finish_drag() else {
             return;
         };
         if drag.preview == drag.original {
@@ -163,7 +163,7 @@ impl Editor {
     }
 
     pub(super) fn studio_place_center(&mut self, cx: &mut Context<Self>) -> Result<()> {
-        let kind = self.studio.placing.context("Choose a field type first.")?;
+        let kind = self.studio.canvas.placing().context("Choose a field type first.")?;
         let doc = self.doc().context("Open a PDF first.")?;
         let info = &doc.info.pages[self.page()];
         let view = kind.centered([info.width.into(), info.height.into()]);
@@ -177,7 +177,7 @@ impl Editor {
         let page = self.page();
         let info = &doc.info.pages[page];
         let selection = self.studio.selected;
-        let (rect, ignore) = if let Some(drag) = self.studio.drag {
+        let (rect, ignore) = if let Some(drag) = self.studio.canvas.drag() {
             let ignore = if matches!(drag.operation, Operation::Create(_)) {
                 None
             } else {
@@ -234,7 +234,7 @@ impl Editor {
         let placement::Placement { edit, name, index } =
             placement::place(kind, page, rotation, rect, &doc.form, group);
         self.studio_apply(edit, cx)?;
-        self.studio.placing = None;
+        self.studio.canvas = Canvas::Idle;
         self.studio.selected = self
             .doc()
             .context("The document was closed.")?
@@ -258,7 +258,7 @@ impl Editor {
         let key = ev.keystroke.key.as_str();
         if key == "escape" {
             let compact = crate::ui::compact_workspace(f32::from(w.viewport_size().width));
-            if compact && (self.compact_inspector_open || self.compact_navigation_open) {
+            if compact && self.compact_drawers.open() {
                 self.close_compact_drawers(w, cx);
                 return true;
             }
@@ -266,7 +266,7 @@ impl Editor {
             if self.studio.reviewing() {
                 if compact {
                     self.dispatch(Command::Studio(Action::ReturnToInspector), w, cx);
-                } else if self.studio.review_name.take().is_some() {
+                } else if self.studio.review.proposal_mut().is_some_and(|proposal| proposal.focused.take().is_some()) {
                     w.focus(&self.focus, cx);
                     cx.notify();
                 } else {
@@ -274,7 +274,7 @@ impl Editor {
                 }
                 return true;
             }
-            if self.studio.placing.is_some() || self.studio.selected.is_some() {
+            if self.studio.canvas.placing().is_some() || self.studio.selected.is_some() {
                 self.dispatch(Command::Studio(Action::Cancel), w, cx);
                 return true;
             }
@@ -282,7 +282,7 @@ impl Editor {
         if !self.focus.is_focused(w) || ev.keystroke.modifiers.secondary(cx) {
             return false;
         }
-        if matches!(key, "enter" | "return") && self.studio.placing.is_some() {
+        if matches!(key, "enter" | "return") && self.studio.canvas.placing().is_some() {
             if let Err(error) = self.studio_place_center(cx) {
                 self.notice_error(error, cx);
             }
@@ -291,7 +291,7 @@ impl Editor {
             return true;
         }
         if matches!(key, "delete" | "backspace") {
-            if self.studio.selected.is_some() && self.studio.placing.is_none() {
+            if self.studio.selected.is_some() && self.studio.canvas.placing().is_none() {
                 self.dispatch(Command::Studio(Action::Delete), w, cx);
             }
             return true;

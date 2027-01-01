@@ -12,22 +12,113 @@ pub(crate) struct Organizer {
     pub(crate) inspector_open: bool,
     range: Entity<InputState>,
     range_error: Option<String>,
-    extract_open: bool,
+    extraction: Extraction,
+}
+
+#[derive(Clone, Copy, Default)]
+struct ExtractionOptions {
     delete: bool,
     separate: bool,
-    busy: bool,
-    extract_error: Option<String>,
+}
+
+enum Extraction {
+    Closed,
+    Editing { options: ExtractionOptions, error: Option<String> },
+    ChoosingFolder(ExtractionOptions),
+    Extracting(ExtractionOptions),
+}
+
+impl Extraction {
+    fn open(&mut self) {
+        if matches!(self, Self::Closed) {
+            *self = Self::Editing {
+                options: ExtractionOptions::default(),
+                error: None,
+            };
+        }
+    }
+
+    fn is_open(&self) -> bool {
+        !matches!(self, Self::Closed)
+    }
+
+    fn busy(&self) -> bool {
+        matches!(self, Self::ChoosingFolder(_) | Self::Extracting(_))
+    }
+
+    fn options(&self) -> ExtractionOptions {
+        match self {
+            Self::Closed => ExtractionOptions::default(),
+            Self::Editing { options, .. }
+            | Self::ChoosingFolder(options)
+            | Self::Extracting(options) => *options,
+        }
+    }
+
+    fn edit_options(&mut self, update: impl FnOnce(&mut ExtractionOptions)) {
+        if let Self::Editing { options, error } = self {
+            update(options);
+            *error = None;
+        }
+    }
+
+    fn clear_delete(&mut self) {
+        match self {
+            Self::Closed => {}
+            Self::Editing { options, .. }
+            | Self::ChoosingFolder(options)
+            | Self::Extracting(options) => options.delete = false,
+        }
+    }
+
+    fn error(&self) -> Option<&str> {
+        match self {
+            Self::Editing { error, .. } => error.as_deref(),
+            _ => None,
+        }
+    }
+
+    fn set_error(&mut self, message: Option<String>) {
+        if let Self::Editing { error, .. } = self {
+            *error = message;
+        }
+    }
+
+    fn begin(&mut self) {
+        if let Self::Editing { options, .. } = self {
+            *self = if options.separate {
+                Self::ChoosingFolder(*options)
+            } else {
+                Self::Extracting(*options)
+            };
+        }
+    }
+
+    fn folder_chosen(&mut self) {
+        if let Self::ChoosingFolder(options) = self {
+            *self = Self::Extracting(*options);
+        }
+    }
+
+    fn finish(&mut self) {
+        if let Self::ChoosingFolder(options) | Self::Extracting(options) = self {
+            *self = Self::Editing {
+                options: *options,
+                error: None,
+            };
+        }
+    }
 }
 
 impl Organizer {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Editor>) -> Self {
         let range = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. 1, 3-5"));
         cx.subscribe_in(&range, window, |editor, range, event, window, cx| {
-            if editor.grid && matches!(event, InputEvent::Change) {
+            if editor.grid() && matches!(event, InputEvent::Change) {
                 let text = range.read(cx).value();
                 editor.update_organizer_range(&text, cx);
             }
-            if editor.grid
+            if editor.grid()
                 && matches!(event, InputEvent::PressEnter { .. })
                 && editor.organizer.range_error.is_none()
             {
@@ -39,27 +130,20 @@ impl Organizer {
             inspector_open: false,
             range,
             range_error: None,
-            extract_open: false,
-            delete: false,
-            separate: false,
-            busy: false,
-            extract_error: None,
+            extraction: Extraction::Closed,
         }
     }
 
     pub(crate) fn dismiss(&mut self) -> bool {
-        let was_open = self.extract_open;
-        if !self.busy {
-            self.extract_open = false;
-            self.extract_error = None;
-            self.delete = false;
-            self.separate = false;
+        let was_open = self.extraction.is_open();
+        if !self.busy() {
+            self.extraction = Extraction::Closed;
         }
         was_open
     }
 
     pub(crate) fn busy(&self) -> bool {
-        self.busy
+        self.extraction.busy()
     }
 
     pub(crate) fn selection_valid(&self) -> bool {
@@ -76,7 +160,7 @@ impl Editor {
         let value = range_text(self.selection.iter().copied(), |page| page.to_string());
         self.organizer.range_error = None;
         if self.selection.len() == self.count() {
-            self.organizer.delete = false;
+            self.organizer.extraction.clear_delete();
         }
         self.organizer.range.update(cx, |field, cx| {
             if field.value().as_ref() != value {
@@ -86,7 +170,7 @@ impl Editor {
     }
 
     fn update_organizer_range(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.organizer.extract_error = None;
+        self.organizer.extraction.set_error(None);
         match parse_pages(text, self.count()) {
             Ok(pages) => {
                 self.organizer.range_error = None;
@@ -99,7 +183,7 @@ impl Editor {
                     self.reveal_grid_page(pages[0]);
                 }
                 if self.selection.len() == self.count() {
-                    self.organizer.delete = false;
+                    self.organizer.extraction.clear_delete();
                 }
             }
             Err(error) => self.organizer.range_error = Some(error.to_string()),
@@ -113,38 +197,40 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Result<()> {
         self.id()?;
-        self.split_setup = None;
-        if !self.grid {
+        self.close_split_setup();
+        if !self.grid() {
             self.exit_markup();
             self.content.clear();
             self.selected_text = None;
             self.tool = Tool::Select;
-            self.grid = true;
+            self.leave_focus_mode();
+            self.canvas_mode = CanvasMode::Organizing;
             self.sync_organizer_range(window, cx);
         }
-        if self.organizer.extract_open {
+        if self.organizer.extraction.is_open() {
             self.organizer.dismiss();
         } else if self.organizer.range_error.is_none() && !self.selection.is_empty() {
-            self.organizer.extract_open = true;
+            self.organizer.extraction.open();
         }
         Ok(())
     }
 
     fn start_extraction(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<()> {
-        if self.organizer.busy {
+        if !matches!(self.organizer.extraction, Extraction::Editing { .. }) {
             return Ok(());
         }
         let doc = self.doc().context("Open a PDF first.")?;
         let pages = parse_pages(&self.organizer.range.read(cx).value(), self.count())?;
         let selection: BTreeSet<_> = pages.iter().copied().collect();
-        let delete = self.organizer.delete;
+        let options = self.organizer.extraction.options();
+        let delete = options.delete;
         if delete {
             ensure!(
                 selection.len() < self.count(),
                 "Keep at least one page in the source PDF."
             );
         }
-        let separate = self.organizer.separate;
+        let separate = options.separate;
         let (id, revision) = (doc.id, doc.edit_generation());
         let stem = Path::new(&doc.name)
             .file_stem()
@@ -160,8 +246,7 @@ impl Editor {
             .filter_map(|doc| doc.path.as_deref())
             .map(PathBuf::from)
             .collect();
-        self.organizer.busy = true;
-        self.organizer.extract_error = None;
+        self.organizer.extraction.begin();
         let destination = separate.then(|| {
             cx.prompt_for_paths(PathPromptOptions {
                 files: false,
@@ -181,7 +266,14 @@ impl Editor {
                 let folder = match destination {
                     Some(picker) => match picker.await??.and_then(|paths| paths.into_iter().next())
                     {
-                        Some(folder) => Some(folder),
+                        Some(folder) => {
+                            let _ = cx.update(|_, cx| {
+                                editor.update(cx, |editor, _| {
+                                    editor.organizer.extraction.folder_chosen();
+                                })
+                            });
+                            Some(folder)
+                        }
                         None => return Ok(None),
                     },
                     None => None,
@@ -221,15 +313,17 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.organizer.busy = false;
+        self.organizer.extraction.finish();
         let result = result.and_then(|output| match output {
             Some(output) => self.finish_extraction(output, source, revision, deleted, window, cx),
             None => Ok(()),
         });
         if let Err(error) = result {
-            self.organizer.extract_error = Some(format!("{error:#}"));
+            self.organizer
+                .extraction
+                .set_error(Some(format!("{error:#}")));
         }
-        if !self.grid {
+        if !self.grid() {
             window.focus(&self.focus, cx);
         }
         cx.notify();
@@ -269,7 +363,7 @@ impl Editor {
                     .apply(source, Edit::DeletePages { pages: deleted })?;
                 if self.pdf_active() == Some(source) {
                     self.changed(first, cx);
-                    if self.grid {
+                    if self.grid() {
                         self.sync_organizer_range(window, cx);
                     }
                 } else if let Some(view) = self.workspace.primary.tabs.get_mut(&source) {
@@ -316,7 +410,7 @@ impl Editor {
             cx,
         );
         self.notices.last_output = Some(path);
-        self.notices.notice_action = Some(Command::RevealOutput);
+        self.notices.set_action(Command::RevealOutput);
     }
 }
 

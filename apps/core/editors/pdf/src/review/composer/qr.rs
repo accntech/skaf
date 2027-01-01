@@ -24,7 +24,7 @@ impl Editor {
                 angle: area.angle,
                 ..Default::default()
             };
-            let error = qr_code::update(&mut qr.preview, &text, cx);
+            qr.preview.update(&text, cx);
             self.compose_comment(
                 Pending::QrCode(Box::new(qr)),
                 area.unrotated_bounds(),
@@ -32,9 +32,6 @@ impl Editor {
                 w,
                 cx,
             );
-            if let Some(draft) = &mut self.comment {
-                draft.error = error;
-            }
             return;
         }
         let info = &doc.info.pages[self.page()];
@@ -72,7 +69,7 @@ impl Editor {
         };
         let mut overlay = Vec::new();
         let area = qr.area(*anchor);
-        let tile = match &qr.preview {
+        let tile = match qr.preview.preview() {
             Some(preview) => content::picture_tile(preview.image.clone(), area, self.scale),
             None => content::frame(*anchor, self.scale)
                 .bg(white())
@@ -173,7 +170,7 @@ impl Editor {
         let Pending::QrCode(qr) = &draft.pending else {
             return;
         };
-        let Some(preview) = &qr.preview else { return };
+        let Some(preview) = qr.preview.preview() else { return };
         match preview.png() {
             Ok(bytes) => {
                 self.dispatch(Command::Dismiss, w, cx);

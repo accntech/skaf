@@ -14,8 +14,8 @@ impl Editor {
         let style = &draft.style;
         let active_face = actual.resource.as_ref().and_then(|font| {
             inspector
-                .page_fonts
-                .as_ref()?
+                .page_catalog
+                .fonts()
                 .iter()
                 .find(|(name, _)| name == font)
                 .map(|(_, display)| display.clone())
@@ -72,10 +72,10 @@ impl Editor {
             .pt(px(5.))
             .gap(px(6.))
             .child(self.font_picker(draft, title, &current, cx))
-            .when(inspector.loading_face, |p| {
+            .when(inspector.face_load.loading(), |p| {
                 p.child(hints("Loading font…".into()))
             })
-            .when_some(inspector.font_error.clone(), |p, error| {
+            .when_some(inspector.face_load.error().cloned(), |p, error| {
                 p.child(warning(error))
             })
             .child(
@@ -118,7 +118,7 @@ impl Editor {
                         "text-color-picker",
                         color_label,
                         number,
-                        inspector.colors_open,
+                        inspector.open_panel == InspectorPanel::Colors,
                         c,
                         cx,
                         Self::toggle_text_colors,
@@ -129,7 +129,7 @@ impl Editor {
                     "Enter a size from {SIZE_MIN:.0} to {SIZE_MAX:.0} pt."
                 )))
             })
-            .when(inspector.colors_open, |p| {
+            .when(inspector.open_panel == InspectorPanel::Colors, |p| {
                 p.child(self.text_colors(draft, number, cx))
             })
             .child(
@@ -217,14 +217,17 @@ impl Editor {
                         ))
                     }),
             )
-            .when(draft.show_validation && !draft.moved.is_empty(), |p| {
-                let count = draft.moved.len();
-                p.child(hints(if count == 1 {
-                    "Reflows 1 following text block.".into()
-                } else {
-                    format!("Reflows {count} following text blocks.")
-                }))
-            });
+            .when(
+                draft.show_validation && !draft.preview.moved().is_empty(),
+                |p| {
+                    let count = draft.preview.moved().len();
+                    p.child(hints(if count == 1 {
+                        "Reflows 1 following text block.".into()
+                    } else {
+                        format!("Reflows {count} following text blocks.")
+                    }))
+                },
+            );
         panel
             .child(hints(status).px(px(6.)).pb(px(4.)))
             .child(self.pdf_group("pdf-text-character", "Character", character, cx))

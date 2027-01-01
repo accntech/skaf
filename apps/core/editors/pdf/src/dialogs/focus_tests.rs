@@ -100,8 +100,10 @@ fn input_rings_fit_in_both_themes(cx: &mut TestAppContext) {
                     s.find_ui
                         .search
                         .update(cx, |field, cx| field.set_value("wind", w, cx));
-                    s.find_ui.results =
-                        vec![(0, 0..4, crate::ui::FindExcerpt::new("wind", 0..4)); 30];
+                    s.find_ui.set_results(
+                        vec![(0, 0..4, crate::ui::FindExcerpt::new("wind", 0..4)); 30],
+                        false,
+                    );
                     s.find_ui.search_scroll.scroll_to_item(24);
                     cx.notify();
                 });

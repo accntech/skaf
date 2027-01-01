@@ -14,13 +14,13 @@ impl Editor {
         let mut selection = None;
         let show_label = active
             && (self.studio.selected.is_some()
-                || self.studio.review_name.is_some()
-                || self.studio.drag.is_some());
+                || self.studio.review.focused().is_some()
+                || self.studio.canvas.drag().is_some());
         let mut occupied = Vec::new();
         let field_color = rgb(0x2364ce);
         let suggestion_color = rgb(0x087862);
         let can_edit =
-            doc.allows_modification() && !self.studio.reviewing() && self.studio.placing.is_none();
+            doc.allows_modification() && !self.studio.reviewing() && self.studio.canvas.placing().is_none();
         let editable_selection = can_edit && self.studio_editable().is_ok();
         for (field, f) in doc.form.iter().enumerate() {
             for (i, widget) in f.widgets.iter().enumerate() {
@@ -58,7 +58,7 @@ impl Editor {
             return layers;
         }
         let mut suggestion_label = None;
-        for edit in &self.studio.suggestions {
+        for edit in self.studio.review.suggestions() {
             let Edit::AddField {
                 page: field_page,
                 rect,
@@ -68,8 +68,8 @@ impl Editor {
             else {
                 continue;
             };
-            let selected = self.studio.review_name.as_ref() == Some(name);
-            let included = !self.studio.excluded.contains(name);
+            let selected = self.studio.review.focused() == Some(name.as_str());
+            let included = !self.studio.review.excluded(name);
             if *field_page != page || !(included || selected) {
                 continue;
             }
@@ -106,7 +106,7 @@ impl Editor {
             let badge = labels.label(rect, format!("{state} · {name}"), colors, false);
             layers.extend(badge.or_else(|| labels.label(rect, state.to_owned(), colors, false)));
         }
-        let drag = self.studio.drag;
+        let drag = self.studio.canvas.drag();
         let shown = match drag {
             Some(Drag {
                 operation: Operation::Create(kind),

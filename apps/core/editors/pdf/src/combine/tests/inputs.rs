@@ -300,7 +300,7 @@ fn combine_workspace_previews_and_merges_images_with_a_pdf(cx: &mut TestAppConte
     });
     for disabled in ["combine-preview-prev-0", "combine-preview-next-0"] {
         click(&mut view, disabled);
-        view.update(|_,cx|assert!(matches!(editor.read(cx).combine.as_ref().unwrap().overlay,Some(Overlay::Preview(key)) if key.page==0)));
+        view.update(|_,cx|assert!(matches!(editor.read(cx).combine.as_ref().unwrap().overlay(),Some(Overlay::Preview(key)) if key.page==0)));
     }
     click(&mut view, "combine-overlay-close-0");
     click(&mut view, "combine-submit");

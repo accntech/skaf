@@ -20,8 +20,27 @@ struct InputTarget {
 struct PropertyInput {
     input: Entity<InputState>,
     committed: String,
-    error: Option<String>,
+    draft: PropertyDraft,
     _subscription: Subscription,
+}
+
+enum PropertyDraft {
+    Synced,
+    Editing,
+    Rejected(String),
+}
+
+impl PropertyDraft {
+    fn changed(value: &str, committed: &str) -> Self {
+        if value == committed { Self::Synced } else { Self::Editing }
+    }
+
+    fn error(&self) -> Option<&String> {
+        match self {
+            Self::Rejected(error) => Some(error),
+            _ => None,
+        }
+    }
 }
 
 pub(super) struct PropertyInputs {
@@ -44,7 +63,7 @@ fn unchanged(property: Property, committed: &str, value: &str, rect: [f64; 4]) -
 
 impl Editor {
     fn studio_input_source(&self) -> Option<(InputTarget, &str, [f64; 4])> {
-        if !self.in_studio() || self.studio.reviewing() || self.studio.placing.is_some() {
+        if !self.in_studio() || self.studio.reviewing() || self.studio.canvas.placing().is_some() {
             return None;
         }
         let doc = self.doc().filter(|doc| doc.allows_modification())?;
@@ -86,7 +105,7 @@ impl Editor {
                         .input
                         .update(cx, |input, cx| input.set_value(value.clone(), w, cx));
                     field.committed = value;
-                    field.error = None;
+                    field.draft = PropertyDraft::Synced;
                 }
             }
             return;
@@ -107,7 +126,10 @@ impl Editor {
                         }
                         match event {
                             InputEvent::Focus => inputs.active = Some(index),
-                            InputEvent::Change => inputs.fields[index].error = None,
+                            InputEvent::Change => {
+                                let field = &mut inputs.fields[index];
+                                field.draft = PropertyDraft::changed(input.read(cx).value().as_str(), &field.committed);
+                            }
                             InputEvent::Blur => {
                                 if inputs.active == Some(index) {
                                     inputs.active = None;
@@ -121,7 +143,7 @@ impl Editor {
                 PropertyInput {
                     input,
                     committed,
-                    error: None,
+                    draft: PropertyDraft::Synced,
                     _subscription: subscription,
                 }
             }),
@@ -129,7 +151,7 @@ impl Editor {
     }
 
     pub(super) fn focus_studio_name(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.compact_inspector_open = true;
+        self.compact_drawers.set_inspector(true, false);
         self.studio_panel_top();
         self.sync_studio_property_inputs(w, cx);
         if let Some(inputs) = &self.studio.inputs {
@@ -195,7 +217,7 @@ impl Editor {
         {
             if let Err(error) = self.studio_set_property(property, value, cx) {
                 if let Some(inputs) = self.studio.inputs.as_mut() {
-                    inputs.fields[index].error = Some(error.to_string());
+                    inputs.fields[index].draft = PropertyDraft::Rejected(error.to_string());
                 }
                 cx.notify();
                 return false;
@@ -216,7 +238,7 @@ impl Editor {
                 input.set_value(field.committed.clone(), w, cx)
             });
         }
-        field.error = None;
+        field.draft = PropertyDraft::Synced;
         cx.notify();
     }
 
@@ -292,12 +314,12 @@ impl Editor {
                     0.
                 };
                 ::ui::NumberControl::new(&field.input, label, "pt")
-                    .invalid(field.error.is_some())
+                    .invalid(field.draft.error().is_some())
                     .range(min, f64::MAX, 0.1)
                     .fallback(field.committed.parse().unwrap_or(min))
                     .build()
             } else {
-                ::ui::field(&field.input, field.error.is_some(), |input| {
+                ::ui::field(&field.input, field.draft.error().is_some(), |input| {
                     ::ui::input_height(input.aria_label(label), px(32.))
                 })
             }
@@ -322,7 +344,7 @@ impl Editor {
                     &self.studio.scroll,
                     field.input.focus_handle(cx),
                 ))
-                .when_some(field.error.clone(), |control, error| {
+                .when_some(field.draft.error().cloned(), |control, error| {
                     control.child(
                         panel::note(error, c)
                             .mx(px(::ui::FIELD_GUTTER))
@@ -391,7 +413,7 @@ mod tests {
             let editor = editor.read(cx);
             let field = &editor.studio.inputs.as_ref().unwrap().fields[1];
             assert!(field.input.focus_handle(cx).is_focused(w));
-            assert!(field.error.is_some());
+            assert!(field.draft.error().is_some());
             assert_eq!(left(editor), 143.);
         });
         view.simulate_keystrokes("escape");
@@ -399,7 +421,7 @@ mod tests {
             let editor = editor.read(cx);
             let field = &editor.studio.inputs.as_ref().unwrap().fields[1];
             assert_eq!(field.input.read(cx).value().as_str(), "143");
-            assert!(field.error.is_none());
+            assert!(field.draft.error().is_none());
             assert!(editor.focus.is_focused(w));
         });
 

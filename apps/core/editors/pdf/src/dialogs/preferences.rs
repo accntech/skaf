@@ -49,8 +49,13 @@ pub(crate) struct Setup {
     reset_styles: bool,
     confirm: Option<&'static str>,
     nav_focus: FocusHandle,
-    pending: Option<Task<()>>,
+    write: PreferenceWrite,
     scroll: ScrollHandle,
+}
+
+enum PreferenceWrite {
+    Idle,
+    Debouncing { _timer: Task<()> },
 }
 
 impl Setup {
@@ -107,7 +112,7 @@ impl Setup {
             reset_styles: false,
             confirm: None,
             nav_focus,
-            pending: None,
+            write: PreferenceWrite::Idle,
             scroll: ScrollHandle::new(),
         }
     }
@@ -199,7 +204,7 @@ fn change(
     cx: &mut Context<Editor>,
     f: impl FnOnce(&mut Setup, &mut Context<Editor>),
 ) {
-    if let Some(dialog) = &mut e.dialog
+    if let Some(dialog) = e.dialog.as_mut()
         && let Some(setup) = dialog.body.settings_mut()
     {
         dialog.error = None;
@@ -216,7 +221,7 @@ impl Editor {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(dialog) = &mut self.dialog
+        if let Some(dialog) = self.dialog.as_mut()
             && let Some(setup) = dialog.body.settings_mut()
         {
             dialog.error = None;
@@ -239,12 +244,13 @@ impl Editor {
     pub(super) fn schedule_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(s) = self.dialog.as_mut().and_then(|d| d.body.settings_mut()) {
             s.confirm = None;
-            s.pending = Some(cx.spawn_in(w, async move |editor, cx| {
+            let timer = cx.spawn_in(w, async move |editor, cx| {
                 cx.background_executor()
                     .timer(Duration::from_millis(350))
                     .await;
                 let _ = cx.update(|w, cx| editor.update(cx, |e, cx| e.save_settings(w, cx)));
-            }));
+            });
+            s.write = PreferenceWrite::Debouncing { _timer: timer };
             cx.notify();
         }
     }
@@ -263,7 +269,7 @@ impl Editor {
         let Some(setup) = dialog.body.settings_mut() else {
             return Ok(());
         };
-        setup.pending = None;
+        setup.write = PreferenceWrite::Idle;
         let mut prefs = setup.values(cx);
         let reset_styles = setup.reset_styles;
         if reset_styles {

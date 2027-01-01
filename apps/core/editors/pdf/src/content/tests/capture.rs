@@ -193,11 +193,11 @@ fn capture_pdf_panels() -> anyhow::Result<()> {
                     if matches!(name, "pages" | "bookmarks") {
                         e.bookmarks = name == "bookmarks";
                         e.left = true;
-                        e.compact_navigation_open = true;
+                        e.compact_drawers.set_navigation(true, false);
                     } else {
                         e.dispatch(command, w, cx);
                         if name == "organize" {
-                            e.compact_navigation_open = true;
+                            e.compact_drawers.set_navigation(true, false);
                         }
                         if name == "text" {
                             let doc = e.doc().unwrap();
@@ -214,8 +214,8 @@ fn capture_pdf_panels() -> anyhow::Result<()> {
                             e.find_ui.search.update(cx, |s, cx| s.set_value("notes", w, cx));
                             e.find("notes".to_owned(),false,cx);
                         }
-                        if e.panel.is_some() && !e.grid {
-                            e.compact_inspector_open = true;
+                        if e.panel.is_some() && !e.grid() {
+                            e.compact_drawers.set_inspector(true, false);
                         }
                     }
                     cx.notify();

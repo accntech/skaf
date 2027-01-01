@@ -77,7 +77,7 @@ impl Editor {
 
     pub(crate) fn view_continuous(&self) -> bool {
         self.word()
-            .filter(|_| self.focus_mode.is_none())
+            .filter(|_| self.focus_mode().is_none())
             .map_or_else(|| self.continuous(), |tab| tab.reading_view().continuous)
     }
 
@@ -98,7 +98,7 @@ impl Editor {
     ) -> impl IntoElement + use<> {
         let editor = cx.weak_entity();
         let continuous = self.view_continuous();
-        let focus = self.focus_mode.is_some();
+        let focus = self.focus_mode().is_some();
         trigger
             .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
                 let item = |symbol, label: &'static str, command: Command| {

@@ -86,7 +86,7 @@ impl Editor {
             return;
         };
         let selection = selection.unwrap_or_else(|| draft.input.read(cx).selected_range());
-        if draft.format_pending && draft.preview.checking {
+        if draft.format == FormatIntent::ApplyAfterPreview && draft.preview.checking() {
             draft
                 .inspector
                 .pending
@@ -100,18 +100,18 @@ impl Editor {
         &mut self,
         w: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) -> FormatProgress {
         while let Some(Draft::Text(draft)) = self.content.draft.as_mut() {
             let Some((change, selection, focus_canvas)) = draft.inspector.pending.pop_front()
             else {
                 break;
             };
             self.update_format(change, selection, focus_canvas, w, cx);
-            if matches!(self.content.draft.as_ref(), Some(Draft::Text(d)) if d.preview.checking) {
-                return true;
+            if matches!(self.content.draft.as_ref(), Some(Draft::Text(d)) if d.preview.checking()) {
+                return FormatProgress::WaitingForPreview;
             }
         }
-        false
+        FormatProgress::Settled
     }
 
     pub(crate) fn text_format_input_focused(&self, w: &Window, cx: &App) -> bool {
@@ -257,7 +257,7 @@ impl Editor {
             return;
         }
         if draft.changed(cx) && !matches!(change, FormatChange::Reflow) {
-            draft.format_pending = true;
+            draft.format = FormatIntent::ApplyAfterPreview;
         }
         self.refresh_draft(w, cx);
     }

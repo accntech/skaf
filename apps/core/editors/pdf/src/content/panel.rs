@@ -25,9 +25,8 @@ impl Editor {
             Some(Draft::Image(draft)) => {
                 let preview = draft
                     .preview
-                    .image
-                    .as_ref()
-                    .filter(|_| draft.drag.is_none() && !draft.preview.checking);
+                    .raster()
+                    .filter(|_| draft.drag.is_none() && !draft.preview.checking());
                 let vector = match (preview, draft.area, draft.committed()) {
                     (
                         None,
@@ -132,7 +131,7 @@ impl Editor {
                     ),
                 );
         }
-        if self.content.loading {
+        if self.content.image_load.active() {
             return side.child(
                 self.pdf_group(
                     "pdf-image-loading",
@@ -220,10 +219,10 @@ impl Editor {
                     );
                 }
                 status = status
-                    .when(draft.preview.checking, |p| {
+                    .when(draft.preview.checking(), |p| {
                         p.child(line("Updating preview…".into()))
                     })
-                    .when_some(draft.preview.error.clone(), |p, error| {
+                    .when_some(draft.preview.error().cloned(), |p, error| {
                         p.child(line(error).text_color(color.danger))
                     })
                     .when(
@@ -328,19 +327,19 @@ impl Editor {
         draft: &TextDraft,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        if !draft.show_validation && !draft.format_pending && !self.text_drag_mode() {
+        if !draft.show_validation && draft.format == FormatIntent::KeepDraft && !self.text_drag_mode() {
             return None;
         }
         let preview = &draft.preview;
         let overlap = draft.transform().is_none() && self.text_overlaps(draft);
-        if !overlap && !preview.checking && preview.error.is_none() {
+        if !overlap && !preview.checking() && preview.error().is_none() {
             return None;
         }
         let color = self.colors();
         Some(col()
             .w_full()
             .gap(px(8.))
-            .when(preview.checking, |el| {
+            .when(preview.checking(), |el| {
                 el.child(
                     div()
                         .text_size(px(12.))
@@ -348,7 +347,7 @@ impl Editor {
                         .child("Updating preview…"),
                 )
             })
-            .when_some(preview.error.clone(), |el, error| {
+            .when_some(preview.error().cloned(), |el, error| {
                 el.child(
                     div()
                         .text_size(px(12.))
@@ -367,7 +366,7 @@ impl Editor {
                     "apply-overlapping-text-draft",
                     cx.listener(|editor, _, w, cx| {
                         cx.stop_propagation();
-                        if matches!(editor.content.draft.as_ref(), Some(Draft::Text(d)) if d.format_pending) {
+                        if matches!(editor.content.draft.as_ref(), Some(Draft::Text(d)) if d.format == FormatIntent::ApplyAfterPreview) {
                             editor.apply_text_format(true, w, cx);
                         } else {
                             editor.apply_draft(w, cx, true);

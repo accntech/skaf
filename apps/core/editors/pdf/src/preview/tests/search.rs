@@ -69,7 +69,7 @@ fn find_shows_progress_and_slides_in_the_latest_results(cx: &mut TestAppContext)
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
             e.dispatch(Command::Match(false), w, cx);
-            assert_eq!(e.find_ui.result, 1);
+            assert_eq!(e.find_ui.result(), Some(1));
         });
         w.draw(cx).clear(cx);
     });
@@ -111,7 +111,7 @@ fn fuzzy_pdf_find_maps_a_typo_to_the_matched_glyphs(cx: &mut TestAppContext) {
         .advance_clock(Duration::from_millis(140));
     view.run_until_parked();
     view.update(|w, cx| w.draw(cx).clear(cx));
-    view.update(|_, cx| assert!(editor.read(cx).find_ui.results.is_empty()));
+    view.update(|_, cx| assert!(editor.read(cx).find_ui.results().is_empty()));
 
     let checkbox = view.debug_bounds("pdf-find-fuzzy").unwrap();
     view.simulate_click(checkbox.center(), Modifiers::default());
@@ -120,8 +120,8 @@ fn fuzzy_pdf_find_maps_a_typo_to_the_matched_glyphs(cx: &mut TestAppContext) {
     view.run_until_parked();
     view.update(|_, cx| {
         let editor = editor.read(cx);
-        assert_eq!(editor.find_ui.results.len(), 2);
-        for (_, glyphs, excerpt) in &editor.find_ui.results {
+        assert_eq!(editor.find_ui.results().len(), 2);
+        for (_, glyphs, excerpt) in editor.find_ui.results() {
             assert_eq!(glyphs.len(), 7);
             assert!(excerpt.text.contains("Orchard"));
         }
@@ -138,7 +138,7 @@ fn refreshing_search_after_undo_does_not_jump_to_the_first_match(cx: &mut TestAp
             e.find_ui.query = "Orchard".into();
             add_stroke(e, cx);
             e.dispatch(Command::Undo, w, cx);
-            assert!(e.find_ui.searching);
+            assert!(e.find_ui.searching());
         });
     });
     view.background_executor
@@ -146,9 +146,9 @@ fn refreshing_search_after_undo_does_not_jump_to_the_first_match(cx: &mut TestAp
     view.run_until_parked();
     view.update(|_, cx| {
         let e = editor.read(cx);
-        assert!(!e.find_ui.searching);
-        assert_eq!(e.find_ui.results[0].0, 0);
+        assert!(!e.find_ui.searching());
+        assert_eq!(e.find_ui.results()[0].0, 0);
         assert_eq!(e.page(), 2);
-        assert_eq!(e.find_ui.results[e.find_ui.result].0, e.page());
+        assert_eq!(e.find_ui.results()[e.find_ui.result().unwrap()].0, e.page());
     });
 }

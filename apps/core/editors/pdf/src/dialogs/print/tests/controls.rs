@@ -104,10 +104,10 @@ fn print_page_choices_fade_the_dark_outline_and_fill_together(cx: &mut TestAppCo
 
         settle(&mut view);
         assert_eq!(button_paint(&mut view, id), (colors.tint.into(), None));
-        let preview = view.update(|_, cx| setup(editor.read(cx)).image.clone().unwrap());
+        let preview = view.update(|_, cx| setup(editor.read(cx)).current_image().cloned().unwrap());
         click(&mut view, id);
         view.update(|_, cx| {
-            let current = setup(editor.read(cx)).image.as_ref().unwrap();
+            let current = setup(editor.read(cx)).current_image().unwrap();
             assert!(
                 super::super::Arc::ptr_eq(&preview, current),
                 "reselecting {id} rebuilt the preview"
@@ -353,14 +353,14 @@ fn print_picker_and_preview_return_to_trigger(cx: &mut TestAppContext) {
         draw(&mut view);
         view.update(|w, cx| {
             let s = setup(editor.read(cx));
-            assert!(s.picker.is_none() && s.trigger("Paper", cx).is_focused(w));
+            assert!(s.choices().is_none() && s.trigger("Paper", cx).is_focused(w));
         });
         click(&mut view, "Paper");
         view.simulate_keystrokes("home down enter");
         settle(&mut view);
         view.update(|_, cx| {
             let s = setup(editor.read(cx));
-            assert_eq!(s.options.paper, 1);
+            assert_eq!(s.paper_index(), 1);
             assert!(s.action(cx).1);
         });
         if width < 760. {
@@ -401,8 +401,11 @@ fn enlarged_preview_supports_stepped_zoom_gestures_and_thumbs(cx: &mut TestAppCo
     click(&mut view, "grayscale");
     view.update(|_, cx| {
         let s = setup(editor.read(cx));
-        assert!(s.image.is_none());
-        assert!(s.displayed_image.is_some());
+        assert!(s.current_image().is_none());
+        assert!(matches!(
+            s.preview_raster,
+            super::super::PreviewRaster::Retained(_)
+        ));
     });
     settle(&mut view);
     click(&mut view, "grayscale");
@@ -412,7 +415,7 @@ fn enlarged_preview_supports_stepped_zoom_gestures_and_thumbs(cx: &mut TestAppCo
     settle(&mut view);
     view.update(|_, cx| {
         let s = setup(editor.read(cx));
-        assert!(s.expanded);
+        assert!(s.preview_expanded());
         assert!(s.continuous);
         assert_eq!(s.preview_zoom, super::super::PreviewZoom::Fit);
         assert!(s.show_thumbs);
@@ -544,6 +547,6 @@ fn enlarged_preview_supports_stepped_zoom_gestures_and_thumbs(cx: &mut TestAppCo
     draw(&mut view);
     view.update(|w, cx| {
         let s = setup(editor.read(cx));
-        assert!(!s.expanded && s.trigger("Enlarge preview", cx).is_focused(w));
+        assert!(!s.preview_expanded() && s.trigger("Enlarge preview", cx).is_focused(w));
     });
 }

@@ -162,7 +162,11 @@ mod tests {
         view.update(|_, cx| {
             let editor = editor.read(cx);
             assert!(editor.doc().unwrap().info.annotations.is_empty());
-            let gesture = editor.gesture.as_ref().unwrap();
+            let gesture = editor
+                .gesture
+                .as_ref()
+                .and_then(crate::Gesture::drawing)
+                .unwrap();
             assert_eq!(gesture.start, [24., 48.]);
             assert_eq!(gesture.points.last(), Some(&[96., 120.]));
         });

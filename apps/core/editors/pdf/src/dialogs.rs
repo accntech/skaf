@@ -194,7 +194,7 @@ pub struct Dialog {
     pub(super) form: Form,
     pub(super) field_options: Option<forms::FieldOptions>,
     pub(super) stamp: Option<stamps::Stamp>,
-    qr: Option<qr_code::Preview>,
+    qr: qr_code::PreviewState,
     word_qr: Option<WordQrInput>,
     pub(super) input: Option<Entity<InputState>>,
     password_confirmation: Option<Entity<InputState>>,
@@ -209,6 +209,61 @@ pub struct Dialog {
     documents: Vec<documents::Entry>,
     selected: usize,
     scroll: ScrollHandle,
+}
+
+#[derive(Default)]
+pub(super) enum Modal {
+    #[default]
+    Closed,
+    Active(Dialog),
+    Exiting(Dialog),
+}
+
+impl Modal {
+    pub(super) fn as_ref(&self) -> Option<&Dialog> {
+        match self {
+            Self::Active(dialog) => Some(dialog),
+            _ => None,
+        }
+    }
+
+    pub(super) fn as_mut(&mut self) -> Option<&mut Dialog> {
+        match self {
+            Self::Active(dialog) => Some(dialog),
+            _ => None,
+        }
+    }
+
+    pub(super) fn is_some(&self) -> bool {
+        matches!(self, Self::Active(_))
+    }
+
+    pub(super) fn is_none(&self) -> bool {
+        !self.is_some()
+    }
+
+    fn take_active(&mut self) -> Option<Dialog> {
+        if self.is_some()
+            && let Self::Active(dialog) = std::mem::take(self)
+        {
+            Some(dialog)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn finish_exit(&mut self) {
+        if matches!(self, Self::Exiting(_)) {
+            *self = Self::Closed;
+        }
+    }
+
+    pub(super) fn presented(&self) -> Option<&Dialog> {
+        match self {
+            Self::Active(dialog) | Self::Exiting(dialog) => Some(dialog),
+            Self::Closed => None,
+        }
+    }
 }
 
 fn document_details(pages: usize, bytes: usize) -> SharedString {
@@ -360,19 +415,20 @@ impl Editor {
             ))),
             _ => DialogBody::Standard,
         };
-        let mut qr = None;
+        let mut qr = qr_code::PreviewState::Empty;
         let word_qr = if let Form::WordQrCode { editing } = form {
             let Some((field, text)) = WordQrInput::new(self, editing, w, cx) else {
                 return;
             };
-            qr = qr_code::Preview::new(&text).ok();
+            qr = qr_code::PreviewState::from_existing(&text);
             let input = &field.input;
             cx.subscribe(input, |editor, input, event, cx| match event {
                 InputEvent::Change => {
                     if let Some(dialog) = editor.dialog.as_mut().filter(|dialog| {
                         dialog.word_qr.as_ref().is_some_and(|qr| qr.input == input)
                     }) {
-                        dialog.error = qr_code::update(&mut dialog.qr, &input.read(cx).value(), cx);
+                        dialog.error = None;
+                        dialog.qr.update(&input.read(cx).value(), cx);
                     }
                     cx.notify();
                 }
@@ -388,7 +444,7 @@ impl Editor {
         } else {
             None
         };
-        self.closing = None;
+        self.dialog.finish_exit();
         let doc = self.doc();
         let (title, detail, action, initial) = match &form {
             Form::ChartData => ("Chart data", String::new(), "Apply data", None),
@@ -672,7 +728,7 @@ impl Editor {
                             d.error = None;
                         }
                         if matches!(d.form, Form::QrCode) {
-                            d.error = qr_code::update(&mut d.qr, &input.read(cx).value(), cx);
+                            d.qr.update(&input.read(cx).value(), cx);
                         }
                         if let Some(options) = &mut d.field_options {
                             options.custom_changed();
@@ -727,7 +783,7 @@ impl Editor {
             (Form::WordStyle(Some(_)), Some(draft)) => format!("Edit {}", draft.name),
             _ => title.to_owned(),
         };
-        self.dialog = Some(Dialog {
+        self.dialog = Modal::Active(Dialog {
             body,
             field_options: if let Form::Field(i) = &form {
                 self.field_options(*i, None)
@@ -804,11 +860,11 @@ impl Editor {
             .dialog
             .as_ref()
             .and_then(|d| d.body.print())
-            .is_some_and(|s| s.submitting)
+            .is_some_and(|s| s.submitting())
         {
             return;
         }
-        if let Some(dialog) = self.dialog.take() {
+        if let Some(dialog) = self.dialog.take_active() {
             if let Form::Output(f) = &dialog.form {
                 f.cancel();
             }
@@ -843,7 +899,7 @@ impl Editor {
                     .tool_changed(self.tool, window.capslock().on);
             }
             if !cx.reduce_motion() {
-                self.closing = Some(dialog);
+                self.dialog = Modal::Exiting(dialog);
             }
         }
     }

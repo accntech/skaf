@@ -8,13 +8,13 @@ impl Editor {
         let Some(Form::Output(form)) = self.dialog.as_ref().map(|dialog| &dialog.form) else {
             return Vec::new();
         };
-        if form.kind != OutputKind::Images
+        if form.kind() != OutputKind::Images
             || form.document.is_none_or(|(source, _)| source != id)
-            || form.state.borrow().busy
+            || form.state.borrow().busy()
         {
             return Vec::new();
         }
-        let Some(export) = form.export.as_deref() else {
+        let Some(export) = form.export() else {
             return Vec::new();
         };
         let mut pages: Vec<_> = match export.pages {

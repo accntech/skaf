@@ -120,7 +120,7 @@ impl Editor {
             .children(d.documents.iter().enumerate().map(|(i, entry)| {
                 let path = entry.path.as_deref();
                 let missing = matches!(entry.command, Command::Recent(_))
-                    && path.is_some_and(|p| self.files.missing_recents.contains(p));
+                    && path.is_some_and(|p| self.files.recents.missing().contains(p));
                 let status = match entry.command {
                     Command::Recent(_) if missing => "Not found",
                     Command::Recent(_) => "Recent",

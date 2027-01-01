@@ -8,31 +8,35 @@ impl Editor {
             return;
         };
         let inspector = &mut draft.inspector;
-        inspector.picker_open = open;
-        cx.notify();
         if !open {
+            if inspector.open_panel == InspectorPanel::FontPicker {
+                inspector.open_panel = InspectorPanel::Closed;
+                cx.notify();
+            }
             return;
         }
-        inspector.colors_open = false;
+        inspector.open_panel = InspectorPanel::FontPicker;
+        cx.notify();
         inspector
             .search
             .update(cx, |input, cx| input.select_all(w, cx));
-        if self.content.fonts.is_none() {
+        if let Some(request) = self.content.fonts.begin() {
             let work = cx.background_spawn(async {
                 text_fonts::discover(&text_fonts::installed_directories())
             });
             cx.spawn(async move |editor, cx| {
                 let fonts = work.await;
                 let _ = editor.update(cx, |editor, cx| {
-                    editor.content.fonts = Some(fonts);
-                    cx.notify();
+                    if editor.content.fonts.finish(&request, fonts) {
+                        cx.notify();
+                    }
                 });
             })
             .detach();
         }
         let id = draft.input.entity_id();
-        if inspector.page_fonts.is_none() && !inspector.scanning_page {
-            inspector.scanning_page = true;
+        if matches!(inspector.page_catalog, PageCatalog::Unrequested) {
+            inspector.page_catalog = PageCatalog::Scanning(Vec::new());
             if let Some(job) = self
                 .doc()
                 .and_then(|doc| doc.text_editor_font_choices_job(page))
@@ -45,6 +49,8 @@ impl Editor {
                     });
                 })
                 .detach();
+            } else {
+                self.receive_page_fonts(id, Vec::new(), cx);
             }
         }
     }
@@ -53,8 +59,11 @@ impl Editor {
         let Some(Draft::Text(draft)) = self.content.draft.as_mut() else {
             return;
         };
-        draft.inspector.colors_open = !draft.inspector.colors_open;
-        draft.inspector.picker_open = false;
+        draft.inspector.open_panel = if draft.inspector.open_panel == InspectorPanel::Colors {
+            InspectorPanel::Closed
+        } else {
+            InspectorPanel::Colors
+        };
         sync_properties(draft, w, cx);
         cx.notify();
     }
@@ -67,9 +76,9 @@ impl Editor {
     ) {
         if let Some(Draft::Text(draft)) = self.content.draft.as_mut()
             && draft.input.entity_id() == id
+            && draft.inspector.page_catalog.scanning()
         {
-            draft.inspector.page_fonts = Some(fonts);
-            draft.inspector.scanning_page = false;
+            draft.inspector.page_catalog = PageCatalog::Ready(fonts);
             cx.notify();
         }
     }
@@ -78,11 +87,13 @@ impl Editor {
         let Some(Draft::Text(draft)) = self.content.draft.as_mut() else {
             return;
         };
-        if draft.inspector.loading_face {
+        if draft.inspector.face_load.loading() {
             return;
         }
-        draft.inspector.picker_open = false;
-        draft.inspector.font_error = None;
+        if draft.inspector.open_panel == InspectorPanel::FontPicker {
+            draft.inspector.open_panel = InspectorPanel::Closed;
+        }
+        draft.inspector.face_load = FaceLoad::Idle;
         cx.notify();
         let change = match choice {
             FontChoice::Original => FormatChange::OriginalFont,
@@ -93,7 +104,7 @@ impl Editor {
                 let value = input.value();
                 let selection = input.selected_range();
                 let id = draft.input.entity_id();
-                draft.inspector.loading_face = true;
+                draft.inspector.face_load = FaceLoad::Loading { draft: id };
                 let work = cx.background_spawn(async move {
                     if !std::fs::metadata(&font.path)?.is_file() {
                         return Err(std::io::Error::new(
@@ -119,12 +130,12 @@ impl Editor {
                             let Some(Draft::Text(draft)) = editor.content.draft.as_mut() else {
                                 return;
                             };
-                            if draft.input.entity_id() != id {
+                            if !matches!(draft.inspector.face_load, FaceLoad::Loading { draft: active } if active == id) {
                                 return;
                             }
-                            draft.inspector.loading_face = false;
+                            draft.inspector.face_load = FaceLoad::Idle;
                             if draft.input.read(cx).value() != value {
-                                draft.inspector.font_error = Some(
+                                draft.inspector.face_load = FaceLoad::Failed(
                                     "Text changed while the font loaded. Choose the font again."
                                         .into(),
                                 );
@@ -136,9 +147,8 @@ impl Editor {
                                     let name = format!("local-font:{}", draft.imports.len());
                                     draft
                                         .inspector
-                                        .page_fonts
-                                        .get_or_insert_with(Vec::new)
-                                        .push((name.clone(), font.face));
+                                        .page_catalog
+                                        .add_resource((name.clone(), font.face));
                                     draft.imports.push((name.clone(), Arc::new(bytes)));
                                     editor.change_format(
                                         FormatChange::Resource(name),
@@ -148,8 +158,8 @@ impl Editor {
                                     );
                                 }
                                 Err(error) => {
-                                    draft.inspector.font_error =
-                                        Some(format!("Could not load font. {error}"));
+                                    draft.inspector.face_load =
+                                        FaceLoad::Failed(format!("Could not load font. {error}"));
                                     cx.notify();
                                 }
                             }
@@ -177,12 +187,12 @@ impl Editor {
         let editor = cx.weak_entity();
         let id = inspector.search.entity_id();
         let width = inspector.picker_width.clone();
-        let open = inspector.picker_open;
+        let open = inspector.open_panel == InspectorPanel::FontPicker;
         let popup = Popover::new(("font-picker", id))
             .w_full()
             .anchor(Anchor::TopRight)
             .offset(choice::OFFSET)
-            .open(inspector.picker_open)
+            .open(open)
             .track_focus(&inspector.search.read(cx).focus_handle(cx))
             .trigger_with(move |open, _, _| {
                 ::ui::control("content-font", format!("Font · {title}"), c)
@@ -210,7 +220,7 @@ impl Editor {
             .on_open_change(move |open, w, cx| {
                 let _ = editor.update(cx, |editor, cx| editor.set_font_picker_open(*open, w, cx));
             })
-            .when(inspector.picker_open, |picker| {
+            .when(open, |picker| {
                 let catalog = self.font_catalog(draft, current, cx);
                 picker.content(move |_, _, _| catalog)
             });
@@ -237,9 +247,9 @@ impl Editor {
         let state = &draft.inspector;
         let rows = font_catalog::search(
             &state.search.read(cx).value(),
-            state.page_fonts.as_deref().unwrap_or_default(),
-            self.content.fonts.as_deref(),
-            state.scanning_page,
+            state.page_catalog.fonts(),
+            self.content.fonts.fonts(),
+            state.page_catalog.scanning(),
         );
         let group_label = |label: &'static str| {
             div()

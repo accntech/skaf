@@ -6,6 +6,34 @@ enum SaveMode {
     Selected(Option<SaveReplacement>),
 }
 
+struct SavePathRequest {
+    id: DocId,
+    generation: u64,
+    close: Option<ClosePlan>,
+}
+
+impl SavePathRequest {
+    fn quitting(&self) -> bool {
+        matches!(self.close, Some(ClosePlan::Quit))
+    }
+}
+
+struct SaveCandidate {
+    request: SavePathRequest,
+    path: PathBuf,
+}
+
+enum SaveDestination {
+    Ready {
+        candidate: SaveCandidate,
+        mode: SaveMode,
+    },
+    NeedsConfirmation {
+        candidate: SaveCandidate,
+        replacement: SaveReplacement,
+    },
+}
+
 #[derive(Debug)]
 struct SavePickerWarning(&'static str);
 
@@ -112,7 +140,7 @@ impl Editor {
         let verb = if export { "Exported" } else { "Saved" };
         self.message(format!("{verb} {}", document::name(path)), cx);
         self.notices.last_output = Some(path.to_owned());
-        self.notices.notice_action = Some(Command::RevealOutput);
+        self.notices.set_action(Command::RevealOutput);
     }
 
     pub fn save_dialog(
@@ -134,7 +162,11 @@ impl Editor {
             return result;
         }
 
-        let generation = doc.edit_generation();
+        let request = SavePathRequest {
+            id,
+            generation: doc.edit_generation(),
+            close,
+        };
         let dir = self
             .prefs
             .saving
@@ -154,20 +186,18 @@ impl Editor {
             let answer = chosen.await;
             let _ = cx.update(|window, cx| {
                 this.update(cx, |this, cx| {
-                    let result = answer.and_then(|path| {
-                        let Some(path) = path else {
-                            if quitting {
-                                this.workspace.cancel_quit();
+                    let quitting = request.quitting();
+                    match answer {
+                        Ok(Some(path)) => {
+                            let result = this.save_destination(request, path);
+                            match result {
+                                Ok(destination) => this.continue_save(destination, window, cx),
+                                Err(error) => this.fail_save_prompt(quitting, error, window, cx),
                             }
-                            return Ok(());
-                        };
-                        this.accept_pdf_save_path(id, generation, path, close, window, cx)
-                    });
-                    if let Err(error) = result {
-                        if quitting {
-                            this.workspace.cancel_quit();
                         }
-                        this.report_pdf_save_picker_error(error, window, cx);
+                        Ok(None) if quitting => this.workspace.cancel_quit(),
+                        Ok(None) => {}
+                        Err(error) => this.fail_save_prompt(quitting, error, window, cx),
                     }
                 })
             });
@@ -176,15 +206,11 @@ impl Editor {
         Ok(())
     }
 
-    fn accept_pdf_save_path(
-        &mut self,
-        id: DocId,
-        generation: u64,
+    fn save_destination(
+        &self,
+        request: SavePathRequest,
         mut path: PathBuf,
-        close: Option<ClosePlan>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<()> {
+    ) -> Result<SaveDestination> {
         if path.extension().is_none() {
             path.set_extension("pdf");
         }
@@ -195,7 +221,7 @@ impl Editor {
                 "Use a .pdf filename. For images, choose File → Export → Pages as Images."
             )
         );
-        let doc = self.pdf_at_save_generation(id, generation)?;
+        let doc = self.pdf_at_save_generation(request.id, request.generation)?;
         let same_source = doc.path.as_deref().map(Path::new).is_some_and(|current| {
             current == path
                 || current
@@ -204,53 +230,96 @@ impl Editor {
                     .zip(path.canonicalize().ok())
                     .is_some_and(|(current, target)| current == target)
         });
+        let candidate = SaveCandidate { request, path };
         if same_source {
-            return self.finish_save(id, &path, SaveMode::Current, close, window, cx);
+            return Ok(SaveDestination::Ready {
+                candidate,
+                mode: SaveMode::Current,
+            });
         }
 
         self.workspace
             .primary
             .session
-            .check_tab_save_destination(id, &path)?;
-        let Some(replacement) = SaveReplacement::prepare(&path)? else {
-            return self.finish_save(id, &path, SaveMode::Selected(None), close, window, cx);
-        };
-        let confirmed = file_picker::confirm_replace(window, cx, &path);
-        cx.spawn_in(window, async move |this, cx| {
-            let replace = confirmed.await;
-            let quitting = matches!(close, Some(ClosePlan::Quit));
-            let _ = cx.update(|window, cx| {
-                this.update(cx, |this, cx| {
-                    if !replace {
-                        if quitting {
-                            this.workspace.cancel_quit();
-                        }
-                        return;
-                    }
-                    let result = this
-                        .pdf_at_save_generation(id, generation)
-                        .map(|_| ())
-                        .and_then(|()| {
-                            this.finish_save(
-                                id,
-                                &path,
-                                SaveMode::Selected(Some(replacement)),
-                                close,
-                                window,
-                                cx,
-                            )
-                        });
-                    if let Err(error) = result {
-                        if quitting {
-                            this.workspace.cancel_quit();
-                        }
-                        this.report_pdf_save_picker_error(error, window, cx);
-                    }
-                })
-            });
+            .check_tab_save_destination(candidate.request.id, &candidate.path)?;
+        Ok(match SaveReplacement::prepare(&candidate.path)? {
+            Some(replacement) => SaveDestination::NeedsConfirmation {
+                candidate,
+                replacement,
+            },
+            None => SaveDestination::Ready {
+                candidate,
+                mode: SaveMode::Selected(None),
+            },
         })
-        .detach();
-        Ok(())
+    }
+
+    fn continue_save(
+        &mut self,
+        destination: SaveDestination,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match destination {
+            SaveDestination::Ready { candidate, mode } => {
+                self.commit_save_candidate(candidate, mode, window, cx)
+            }
+            SaveDestination::NeedsConfirmation {
+                candidate,
+                replacement,
+            } => {
+                let confirmed = file_picker::confirm_replace(window, cx, &candidate.path);
+                cx.spawn_in(window, async move |this, cx| {
+                    let replace = confirmed.await;
+                    let _ = cx.update(|window, cx| {
+                        this.update(cx, |this, cx| {
+                            if replace {
+                                this.commit_save_candidate(
+                                    candidate,
+                                    SaveMode::Selected(Some(replacement)),
+                                    window,
+                                    cx,
+                                );
+                            } else if candidate.request.quitting() {
+                                this.workspace.cancel_quit();
+                            }
+                        })
+                    });
+                })
+                .detach();
+            }
+        }
+    }
+
+    fn commit_save_candidate(
+        &mut self,
+        candidate: SaveCandidate,
+        mode: SaveMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let SaveCandidate { request, path } = candidate;
+        let quitting = request.quitting();
+        let result = self
+            .pdf_at_save_generation(request.id, request.generation)
+            .map(|_| ())
+            .and_then(|()| self.finish_save(request.id, &path, mode, request.close, window, cx));
+        if let Err(error) = result {
+            self.fail_save_prompt(quitting, error, window, cx);
+        }
+    }
+
+    fn fail_save_prompt(
+        &mut self,
+        quitting: bool,
+        error: anyhow::Error,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if quitting {
+            self.workspace.cancel_quit();
+        }
+        self.report_pdf_save_picker_error(error, window, cx);
     }
 
     fn pdf_at_save_generation(&self, id: DocId, generation: u64) -> Result<&Document> {

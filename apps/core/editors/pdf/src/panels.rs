@@ -260,7 +260,7 @@ fn heading(title: &str, c: Colors) -> Div {
 
 impl Editor {
     fn entry(&self, (symbol, title, cmd): Item, color: Rgba, cx: &Context<Editor>) -> ::ui::Button {
-        let selected = matches!(cmd, Mode(tool) if self.tool == tool && !self.grid);
+        let selected = matches!(cmd, Mode(tool) if self.tool == tool && !self.grid());
         let tip = match cmd {
             Mode(Tool::Box) => review::RECTANGLE_TOOLTIP,
             Mode(Tool::Sign) => "Draw signature · ink only",
@@ -418,20 +418,20 @@ impl Editor {
         c: Colors,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        if self.find_ui.no_text {
+        if self.find_ui.no_text() {
             inner = inner.child(inspector_note(c, "No searchable text in this PDF. For scanned pages, run OCR on a copy, then reopen it to find or select text."))
                 .child(self.entry(tool_item(Tool::Text,"Add text"),c.accent,cx));
         }
         inner.track_scroll(&self.find_ui.search_scroll).children(
             self.find_ui
-                .results
+                .results()
                 .iter()
                 .enumerate()
                 .map(|(i, (page, _, text))| {
                     let page = *page;
                     active(
                         control(("result", i), text.text.clone(), c),
-                        i == self.find_ui.result,
+                        self.find_ui.result() == Some(i),
                         c,
                     )
                     .w_full()
@@ -486,30 +486,22 @@ impl Editor {
     }
 
     fn inspector_search_controls(&self, has_matches: bool, c: Colors, cx: &Context<Self>) -> Div {
-        let status = if self.find_ui.searching {
-            "Searching…".into()
-        } else if has_matches {
-            format!(
+        let status = match &self.find_ui.phase {
+            SearchPhase::Searching(_) => "Searching…".into(),
+            SearchPhase::Matches { hits, selected } => format!(
                 "{} of {}{}",
-                self.find_ui.result + 1,
-                self.find_ui.results.len(),
-                if self.find_ui.results.len() >= 1000 {
-                    "+"
-                } else {
-                    ""
-                }
-            )
-        } else if self.find_ui.no_text {
-            "No text layer".into()
-        } else if self.find_ui.query.is_empty() {
-            String::new()
-        } else {
-            "No matches".into()
+                selected + 1,
+                hits.len(),
+                if hits.len() >= 1000 { "+" } else { "" }
+            ),
+            SearchPhase::NoText => "No text layer".into(),
+            SearchPhase::Idle if self.find_ui.query.is_empty() => String::new(),
+            SearchPhase::NoMatches | SearchPhase::Idle => "No matches".into(),
         };
         crate::ui::find_sidebar_controls(
             &self.find_ui.search,
             status,
-            self.find_ui.searching,
+            self.find_ui.searching(),
             btn("prev-find", "chevron-up", "Previous match", Match(true), cx).enabled(has_matches),
             btn("next-find", "chevron-down", "Next match", Match(false), cx).enabled(has_matches),
             c,

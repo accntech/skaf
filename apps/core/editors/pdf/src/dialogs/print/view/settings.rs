@@ -92,10 +92,10 @@ impl Controls<'_> {
                     .enumerate()
                     .map(|(i, p)| (p.label.as_str(), Some(i))),
             );
-            let selected = if s.match_document {
+            let selected = if s.match_document() {
                 None
             } else {
-                Some(o.paper)
+                Some(s.paper_index())
             };
             self.picker("Paper", &choices, selected, |s, choice| match choice {
                 None => s.select_match_document(),
@@ -109,7 +109,7 @@ impl Controls<'_> {
                     .enumerate()
                     .map(|(i, p)| (p.label.as_str(), i))
                     .collect::<Vec<_>>(),
-                o.paper,
+                s.paper_index(),
                 Setup::select_paper,
             )
         };

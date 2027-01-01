@@ -46,7 +46,9 @@ fn dividers_toggle_and_save_exact_ranges(cx: &mut gpui::TestAppContext) {
     let split = view.debug_bounds("g-split").unwrap().center();
     view.simulate_click(split, Modifiers::default());
     let count = view.update(|w, cx| {
-        let count = editor.read(cx).split_setup.as_ref().unwrap().count.clone();
+        let editor = editor.read(cx);
+        assert!(matches!(editor.canvas_mode, crate::CanvasMode::Splitting(_)));
+        let count = editor.split_setup().unwrap().count.clone();
         count.update(cx, |input, cx| {
             input.focus(w, cx);
             input.select_all(w, cx);
@@ -70,7 +72,7 @@ fn dividers_toggle_and_save_exact_ranges(cx: &mut gpui::TestAppContext) {
     view.simulate_keystrokes("escape");
     view.update(|_, cx| {
         assert!(!gpui_base::GlobalState::is_in_deferred_context(cx));
-        assert!(editor.read(cx).split_setup.as_ref().unwrap().mode(cx) == SplitMode::Count);
+        assert!(editor.read(cx).split_setup().unwrap().mode(cx) == SplitMode::Count);
     });
     view.simulate_click(dropdown, Modifiers::default());
     view.simulate_keystrokes("down");
@@ -89,7 +91,7 @@ fn dividers_toggle_and_save_exact_ranges(cx: &mut gpui::TestAppContext) {
     view.simulate_keystrokes("down down enter");
     view.update(|w, cx| {
         editor.update(cx, |editor, cx| {
-            let setup = editor.split_setup.as_mut().unwrap();
+            let setup = editor.split_setup_mut().unwrap();
             assert!(setup.mode(cx) == SplitMode::Dividers);
             setup.folder = Some(folder.path().to_path_buf());
             cx.notify();
@@ -99,7 +101,7 @@ fn dividers_toggle_and_save_exact_ranges(cx: &mut gpui::TestAppContext) {
     let divider = view.debug_bounds("split-divider-2").unwrap().center();
     view.simulate_click(divider, Modifiers::default());
     view.update(|w, cx| {
-        let setup = editor.read(cx).split_setup.as_ref().unwrap();
+        let setup = editor.read(cx).split_setup().unwrap();
         assert_eq!(setup.ranges.read(cx).value().as_ref(), "1-2, 3-4");
         w.draw(cx).clear(cx);
         let scale = w.scale_factor();
@@ -112,7 +114,7 @@ fn dividers_toggle_and_save_exact_ranges(cx: &mut gpui::TestAppContext) {
     view.simulate_keystrokes("space backspace");
     view.update(|_, cx| {
         let editor = editor.read(cx);
-        let setup = editor.split_setup.as_ref().unwrap();
+        let setup = editor.split_setup().unwrap();
         assert!(setup.cuts(cx).unwrap().is_empty());
         assert_eq!(editor.count(), 4);
     });
@@ -131,7 +133,8 @@ fn dividers_toggle_and_save_exact_ranges(cx: &mut gpui::TestAppContext) {
     view.run_until_parked();
     view.update(|_, cx| {
         let editor = editor.read(cx);
-        assert!(editor.dialog.is_none() && editor.split_setup.is_none());
+        assert!(editor.dialog.is_none() && editor.split_setup().is_none());
+        assert!(matches!(editor.canvas_mode, crate::CanvasMode::Organizing));
         assert_eq!(editor.doc().unwrap().name, "Source.pdf");
         assert_eq!(editor.count(), 4);
     });
@@ -168,4 +171,17 @@ fn batch_uses_each_source_name_and_preflights_collisions() -> Result<()> {
         assert_eq!(session.page_count_of(file, &bytes)?, 1);
     }
     Ok(())
+}
+
+#[test]
+fn split_sources_picker_rejects_a_completion_from_an_older_prompt() {
+    let mut picker = super::SourcesPicker::Idle;
+    let first = picker.begin().unwrap();
+    assert!(picker.begin().is_none());
+    assert!(picker.finish(&first));
+    let second = picker.begin().unwrap();
+    assert!(!picker.finish(&first));
+    assert!(picker.begin().is_none());
+    assert!(picker.finish(&second));
+    assert!(!picker.finish(&second));
 }

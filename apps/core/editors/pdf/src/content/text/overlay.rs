@@ -7,7 +7,7 @@ impl Editor {
         info: &PageInfo,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        if !draft.preview.checking || draft.transform().is_some() || draft.painted_reflowed {
+        if !draft.preview.checking() || draft.transform().is_some() || draft.preview.reflowed() {
             return None;
         }
         let page = self.page();
@@ -16,7 +16,7 @@ impl Editor {
             .main_ready(page)
             .then(|| self.preview.image(page, true))
             .flatten();
-        let before = draft.preview.image.as_ref().or(main.as_ref())?;
+        let before = draft.preview.image().or(main.as_ref())?;
         let backdrop = if draft.index.is_some() {
             draft.backdrop.as_ref()?
         } else {
@@ -93,8 +93,8 @@ impl Editor {
         let area = d.visible_area();
         let rect = area.rect();
         let drag_mode = self.text_drag_mode();
-        let accent = if (d.show_validation || d.format_pending || drag_mode)
-            && (d.preview.error.is_some() || self.text_overlaps(d))
+        let accent = if (d.show_validation || d.format == FormatIntent::ApplyAfterPreview || drag_mode)
+            && (d.preview.error().is_some() || self.text_overlaps(d))
         {
             rgb(0xb93829)
         } else {
@@ -103,7 +103,7 @@ impl Editor {
         let deletion = (!drag_mode)
             .then(|| self.pending_deletion_overlay(d, info, cx))
             .flatten();
-        if let Some(img) = d.preview.image.as_ref() {
+        if let Some(img) = d.preview.image() {
             result.push(page_preview(img.clone()));
         }
         let draw_handles = |result: &mut Vec<AnyElement>| {

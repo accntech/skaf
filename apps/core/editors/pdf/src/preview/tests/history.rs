@@ -142,9 +142,9 @@ fn save_keeps_the_page_thumbnail_and_pending_ink_visible(cx: &mut TestAppContext
                 &preview.detail.page.as_ref().unwrap().1
             ));
             assert_eq!(preview.pending(0).len(), 1);
-            assert_eq!(preview.thumbs[&0].pending.len(), 1);
+            assert_eq!(preview.thumbs[&0].marks().len(), 1);
             assert!(!preview.main_ready(0));
-            assert!(preview.thumbs[&0].stale);
+            assert!(!preview.thumbs[&0].is_current());
         });
     });
 }
@@ -185,14 +185,15 @@ fn zoomed_history_swaps_the_page_and_detail_together(cx: &mut TestAppContext) {
                 tag: preview.generation,
                 ..detail
             };
-            let mut new_page = Some((main, pixels()));
-            let mut new_detail = Some((detail, pixels().image));
-
-            if main_finishes_first {
-                preview.next_page = new_page.take();
+            let new_page = (main, pixels());
+            let new_detail = (detail, pixels().image);
+            let (remaining_main, remaining_detail) = if main_finishes_first {
+                preview.staged.stage_main(new_page);
+                (None, Some(new_detail))
             } else {
-                preview.next_detail = new_detail.take();
-            }
+                preview.staged.stage_detail(new_detail);
+                (Some(new_page), None)
+            };
             preview.present_rasters(Some(detail), &[], cx);
             assert!(Arc::ptr_eq(&old_image, &preview.image(0, true).unwrap()));
             assert!(Arc::ptr_eq(
@@ -201,8 +202,12 @@ fn zoomed_history_swaps_the_page_and_detail_together(cx: &mut TestAppContext) {
             ));
             assert_eq!(preview.detail_layers(0, 6.).count(), 1);
 
-            preview.next_page = preview.next_page.take().or(new_page);
-            preview.next_detail = preview.next_detail.take().or(new_detail);
+            if let Some(next) = remaining_main {
+                preview.staged.stage_main(next);
+            }
+            if let Some(next) = remaining_detail {
+                preview.staged.stage_detail(next);
+            }
             preview.present_rasters(Some(detail), &[], cx);
             assert!(preview.main_ready(0));
             assert_eq!(preview.page.as_ref().unwrap().0, main);
@@ -224,8 +229,8 @@ fn zoomed_history_swaps_the_page_and_detail_together(cx: &mut TestAppContext) {
             tag: preview.generation,
             ..detail
         };
-        preview.next_page = Some((main, pixels()));
-        preview.failed.push(detail);
+        preview.staged.stage_main((main, pixels()));
+        preview.work.fail(detail, None);
         preview.present_rasters(Some(detail), &[], cx);
         assert!(preview.main_ready(0));
         assert!(preview.detail.page.is_none());
@@ -245,7 +250,7 @@ fn undo_and_redo_keep_the_page_visible_until_the_latest_render(cx: &mut TestAppC
         loop {
             w.draw(cx).clear(cx);
             let preview = &editor.read(cx).preview;
-            if preview.queued.is_empty() && preview.detail_layers(0, 6.).count() == 1 {
+            if preview.work.queued().is_empty() && preview.detail_layers(0, 6.).count() == 1 {
                 break;
             }
             assert!(Instant::now() < deadline, "zoomed page did not render");
@@ -267,11 +272,23 @@ fn undo_and_redo_keep_the_page_visible_until_the_latest_render(cx: &mut TestAppC
             assert!(!preview.main_ready(0));
             assert!(preview.pending(0).is_empty());
             assert!(preview.text(0).is_none());
-            assert!(preview.queued.iter().any(|r| r.preview && r.page == 1));
-            assert!(preview.queued.iter().all(|r| r.tag == preview.generation));
+            assert!(
+                preview
+                    .work
+                    .queued()
+                    .iter()
+                    .any(|r| r.preview && r.page == 1)
+            );
+            assert!(
+                preview
+                    .work
+                    .queued()
+                    .iter()
+                    .all(|r| r.tag == preview.generation)
+            );
         }
         let deadline = Instant::now() + Duration::from_secs(10);
-        while !editor.read(cx).preview.queued.is_empty() {
+        while !editor.read(cx).preview.work.queued().is_empty() {
             assert!(Instant::now() < deadline, "page render did not finish");
             std::thread::yield_now();
             w.draw(cx).clear(cx);
@@ -290,8 +307,18 @@ fn undo_and_redo_keep_the_page_visible_until_the_latest_render(cx: &mut TestAppC
 
 #[gpui::test]
 fn grid_drop_keeps_thumbnails_with_their_pages(cx: &mut TestAppContext) {
+    grid_drop_and_settle(cx, true);
+}
+
+#[gpui::test]
+fn grid_drop_retires_the_settling_state_when_motion_finishes(cx: &mut TestAppContext) {
+    grid_drop_and_settle(cx, false);
+}
+
+fn grid_drop_and_settle(cx: &mut TestAppContext, reduce_motion: bool) {
     let (editor, mut view) = open_editor(cx);
     view.update(|w, cx| {
+        cx.set_reduce_motion(reduce_motion);
         editor.update(cx, |editor, cx| {
             editor.dispatch(Command::Grid, w, cx);
             editor.selection = BTreeSet::from([0, 2]);
@@ -306,6 +333,10 @@ fn grid_drop_keeps_thumbnails_with_their_pages(cx: &mut TestAppContext) {
     view.simulate_mouse_move(end, MouseButton::Left, modifiers);
     view.update(|w, cx| {
         w.draw(cx).clear(cx);
+        assert!(matches!(
+            editor.read(cx).page_reorder,
+            canvas::PageReorder::Dragging(_)
+        ));
         let images = editor.update(cx, |editor, _| {
             (0..3)
                 .map(|page| {
@@ -330,7 +361,14 @@ fn grid_drop_keeps_thumbnails_with_their_pages(cx: &mut TestAppContext) {
         let editor = editor.read(cx);
         assert_eq!(editor.selection, BTreeSet::from([1, 2]));
         assert!(!cx.has_active_drag());
-        assert!(editor.grid_reorder.is_none());
+        if reduce_motion {
+            assert!(matches!(editor.page_reorder, canvas::PageReorder::Idle));
+        } else {
+            assert!(matches!(
+                editor.page_reorder,
+                canvas::PageReorder::Settling(_)
+            ));
+        }
         for (new, old) in [1, 0, 2].into_iter().enumerate() {
             assert!(Arc::ptr_eq(
                 &images[old],
@@ -338,6 +376,16 @@ fn grid_drop_keeps_thumbnails_with_their_pages(cx: &mut TestAppContext) {
             ));
         }
     });
+    if !reduce_motion {
+        view.executor().advance_clock(Duration::from_millis(200));
+        view.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            assert!(matches!(
+                editor.read(cx).page_reorder,
+                canvas::PageReorder::Idle
+            ));
+        });
+    }
 }
 
 #[gpui::test]

@@ -414,7 +414,7 @@ fn toolbar_routes_grid_navigation_and_respects_workspace_state(cx: &mut TestAppC
     click(&mut view, "left");
     view.update(|_, cx| {
         let e = editor.read(cx);
-        assert!(e.grid && e.compact_navigation_open);
+        assert!(e.grid() && e.compact_drawers.navigation());
     });
     let active = view.update(|_, cx| editor.read(cx).pdf_active().unwrap());
     view.simulate_resize(size(px(600.), px(740.)));
@@ -425,19 +425,19 @@ fn toolbar_routes_grid_navigation_and_respects_workspace_state(cx: &mut TestAppC
     view.simulate_keystrokes("escape");
     view.update(|_, cx| {
         let e = editor.read(cx);
-        assert!(e.dialog.is_none() && e.compact_navigation_open && e.grid);
+        assert!(e.dialog.is_none() && e.compact_drawers.navigation() && e.grid());
     });
     view.simulate_keystrokes("escape");
     view.update(|w, cx| {
         let e = editor.read(cx);
         assert_eq!(e.pdf_active(), Some(active));
-        assert!(!e.compact_navigation_open && e.grid && e.focus.is_focused(w));
+        assert!(!e.compact_drawers.navigation() && e.grid() && e.focus.is_focused(w));
     });
     view.simulate_resize(size(px(640.), px(760.)));
     draw(&mut view);
     button_state(&mut view, "Return to reader");
     click(&mut view, "left");
-    view.update(|_, cx| assert!(!editor.read(cx).grid));
+    view.update(|_, cx| assert!(!editor.read(cx).grid()));
 
     view.simulate_resize(size(px(970.), px(760.)));
     draw(&mut view);

@@ -123,7 +123,7 @@ fn text_drag_mode_moves_and_deletes_blocks_without_typing(cx: &mut TestAppContex
             assert_eq!(blocks.len(), 1);
             assert_eq!(blocks[0].text, "Neighbor");
             assert!(e.dialog.is_none() && e.content.draft.is_none());
-            assert!(matches!(e.notices.notice_action, Some(Command::Undo)));
+            assert!(matches!(e.notices.notice_action(), Some(Command::Undo)));
         });
         view.simulate_keystrokes(undo);
     };
@@ -194,7 +194,7 @@ fn drag_text_handles_commit_each_adjustment_and_keep_selection(cx: &mut TestAppC
             let Some(Draft::Text(d)) = e.content.draft.as_ref() else {
                 panic!("Missing text selection")
             };
-            assert!(d.preview.error.is_none(), "{:?}", d.preview.error);
+            assert!(d.preview.error().is_none(), "{:?}", d.preview.error());
             (d.area, 1. / f64::from(e.scale))
         })
     };
@@ -238,7 +238,7 @@ fn drag_text_handles_commit_each_adjustment_and_keep_selection(cx: &mut TestAppC
                 panic!("Missing text during rotation");
             };
             assert_eq!(e.doc().unwrap().undo_depth(), depth + 2);
-            assert!(d.preview.checking);
+            assert!(d.preview.checking());
             assert!((d.area.angle - 45.).abs() < 0.01);
             assert_eq!(d.visible_area(), moved);
         });
@@ -250,7 +250,7 @@ fn drag_text_handles_commit_each_adjustment_and_keep_selection(cx: &mut TestAppC
         };
         assert_eq!(d.visible_area(), d.area);
         assert!((d.angle() - 45.).abs() < 0.01);
-        let block = &d.after.as_ref().unwrap().blocks[0];
+        let block = &d.preview.result().unwrap().after.blocks[0];
         assert!((d.angle() + block.rotation).abs() < 0.01);
     });
     view.simulate_mouse_up(end, MouseButton::Left, mods);

@@ -9,7 +9,7 @@ impl Editor {
         if let Err(err) = self.try_submit_print(w, cx)
             && let Some(setup) = self.print_setup()
         {
-            setup.submission_error = Some(format!("{err:#}"));
+            setup.set_submission_error(Some(format!("{err:#}")));
             cx.notify();
         }
         Ok(())
@@ -136,15 +136,14 @@ impl Editor {
 
     fn mark_print_submitting(&mut self, cx: &mut Context<Self>) {
         if let Some(setup) = self.print_setup() {
-            setup.submitting = true;
-            setup.submission_error = None;
+            setup.submission = Submission::Sending { notice: None };
         }
         cx.notify();
     }
 
     fn print_submission_is_current(&self, scope: &FocusHandle) -> bool {
         self.dialog.as_ref().is_some_and(|dialog| {
-            dialog.scope == *scope && dialog.body.print().is_some_and(|setup| setup.submitting)
+            dialog.scope == *scope && dialog.body.print().is_some_and(|setup| setup.submitting())
         })
     }
 
@@ -159,8 +158,10 @@ impl Editor {
             return;
         }
         if let Some(setup) = self.print_setup() {
-            setup.submitting = false;
-            setup.submission_error = result.as_ref().err().map(|err| format!("{err:#}"));
+            setup.submission = match &result {
+                Ok(_) => Submission::Ready,
+                Err(error) => Submission::Failed(format!("{error:#}")),
+            };
         }
         if matches!(result, Ok(true)) {
             self.close_dialog(w, cx);

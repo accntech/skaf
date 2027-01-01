@@ -20,16 +20,18 @@ impl Editor {
                 .filter(|p| p.metadata().is_err_and(|e| is_missing(&e)))
                 .collect::<BTreeSet<_>>()
         });
-        self.files.recent_check = Some(cx.spawn(async move |this, cx| {
+        let request = Rc::new(());
+        let expected = request.clone();
+        let task = cx.spawn(async move |this, cx| {
             let mut missing = check.await;
             let _ = this.update(cx, |this, cx| {
                 missing.retain(|p| this.prefs.recent.contains(p));
-                if this.files.missing_recents != missing {
-                    this.files.missing_recents = missing;
+                if this.files.recents.finish(&expected, missing) {
                     cx.notify();
                 }
             });
-        }));
+        });
+        self.files.recents.start(request, task);
     }
 
     pub(super) fn remove_recent_path(&mut self, path: &Path) -> Result<()> {
@@ -38,7 +40,7 @@ impl Editor {
         updated.prune_history();
         updated.persist()?;
         self.prefs = updated;
-        self.files.missing_recents.remove(path);
+        self.files.recents.missing_mut().remove(path);
 
         Ok(())
     }
@@ -67,18 +69,10 @@ impl Editor {
     }
 
     pub(crate) fn open_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.files.opening
-            || self.dialog.is_some()
-            || self.comment.is_some()
-            || self.inline_field.is_some()
-            || (self.content.is_editing()
-                && !self.clean_text_format(cx)
-                && !self.clean_picture_selection())
-        {
+        if self.files.is_opening() || self.open_blocked(cx) {
             return;
         }
-        while !self.files.queued.is_empty() {
-            let requested = self.files.queued.remove(0);
+        while let Some(requested) = self.files.queued.pop_front() {
             let path = requested
                 .canonicalize()
                 .unwrap_or_else(|_| requested.clone());
@@ -101,9 +95,9 @@ impl Editor {
                 self.switch_office(id, cx);
                 continue;
             }
-            self.files.opening = true;
             let context = self.workspace.primary.session.open_context();
             let source = path.clone();
+            self.files.phase = OpenPhase::Reading { requested, path };
             let job = cx.background_spawn(async move {
                 if skaf_office_ui::supports(&source) {
                     std::fs::metadata(&source).map_err(FileOpenError::Read)?;
@@ -154,15 +148,11 @@ impl Editor {
                 let result = job.await;
                 let _ = cx.update(|window, cx| {
                     this.update(cx, |this, cx| {
-                        this.files.opening = false;
-                        if this.dialog.is_some()
-                            || this.comment.is_some()
-                            || this.inline_field.is_some()
-                            || (this.content.is_editing()
-                                && !this.clean_text_format(cx)
-                                && !this.clean_picture_selection())
-                        {
-                            this.files.queued.insert(0, requested);
+                        let Some((requested, path)) = this.files.finish_reading() else {
+                            return;
+                        };
+                        if this.open_blocked(cx) {
+                            this.files.queued.push_front(requested);
                             return;
                         }
                         // A retry can find a restored file even if its contents are invalid.
@@ -208,7 +198,7 @@ impl Editor {
                             Err(FileOpenError::Read(error))
                                 if is_missing(&error) && this.prefs.recent.contains(&requested) =>
                             {
-                                this.files.missing_recents.insert(requested.clone());
+                                this.files.recents.missing_mut().insert(requested.clone());
                                 this.show(Form::MissingRecent(requested), window, cx);
                             }
                             Err(FileOpenError::Read(error)) => {
@@ -238,6 +228,15 @@ impl Editor {
             .detach();
             break;
         }
+    }
+
+    fn open_blocked(&mut self, cx: &mut Context<Self>) -> bool {
+        self.dialog.is_some()
+            || self.comment.is_some()
+            || self.inline_field.is_some()
+            || (self.content.is_editing()
+                && !self.clean_text_format(cx)
+                && !self.clean_picture_selection())
     }
 
     pub(super) fn pick(&mut self, which: Pick, window: &mut Window, cx: &mut Context<Self>) {
@@ -302,7 +301,7 @@ impl Editor {
                                     cx,
                                 )?;
                                 this.panel = Some(Panel::Files);
-                                this.grid = false;
+                                this.close_grid();
                             }
                             Pick::Image => this.stage_image(&paths[0], window, cx)?,
                         }

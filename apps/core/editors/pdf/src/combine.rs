@@ -102,6 +102,34 @@ impl CombineReorder {
     }
 }
 
+enum CombineDrag {
+    Idle,
+    Dragging {
+        source: usize,
+        target: Option<DropPosition>,
+    },
+    Settling(CombineReorder),
+}
+
+enum OverlayState {
+    Closed,
+    Open {
+        kind: Overlay,
+        return_focus: Option<FocusHandle>,
+    },
+}
+
+enum CombinePhase {
+    Editing,
+    ChoosingFiles,
+    Combining,
+}
+
+enum PreviewBatch {
+    Idle,
+    Rendering,
+}
+
 pub(super) struct Workspace {
     id: u64,
     focus: FocusHandle,
@@ -112,19 +140,15 @@ pub(super) struct Workspace {
     selected: Option<usize>,
     mode: ViewMode,
     scroll: UniformListScrollHandle,
-    drop: Option<DropPosition>,
-    dragging: Option<usize>,
-    reorder: Option<CombineReorder>,
-    overlay: Option<Overlay>,
-    overlay_return_focus: Option<FocusHandle>,
+    drag: CombineDrag,
+    overlay_state: OverlayState,
     open_selection: std::collections::HashSet<DocId>,
     options: Options,
-    choosing: bool,
-    merging: bool,
+    phase: CombinePhase,
     cancelled: Arc<AtomicBool>,
     error: Option<String>,
     images: HashMap<PreviewKey, Option<Arc<RenderImage>>>,
-    preview_busy: bool,
+    preview_batch: PreviewBatch,
     presented_preview: Option<PreviewKey>,
 }
 
@@ -172,7 +196,7 @@ impl Editor {
         let workspace = self.combine.get_or_insert_with(|| {
             Workspace::new(cx.focus_handle(), cx.focus_handle(), self.prefs.combine)
         });
-        let focus = if workspace.overlay.is_some() {
+        let focus = if workspace.overlay().is_some() {
             &workspace.overlay_focus
         } else {
             &workspace.focus
@@ -202,7 +226,7 @@ impl Editor {
         let Some(ws) = self
             .combine
             .as_mut()
-            .filter(|ws| !ws.preview_busy && !ws.merging)
+            .filter(|ws| !ws.preview_busy() && !ws.merging())
         else {
             return;
         };
@@ -255,7 +279,7 @@ impl Editor {
         if requests.is_empty() {
             return;
         }
-        ws.preview_busy = true;
+        ws.preview_batch = PreviewBatch::Rendering;
         let task = cx.background_spawn(async move { render_previews(requests) });
         cx.spawn_in(w, async move |this, cx| {
             let results = task.await;
@@ -264,7 +288,7 @@ impl Editor {
                     let Some(ws) = editor.combine_workspace(id) else {
                         return;
                     };
-                    ws.preview_busy = false;
+                    ws.preview_batch = PreviewBatch::Idle;
                     ws.images.extend(
                         results
                             .into_iter()
@@ -282,7 +306,7 @@ impl Editor {
         let Some(ws) = self
             .combine
             .as_mut()
-            .filter(|ws| ws.can_combine() && ws.overlay.is_none())
+            .filter(|ws| ws.can_combine() && ws.overlay().is_none())
         else {
             return;
         };
@@ -296,7 +320,7 @@ impl Editor {
         };
         let id = ws.id;
         let cancelled = ws.cancelled.clone();
-        ws.merging = true;
+        ws.phase = CombinePhase::Combining;
         ws.error = None;
         let task = cx.background_spawn(async move { plan.run(&cancelled) });
         cx.spawn_in(w, async move |this, cx| {
@@ -306,7 +330,7 @@ impl Editor {
                     let Some(ws) = editor.combine_workspace(id) else {
                         return;
                     };
-                    ws.merging = false;
+                    ws.phase = CombinePhase::Editing;
                     match result.and_then(|(bytes, skipped)| {
                         let docs = editor.workspace.primary.session.docs();
                         let last = docs.len().saturating_add(1);
@@ -350,12 +374,9 @@ impl Editor {
     }
 
     fn show_combine_overlay(&mut self, overlay: Overlay, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(ws) = self.combine.as_mut().filter(|ws| !ws.merging) else {
+        let Some(ws) = self.combine.as_mut().filter(|ws| !ws.merging()) else {
             return;
         };
-        if ws.overlay.is_none() {
-            ws.overlay_return_focus = w.focused(cx);
-        }
         if overlay == Overlay::OpenFiles {
             ws.open_selection = self
                 .workspace
@@ -367,8 +388,8 @@ impl Editor {
                 .map(|doc| doc.id)
                 .collect();
         }
-        let turning_page = matches!((ws.overlay, overlay), (Some(Overlay::Preview(current)), Overlay::Preview(next)) if current.source == next.source);
-        ws.overlay = Some(overlay);
+        let turning_page = matches!((ws.overlay(), overlay), (Some(Overlay::Preview(current)), Overlay::Preview(next)) if current.source == next.source);
+        ws.show_overlay(overlay, w.focused(cx));
         ws.refresh_presented_preview();
         if !turning_page {
             w.focus(&ws.overlay_focus, cx);
@@ -380,7 +401,7 @@ impl Editor {
         let Some(ws) = self.combine.as_mut() else {
             return false;
         };
-        let Some(overlay) = ws.overlay.take() else {
+        let Some((overlay, focus)) = ws.take_overlay() else {
             return false;
         };
         ws.refresh_presented_preview();
@@ -392,10 +413,7 @@ impl Editor {
                 Err(error) => ws.error = Some(format!("Couldn’t save Combine options. {error:#}")),
             }
         }
-        let focus = ws
-            .overlay_return_focus
-            .take()
-            .unwrap_or_else(|| ws.focus.clone());
+        let focus = focus.unwrap_or_else(|| ws.focus.clone());
         w.focus(&focus, cx);
         cx.notify();
         true
@@ -420,16 +438,16 @@ impl Editor {
         let key = ev.keystroke.key.as_str();
         if key == "escape" {
             self.combine_escape(w, cx);
-        } else if key == "tab" && ws.overlay.is_none() {
+        } else if key == "tab" && ws.overlay().is_none() {
             if ev.keystroke.modifiers.shift {
                 w.focus_prev(cx);
             } else {
                 w.focus_next(cx);
             }
-        } else if ev.keystroke.modifiers.secondary(cx) && key == "o" && ws.overlay.is_none() {
+        } else if ev.keystroke.modifiers.secondary(cx) && key == "o" && ws.overlay().is_none() {
             self.choose_combine_paths(false, w, cx);
         } else {
-            if ws.overlay.is_some() || ws.merging {
+            if ws.overlay().is_some() || ws.merging() {
                 return;
             }
             let Some(selected) = ws.selected else { return };

@@ -194,7 +194,7 @@ impl Setup {
                 ::ui::smooth_scroll_with(list, &self.thumbs_scroll).on_input(cx.listener(
                     |e, _, _, _| {
                         if let Some(s) = e.print_setup() {
-                            s.following_thumb.set(None);
+                            s.thumb_scroll_owner.set(ThumbScrollOwner::User);
                         }
                     },
                 )),
@@ -255,7 +255,7 @@ impl Setup {
             .overflow_scroll()
             .track_scroll(&self.preview_scroll)
             .cursor(if zoomed_in {
-                if self.preview_pan.is_some() {
+                if self.preview_pan.active() {
                     CursorStyle::ClosedHand
                 } else {
                     CursorStyle::OpenHand
@@ -270,7 +270,7 @@ impl Setup {
                     && s.preview_viewport.get().contains(&event.position)
                 {
                     s.preview_zoom = s.preview_zoom.zoom_by((1. + event.delta).max(0.5));
-                    s.preview_pan = None;
+                    s.cancel_preview_pan();
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -285,7 +285,7 @@ impl Setup {
                         s.preview_zoom = s
                             .preview_zoom
                             .zoom_by((1. + delta / 240.).clamp(0.75, 1.35));
-                        s.preview_pan = None;
+                        s.cancel_preview_pan();
                         cx.stop_propagation();
                         cx.notify();
                     }
@@ -316,17 +316,20 @@ impl Setup {
                     if let Some(s) = e.print_setup()
                         && s.preview_zoom.is_zoomed()
                     {
-                        s.preview_pan = Some((event.position, s.preview_scroll.offset()));
+                        s.preview_pan = PreviewPan::Dragging {
+                            start: event.position,
+                            origin: s.preview_scroll.offset(),
+                        };
                         cx.notify();
                     }
                 }),
             )
             .on_mouse_move(cx.listener(|e, event: &MouseMoveEvent, w, cx| {
                 if let Some(s) = e.print_setup()
-                    && let Some((start, origin)) = s.preview_pan
+                    && let PreviewPan::Dragging { start, origin } = s.preview_pan
                 {
                     if event.pressed_button != Some(MouseButton::Left) {
-                        s.preview_pan = None;
+                        s.cancel_preview_pan();
                         cx.notify();
                         return;
                     }
@@ -347,7 +350,7 @@ impl Setup {
                 MouseButton::Left,
                 cx.listener(|e, _, _, cx| {
                     if let Some(s) = e.print_setup()
-                        && s.preview_pan.take().is_some()
+                        && s.cancel_preview_pan()
                     {
                         cx.notify();
                     }
@@ -357,7 +360,7 @@ impl Setup {
                 MouseButton::Left,
                 cx.listener(|e, _, _, cx| {
                     if let Some(s) = e.print_setup()
-                        && s.preview_pan.take().is_some()
+                        && s.cancel_preview_pan()
                     {
                         cx.notify();
                     }
@@ -392,7 +395,7 @@ impl Setup {
                                     if let Some(s) = e.print_setup() {
                                         s.index = i;
                                         s.preview_zoom = PreviewZoom::Percent(150);
-                                        s.preview_pan = None;
+                                        s.cancel_preview_pan();
                                         cx.notify();
                                     }
                                 },
@@ -404,10 +407,12 @@ impl Setup {
             *self.expanded_sheet_offsets.borrow_mut() = offsets;
             let total_h = (pad_top + y - gap + pad_bottom).max(f32::from(box_size.height));
             let max_scroll = (total_h - f32::from(box_size.height)).max(0.);
-            if let Some(target) = self.pending_scroll.take()
-                && target == self.index
+            if self
+                .expanded_reveal
+                .replace(ExpandedReveal::Idle)
+                .targets(self.index)
             {
-                self.start_continuous_jump(false, cx);
+                self.start_continuous_jump(JumpStyle::Instant, cx);
             }
             self.apply_continuous_jump(true, max_scroll, window, cx);
             viewport = viewport.child(
@@ -436,7 +441,7 @@ impl Setup {
                         .on_click(cx.listener(|e, _, _, cx| {
                             if let Some(s) = e.print_setup() {
                                 s.preview_zoom = PreviewZoom::Percent(150);
-                                s.preview_pan = None;
+                                s.cancel_preview_pan();
                                 cx.notify();
                             }
                         }))
@@ -456,7 +461,7 @@ impl Setup {
                     .px(px(pad_x))
                     .child(card),
             );
-        } else if self.problem.is_none() {
+        } else if self.problem().is_none() {
             viewport = viewport.child(
                 row()
                     .size_full()
@@ -509,9 +514,9 @@ impl Setup {
                             cx.listener(|e, _, _, cx| {
                                 if let Some(s) = e.print_setup() {
                                     s.continuous ^= true;
-                                    s.preview_pan = None;
+                                    s.cancel_preview_pan();
                                     if s.continuous {
-                                        s.pending_scroll.set(Some(s.index));
+                                        s.request_expanded_reveal(s.index);
                                         cx.notify();
                                         e.ensure_continuous_sheets(cx);
                                     } else {
@@ -570,7 +575,7 @@ impl Setup {
                     cx.listener(|e, _, _, cx| {
                         if let Some(s) = e.print_setup() {
                             s.preview_zoom = s.preview_zoom.zoom_out();
-                            s.preview_pan = None;
+                            s.cancel_preview_pan();
                             cx.notify();
                         }
                     }),
@@ -587,7 +592,7 @@ impl Setup {
                     cx.listener(|e, _, _, cx| {
                         if let Some(s) = e.print_setup() {
                             s.preview_zoom = s.preview_zoom.toggle();
-                            s.preview_pan = None;
+                            s.cancel_preview_pan();
                             cx.notify();
                         }
                     }),
@@ -608,7 +613,7 @@ impl Setup {
                     cx.listener(|e, _, _, cx| {
                         if let Some(s) = e.print_setup() {
                             s.preview_zoom = s.preview_zoom.zoom_in();
-                            s.preview_pan = None;
+                            s.cancel_preview_pan();
                             cx.notify();
                         }
                     }),
@@ -638,7 +643,7 @@ impl Setup {
                 ::ui::smooth_scroll_with(viewport, &self.preview_scroll).on_input(cx.listener(
                     |e, _, _, _| {
                         if let Some(s) = e.print_setup() {
-                            s.cancel_continuous_jump(true);
+                            s.user_controls_continuous_scroll(true);
                         }
                     },
                 )),
@@ -688,8 +693,11 @@ impl Setup {
 
         let rail = (rail_space > 0.).then(|| self.thumbnails_rail(c, cx));
         if rail.is_some() {
-            let following = self.following_thumb.take() == Some(self.thumbs_scroll.offset().y);
             let offset = self.thumbs_scroll.offset().y;
+            let following = self
+                .thumb_scroll_owner
+                .replace(ThumbScrollOwner::User)
+                .follows(offset);
             let target = if following {
                 self.thumbnail_offset(self.index)
             } else {
@@ -706,7 +714,8 @@ impl Setup {
                 self.thumbs_scroll.set_offset(point(px(0.), y));
             }
             if y != target {
-                self.following_thumb.set(Some(y));
+                self.thumb_scroll_owner
+                    .set(ThumbScrollOwner::Following { expected: y });
             }
         }
         let inner = row()
@@ -733,11 +742,11 @@ impl Setup {
             "Enlarge preview",
             cx.listener(|e, _, w, cx| {
                 if let Some(s) = e.print_setup() {
-                    s.expanded = true;
+                    s.expand_preview();
                     s.preview_zoom = PreviewZoom::Fit;
-                    s.preview_pan = None;
+                    s.cancel_preview_pan();
                     if s.continuous {
-                        s.pending_scroll.set(Some(s.index));
+                        s.request_expanded_reveal(s.index);
                     }
                     if s.show_thumbs {
                         s.follow_thumbnail();
@@ -855,10 +864,10 @@ impl Setup {
                                 && s.fallback_image().is_some()
                             {
                                 s.index = i;
-                                s.expanded = true;
+                                s.expand_preview();
                                 s.preview_zoom = PreviewZoom::Fit;
-                                s.preview_pan = None;
-                                s.pending_scroll.set(Some(i));
+                                s.cancel_preview_pan();
+                                s.request_expanded_reveal(i);
                                 if s.show_thumbs {
                                     s.follow_thumbnail();
                                 }
@@ -905,7 +914,7 @@ impl Setup {
                     ::ui::smooth_scroll_with(list, &self.inline_scroll).on_input(
                         controls.cx.listener(|e, _, _, _| {
                             if let Some(s) = e.print_setup() {
-                                s.cancel_continuous_jump(false);
+                                s.user_controls_continuous_scroll(false);
                             }
                         }),
                     ),
@@ -921,11 +930,11 @@ impl Setup {
                     if let Some(s) = e.print_setup()
                         && s.fallback_image().is_some()
                     {
-                        s.expanded = true;
+                        s.expand_preview();
                         s.preview_zoom = PreviewZoom::Fit;
-                        s.preview_pan = None;
+                        s.cancel_preview_pan();
                         if s.continuous {
-                            s.pending_scroll.set(Some(s.index));
+                            s.request_expanded_reveal(s.index);
                         }
                         if s.show_thumbs {
                             s.follow_thumbnail();
@@ -942,7 +951,7 @@ impl Setup {
                     p.pt(px(pad_top)).pb(px(pad_bottom)).px(px(pad_x))
                 })
                 .child(card);
-        } else if self.problem.is_none() {
+        } else if self.problem().is_none() {
             paper = paper
                 .text_color(c.muted)
                 .child(LiveRegion::new("print-loading", "Preparing preview…"));
@@ -980,12 +989,13 @@ impl Setup {
             .gap(px(6.))
             .when(horizontal, |s| s.flex_row());
 
-        let effective_sides = self
-            .prepared
-            .as_ref()
-            .map_or(self.displayed_sides, |job| job.sheets().len());
+        let displayed = self.preview_raster.displayed();
+        let effective_sides = self.prepared.as_ref().map_or_else(
+            || displayed.map_or(0, |sheet| sheet.sides),
+            |job| job.sheets().len(),
+        );
         let has_chrome =
-            self.prepared.is_some() || (self.problem.is_none() && self.displayed_image.is_some());
+            self.prepared.is_some() || (self.problem().is_none() && displayed.is_some());
         if has_chrome && effective_sides > 0 {
             let sides = effective_sides;
             let ready = self.prepared.is_some();
@@ -1078,11 +1088,11 @@ impl Setup {
                 "Enlarge preview",
                 controls.cx.listener(|e, _, w, cx| {
                     if let Some(s) = e.print_setup() {
-                        s.expanded = true;
+                        s.expand_preview();
                         s.preview_zoom = PreviewZoom::Fit;
-                        s.preview_pan = None;
+                        s.cancel_preview_pan();
                         if s.continuous {
-                            s.pending_scroll.set(Some(s.index));
+                            s.request_expanded_reveal(s.index);
                         }
                         if s.show_thumbs {
                             s.follow_thumbnail();
@@ -1107,7 +1117,7 @@ impl Setup {
 
             let spec = self
                 .sheet_spec(false)
-                .or_else(|| self.displayed_spec.clone());
+                .or_else(|| displayed.and_then(|sheet| sheet.spec.clone()));
             sheet = sheet
                 .child(paper)
                 .when_some(spec, |s, spec| {

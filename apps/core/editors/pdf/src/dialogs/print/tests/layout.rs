@@ -66,6 +66,20 @@ fn letter_print_uses_full_size_with_a_letter_capable_printer(cx: &mut TestAppCon
             s.select_paper(0);
             assert_eq!(s.selected_paper().label, "A4");
             assert_eq!(s.options.sizing, super::super::SizeMode::Custom(90.));
+
+            let letter = ("Letter".into(), (612., 792.));
+            assert!(s.update_papers(vec![letter.clone()], Some(letter.clone()), None));
+            assert!(matches!(
+                &s.paper_selection,
+                super::super::PaperSelection::Printer(super::super::PrinterPaper::Fallback { preferred, .. })
+                    if preferred.label == "A4"
+            ));
+            assert_eq!(s.selected_paper().label, "Letter");
+            assert_eq!(s.options.sizing, super::super::SizeMode::Custom(90.));
+
+            let a4 = ("A4".into(), (595.2756, 841.8898));
+            assert!(s.update_papers(vec![letter, a4.clone()], Some(a4), None));
+            assert_eq!(s.selected_paper().label, "A4");
         });
     });
 }
@@ -141,7 +155,7 @@ fn compact_print_scrolls_all_modes_and_keeps_actions_visible(cx: &mut TestAppCon
             settle(&mut view);
             view.update(|_, cx| assert_eq!(setup(editor.read(cx)).index, 1));
             click(&mut view, "print-expand");
-            view.update(|_, cx| assert!(setup(editor.read(cx)).expanded));
+            view.update(|_, cx| assert!(setup(editor.read(cx)).preview_expanded()));
             view.simulate_keystrokes("escape");
             click(&mut view, "print-prev");
             settle(&mut view);
@@ -175,7 +189,7 @@ fn compact_print_scrolls_all_modes_and_keeps_actions_visible(cx: &mut TestAppCon
         view.update(|_, cx| {
             let s = setup(editor.read(cx));
             assert!(s.options.mode == mode);
-            assert!(s.image.is_some(), "{:?}", s.problem);
+            assert!(s.current_image().is_some(), "{:?}", s.problem());
         });
     }
     let scroll = view.update(|_, cx| setup(editor.read(cx)).scroll.clone());
@@ -359,7 +373,7 @@ fn invalid_booklet_range_blocks_print_and_focuses_the_sheets_field(cx: &mut Test
     settle(&mut view);
     view.update(|_, cx| {
         let setup = setup(editor.read(cx));
-        assert_eq!(setup.invalid.as_ref(), Some(&sheets));
+        assert_eq!(setup.invalid_field(), Some(&sheets));
         assert!(!setup.action(cx).1);
     });
 

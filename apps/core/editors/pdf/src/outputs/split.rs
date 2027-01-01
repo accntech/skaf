@@ -62,7 +62,31 @@ pub(crate) struct SplitSetup {
     folder: Option<PathBuf>,
     name: SharedString,
     sources: Vec<PathBuf>,
-    picking: bool,
+    sources_picker: SourcesPicker,
+}
+
+enum SourcesPicker {
+    Idle,
+    Choosing(Rc<()>),
+}
+
+impl SourcesPicker {
+    fn begin(&mut self) -> Option<Rc<()>> {
+        if !matches!(self, Self::Idle) {
+            return None;
+        }
+        let request = Rc::new(());
+        *self = Self::Choosing(request.clone());
+        Some(request)
+    }
+
+    fn finish(&mut self, request: &Rc<()>) -> bool {
+        if !matches!(self, Self::Choosing(active) if Rc::ptr_eq(active, request)) {
+            return false;
+        }
+        *self = Self::Idle;
+        true
+    }
 }
 
 impl SplitSetup {
@@ -159,7 +183,7 @@ fn setup_input(
 
 impl Editor {
     pub(crate) fn open_split(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
-        if self.split_setup.is_some() {
+        if self.split_setup().is_some() {
             return Ok(());
         }
         let doc = self.doc().context("Open a PDF first.")?;
@@ -181,10 +205,9 @@ impl Editor {
         self.exit_markup();
         self.organizer.dismiss();
         self.tool = Tool::Select;
-        self.grid = true;
+        self.leave_focus_mode();
         self.grid_scroll.set_offset(Point::default());
-        self.dragging_page = None;
-        self.grid_reorder = None;
+        self.page_reorder = canvas::PageReorder::Idle;
         let rule_select = cx.new(|cx| {
             SelectState::new(
                 SearchableVec::new(SplitMode::ALL.to_vec()),
@@ -198,7 +221,7 @@ impl Editor {
             |_, _, _: &SelectEvent<SearchableVec<SplitMode>>, cx| cx.notify(),
         )
         .detach();
-        self.split_setup = Some(SplitSetup {
+        self.canvas_mode = CanvasMode::Splitting(Box::new(SplitSetup {
             document,
             source,
             path,
@@ -212,13 +235,13 @@ impl Editor {
             folder,
             name: "{name} {first}–{last}".into(),
             sources: Vec::new(),
-            picking: false,
-        });
+            sources_picker: SourcesPicker::Idle,
+        }));
         Ok(())
     }
 
     pub(crate) fn split_controls(&self, cx: &Context<Self>) -> Div {
-        let Some(setup) = self.split_setup.as_ref() else {
+        let Some(setup) = self.split_setup() else {
             return div();
         };
         let c = self.colors();
@@ -304,7 +327,7 @@ impl Editor {
                     c,
                     cx,
                     |this, _, cx| {
-                        if let Some(setup) = &mut this.split_setup {
+                        if let Some(setup) = this.split_setup_mut() {
                             setup.sources.clear();
                         }
                         cx.notify();
@@ -390,7 +413,7 @@ impl Editor {
                                 this.show_split_options(false, !manual, w, cx)
                             }),
                         )
-                        .enabled(!invalid && !setup.picking)
+                        .enabled(!invalid && matches!(setup.sources_picker, SourcesPicker::Idle))
                         .w_full()
                         .h(px(32.))
                         .px(px(12.))
@@ -401,7 +424,7 @@ impl Editor {
     }
 
     pub(crate) fn split_marks(&self, cx: &App) -> (bool, BTreeSet<usize>) {
-        let Some(setup) = self.split_setup.as_ref() else {
+        let Some(setup) = self.split_setup() else {
             return (false, BTreeSet::new());
         };
         let marks = setup
@@ -423,7 +446,7 @@ impl Editor {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(setup) = &self.split_setup else {
+        let Some(setup) = self.split_setup() else {
             return;
         };
         if setup.mode(cx) != SplitMode::Dividers || after == 0 || after >= setup.pages {
@@ -451,19 +474,18 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let result = (|| {
-            let setup = self.split_setup.as_ref().context("Open Split PDF again.")?;
+            let setup = self.split_setup().context("Open Split PDF again.")?;
             let plan = setup.plan(cx)?;
             let folder = setup.folder.clone();
             let start = direct && folder.is_some() && !setup.encrypted;
             let form = OutputForm {
-                kind: OutputKind::Split,
+                route: OutputRoute::Split {
+                    plan,
+                    intent: if options_only { SplitIntent::Configure } else { SplitIntent::Write },
+                },
                 document: Some(setup.document),
                 page_count: setup.pages,
                 encrypted: setup.encrypted,
-                range: None,
-                export: None,
-                split: Some(plan),
-                options_only,
                 name: output_input(setup.name.clone(), w, cx),
                 state: Rc::new(RefCell::new(OutputSession {
                     folder,
@@ -483,13 +505,12 @@ impl Editor {
     }
 
     fn pick_split_sources(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(setup) = &mut self.split_setup else {
+        let Some(setup) = self.split_setup_mut() else {
             return;
         };
-        if setup.picking {
+        let Some(request) = setup.sources_picker.begin() else {
             return;
-        }
-        setup.picking = true;
+        };
         let document = setup.document;
         let answer = crate::file_picker::choose(
             w,
@@ -506,13 +527,12 @@ impl Editor {
             let result = answer.await;
             _ = cx.update(|w, cx| {
                 editor.update(cx, |editor, cx| {
-                    let Some(setup) = &mut editor.split_setup else {
+                    let Some(setup) = editor.split_setup_mut() else {
                         return;
                     };
-                    if setup.document != document || !setup.picking {
+                    if setup.document != document || !setup.sources_picker.finish(&request) {
                         return;
                     }
-                    setup.picking = false;
                     match result {
                         Ok(Some(paths)) => {
                             for path in paths {

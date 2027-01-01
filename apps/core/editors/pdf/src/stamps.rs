@@ -10,9 +10,53 @@ pub(super) struct Stamp {
     opacity: usize,
     generation: Arc<AtomicU64>,
     page: usize,
-    image: Option<Arc<RenderImage>>,
-    problem: Option<String>,
-    pending: bool,
+    preview: StampPreview,
+}
+
+enum StampPreview {
+    Empty,
+    Rendering {
+        ticket: u64,
+        previous: Option<Arc<RenderImage>>,
+    },
+    Ready(Arc<RenderImage>),
+    Failed {
+        previous: Option<Arc<RenderImage>>,
+        reason: String,
+    },
+}
+
+impl StampPreview {
+    fn take_image(&mut self) -> Option<Arc<RenderImage>> {
+        match std::mem::replace(self, Self::Empty) {
+            Self::Empty => None,
+            Self::Ready(image) => Some(image),
+            Self::Rendering { previous, .. } | Self::Failed { previous, .. } => previous,
+        }
+    }
+
+    fn visible_image(&self) -> Option<Arc<RenderImage>> {
+        match self {
+            Self::Ready(image) => Some(image.clone()),
+            Self::Rendering { previous, .. } => previous.clone(),
+            Self::Empty | Self::Failed { .. } => None,
+        }
+    }
+
+    fn failed(&self) -> bool {
+        matches!(self, Self::Failed { .. })
+    }
+
+    fn problem(&self) -> Option<&str> {
+        match self {
+            Self::Failed { reason, .. } => Some(reason),
+            _ => None,
+        }
+    }
+
+    fn rendering(&self) -> bool {
+        matches!(self, Self::Rendering { .. })
+    }
 }
 
 fn stamp_image(width: u32, height: u32, pixels: Vec<u8>) -> Result<Arc<RenderImage>, String> {
@@ -60,7 +104,7 @@ impl Editor {
         let range = cx.new(|cx| InputState::new(w, cx).default_value("All"));
         cx.subscribe_in(&range, w, |this, _, ev, w, cx| match ev {
             InputEvent::Change => {
-                if let Some(d) = &mut this.dialog {
+                if let Some(d) = this.dialog.as_mut() {
                     d.error = None;
                 }
                 this.refresh_stamp(cx);
@@ -80,9 +124,7 @@ impl Editor {
             opacity: 2,
             generation: Default::default(),
             page: 0,
-            image: None,
-            problem: None,
-            pending: false,
+            preview: StampPreview::Empty,
         })
     }
 
@@ -168,7 +210,7 @@ impl Editor {
             return;
         };
         stamp.page = new_page;
-        if let Some(old) = stamp.image.take() {
+        if let Some(old) = stamp.preview.take_image() {
             cx.defer(move |cx| cx.drop_image(old, None));
         }
         self.refresh_stamp(cx);
@@ -193,23 +235,22 @@ impl Editor {
         };
         let token = stamp.generation.clone();
         let ticket = token.fetch_add(1, Ordering::Relaxed) + 1;
-        stamp.problem = None;
+        let mut previous = stamp.preview.take_image();
         let (page, build) = match job {
             Ok(value) => value,
-            Err(e) => {
-                stamp.problem = Some(e.to_string());
-                stamp.pending = false;
+            Err(error) => {
+                stamp.preview = StampPreview::Failed { previous, reason: error.to_string() };
                 cx.notify();
                 return;
             }
         };
         if stamp.page != page
-            && let Some(old) = stamp.image.take()
+            && let Some(old) = previous.take()
         {
             cx.defer(move |cx| cx.drop_image(old, None));
         }
         stamp.page = page;
-        stamp.pending = true;
+        stamp.preview = StampPreview::Rendering { ticket, previous };
         let timer = cx.background_executor().timer(Duration::from_millis(130));
         let running = cx.background_spawn(async move {
             timer.await;
@@ -231,17 +272,19 @@ impl Editor {
                 };
                 if !Arc::ptr_eq(&stamp.generation, &token)
                     || token.load(Ordering::Relaxed) != ticket
+                    || !matches!(stamp.preview, StampPreview::Rendering { ticket: active, .. } if active == ticket)
                 {
                     return;
                 }
-                stamp.pending = false;
+                let previous = stamp.preview.take_image();
                 match result {
                     Ok(image) => {
-                        if let Some(old) = stamp.image.replace(image) {
+                        stamp.preview = StampPreview::Ready(image);
+                        if let Some(old) = previous {
                             cx.defer(move |cx| cx.drop_image(old, None));
                         }
                     }
-                    Err(reason) => stamp.problem = Some(reason),
+                    Err(reason) => stamp.preview = StampPreview::Failed { previous, reason },
                 }
                 cx.notify();
             });
@@ -271,7 +314,7 @@ impl Editor {
                         (id, i),
                         label,
                         cx.listener(move |this, _, _, cx| {
-                            if let Some(d) = &mut this.dialog
+                            if let Some(d) = this.dialog.as_mut()
                                 && let Some(s) = &mut d.stamp
                             {
                                 change(s, i);
@@ -392,16 +435,17 @@ impl Editor {
             )
             .child(
                 div()
-                    .text_color(if stamp.problem.is_some() {
+                    .text_color(if stamp.preview.failed() {
                         c.danger
                     } else {
                         c.muted
                     })
                     .child(
                         stamp
-                            .problem
-                            .clone()
-                            .unwrap_or_else(|| "Use All or a page range such as 1, 3–5.".into()),
+                            .preview
+                            .problem()
+                            .unwrap_or("Use All or a page range such as 1, 3–5.")
+                            .to_owned(),
                     ),
             );
         let options = col()
@@ -455,18 +499,15 @@ impl Editor {
                     .h(px(146.))
                     .w_full()
                     .squircle_frame(::ui::surface::CONTROL, c.canvas, c.line)
-                    .when_some(
-                        stamp.image.clone().filter(|_| stamp.problem.is_none()),
-                        |s, image| {
-                            s.child(
-                                img(image)
-                                    .object_fit(ObjectFit::Contain)
-                                    .w(px(145.))
-                                    .h(px(138.)),
-                            )
-                        },
-                    )
-                    .when(stamp.problem.is_some(), |s| s.child("Check settings")),
+                    .when_some(stamp.preview.visible_image(), |s, image| {
+                        s.child(
+                            img(image)
+                                .object_fit(ObjectFit::Contain)
+                                .w(px(145.))
+                                .h(px(138.)),
+                        )
+                    })
+                    .when(stamp.preview.failed(), |s| s.child("Check settings")),
             )
             .when_some(page_position, |s, (page, index, count)| {
                 s.child(
@@ -497,12 +538,16 @@ impl Editor {
                         )),
                 )
             })
-            .when(stamp.pending || sample.is_some(), |s| {
-                s.child(div().text_color(c.muted).child(if stamp.pending {
-                    "Updating…".into()
-                } else {
-                    sample.unwrap_or_default()
-                }))
+            .when(stamp.preview.rendering() || sample.is_some(), |s| {
+                s.child(
+                    div()
+                        .text_color(c.muted)
+                        .child(if stamp.preview.rendering() {
+                            "Updating…".into()
+                        } else {
+                            sample.unwrap_or_default()
+                        }),
+                )
             });
         Some(
             div()

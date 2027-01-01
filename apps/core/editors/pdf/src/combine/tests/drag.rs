@@ -1,3 +1,4 @@
+use super::super::CombinePhase;
 use super::*;
 
 #[gpui::test]
@@ -88,8 +89,8 @@ fn reorder_expanded_pages(cx: &mut TestAppContext, reduced_motion: bool) {
         draw(&mut view);
         view.update(|_, cx| {
             let ws = editor.read(cx).combine.as_ref().unwrap();
-            assert!(ws.dragging.is_none());
-            assert!(ws.reorder.is_none());
+            assert!(ws.drag_source().is_none());
+            assert!(ws.reorder().is_none());
             assert!(matches!(ws.items[1].pages, Pages::Page(1)));
         });
     }
@@ -103,20 +104,22 @@ fn reorder_expanded_pages(cx: &mut TestAppContext, reduced_motion: bool) {
     draw(&mut view);
     view.update(|_, cx| {
         let ws = editor.read(cx).combine.as_ref().unwrap();
-        assert_eq!(ws.dragging, Some(1));
-        assert!(ws.drop.is_some_and(|drop| drop.item == 2 && drop.after));
+        assert_eq!(ws.drag_source(), Some(1));
+        assert!(
+            ws.drop_target()
+                .is_some_and(|drop| drop.item == 2 && drop.after)
+        );
     });
     view.simulate_mouse_up(drop_at, MouseButton::Left, modifiers);
     view.run_until_parked();
     view.update(|_, cx| {
         let ws = editor.read(cx).combine.as_ref().unwrap();
-        assert!(ws.dragging.is_none() && ws.drop.is_none());
+        assert!(ws.drag_source().is_none() && ws.drop_target().is_none());
         if reduced_motion {
-            assert!(ws.reorder.is_none());
+            assert!(ws.reorder().is_none());
         } else {
             let reorder = ws
-                .reorder
-                .as_ref()
+                .reorder()
                 .expect("pointer drop settles the reordered tiles");
             assert_eq!(
                 reorder.tile(1, false, 0.5),
@@ -137,7 +140,7 @@ fn reorder_expanded_pages(cx: &mut TestAppContext, reduced_motion: bool) {
         let editor = editor.read(cx);
         let ws = editor.combine.as_ref().unwrap();
         assert!(ws.mode == ViewMode::List);
-        assert!(ws.reorder.is_none());
+        assert!(ws.reorder().is_none());
         assert_eq!(
             ws.items.iter().map(|item| item.source).collect::<Vec<_>>(),
             [0, 1, 0]
@@ -194,7 +197,7 @@ fn tile_keyboard_and_locked_actions_preserve_the_workspace(cx: &mut TestAppConte
             let ws = e.combine.as_mut().unwrap();
             assert_eq!(ws.items[0].pages, Pages::Page(0));
             assert_eq!(ws.items[1].pages, Pages::Page(1));
-            ws.merging = true;
+            ws.phase = CombinePhase::Combining;
             cx.notify();
         });
     });

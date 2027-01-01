@@ -83,13 +83,13 @@ fn cancelling_after_export_staging_cleans_up_without_changing_dialog_feedback(
                 let source = Snapshot::capture(
                     &editor.workspace.primary.session,
                     editor.doc().unwrap(),
-                    form.kind,
+                    form.kind(),
                 )
                 .unwrap();
                 (form, source)
             })
         });
-        let cancelled = form.state.borrow().cancelled.clone();
+        let cancelled = form.state.borrow_mut().start_writing();
         let result = super::super::worker::run_output_with_cancellation(
             Plan {
                 operation: Operation::Images(vec![0, 1], 72., super::super::ImageFormat::Png),
@@ -121,10 +121,10 @@ fn cancelling_after_export_staging_cleans_up_without_changing_dialog_feedback(
         assert!(folder.path().read_dir().unwrap().next().is_none());
         view.update(|w, cx| {
             editor.update(cx, |editor, cx| {
-                let toast = editor.notices.toast.clone();
+                let toast = editor.notices.toast().cloned();
                 let last_output = editor.notices.last_output.clone();
                 editor.complete_output(&form, result, None, w, cx);
-                assert_eq!(editor.notices.toast, toast);
+                assert_eq!(editor.notices.toast(), toast.as_ref());
                 assert_eq!(editor.notices.last_output, last_output);
                 let dialog = editor.dialog.as_ref().unwrap();
                 assert!(dialog.error.is_none());
@@ -205,7 +205,7 @@ fn partial_output_failure_preserves_another_dialog(cx: &mut gpui::TestAppContext
             editor.show(Form::Error("New dialog".into()), w, cx);
             assert!(!editor.is_current_output(&form));
             editor.complete_output(&form, Err(error), None, w, cx);
-            let message = &editor.notices.toast.as_ref().unwrap().1;
+            let message = &editor.notices.toast().unwrap().1;
             assert!(message.contains("Saved 1 of 3 files"));
             assert!(message.contains(path.to_str().unwrap()));
             assert!(message.contains("second.pdf"));
@@ -223,7 +223,7 @@ fn partial_output_failure_preserves_another_dialog(cx: &mut gpui::TestAppContext
             let saved = path.join("first.pdf");
             editor.complete_output(&form, Ok(CompletedOutput::Disk {path:saved.clone(), count:1}), None, w, cx);
             assert_eq!(editor.notices.last_output.as_deref(), Some(saved.as_path()));
-            assert!(editor.notices.toast.as_ref().unwrap().1.contains("Saved first.pdf"));
+            assert!(editor.notices.toast().unwrap().1.contains("Saved first.pdf"));
             assert!(matches!(&editor.dialog.as_ref().unwrap().form, Form::Error(message) if message == "New dialog"));
             editor.close_dialog(w, cx);
             assert!(editor.dialog.is_none());
@@ -267,7 +267,7 @@ fn split_dialog_cancels_folder_picker_then_saves_without_opening_tabs(
     let (form, doc) = view.update(|w, cx| {
         editor.update(cx, |editor, cx| {
             editor.dispatch(Command::Split, w, cx);
-            assert!(editor.grid && editor.dialog.is_none());
+            assert!(editor.grid() && editor.dialog.is_none());
             editor.show_split_options(false, false, w, cx);
             let Form::Output(form) = &editor.dialog.as_ref().unwrap().form else {
                 panic!("split opens an output dialog")
@@ -286,7 +286,7 @@ fn split_dialog_cancels_folder_picker_then_saves_without_opening_tabs(
     });
     view.run_until_parked();
     assert!(form.state.borrow().folder.is_none());
-    assert!(!form.state.borrow().choosing_folder);
+    assert!(!form.state.borrow().choosing_destination());
 
     let folder = tempfile::tempdir().unwrap();
     view.update(|w, cx| {

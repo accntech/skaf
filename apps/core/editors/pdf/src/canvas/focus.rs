@@ -16,7 +16,7 @@ pub(crate) struct FocusMode {
 
 impl Editor {
     pub(crate) fn toggle_focus_mode(&mut self, window: &mut Window) -> Result<()> {
-        if self.focus_mode.is_some() {
+        if self.focus_mode().is_some() {
             self.leave_focus_mode();
             if window.is_fullscreen() {
                 window.toggle_fullscreen();
@@ -25,17 +25,17 @@ impl Editor {
         }
         if self.word().is_none() {
             self.id()?;
-            if !self.continuous() || self.grid {
+            if !self.continuous() || self.grid() {
                 self.page_stack.jump();
             }
-            self.grid = false;
+            self.close_grid();
             self.exit_markup();
             self.tool = Tool::Select;
             self.gesture = None;
             self.painted_page.set(None);
             self.wheel = Default::default();
         }
-        self.focus_mode = Some(FocusMode {
+        self.canvas_mode = CanvasMode::Focus(FocusMode {
             continuous: true,
             toolbar: None,
         });
@@ -43,11 +43,13 @@ impl Editor {
     }
 
     pub(crate) fn leave_focus_mode(&mut self) {
-        let Some(mode) = self.focus_mode.take() else {
+        let Some(mode) = self.focus_mode() else {
             return;
         };
+        let was_continuous = mode.continuous;
+        self.canvas_mode = CanvasMode::Reading;
         // The stacked scroll offset is document-relative. A single sheet starts at zero.
-        if self.word().is_none() && mode.continuous != self.continuous() {
+        if self.word().is_none() && was_continuous != self.continuous() {
             self.canvas_scroll.set_offset(Point::default());
             if self.continuous() {
                 self.page_stack.jump();
@@ -65,10 +67,10 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        if self.count() == 0 && self.focus_mode.is_none() {
+        if self.count() == 0 && self.focus_mode().is_none() {
             return paper;
         }
-        if self.focus_mode.is_none() {
+        if self.focus_mode().is_none() {
             paper = paper.child(self.canvas_scrollbar());
         }
         if chrome < 1. {

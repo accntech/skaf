@@ -74,15 +74,15 @@ impl Editor {
         let (width, height) = (f32::from(size.width), f32::from(size.height));
         let compact = compact_workspace(width);
         let focus =
-            self.focus_mode.is_some() && self.pdf_active().is_some() && !self.combine_open();
+            self.focus_mode().is_some() && self.pdf_active().is_some() && !self.combine_open();
         let transition = motion::focus_transition(focus, window, cx);
         let chrome = transition.chrome;
-        let inline_organizer = self.grid && !compact_organizer(width);
+        let inline_organizer = self.grid() && !compact_organizer(width);
         // Preserve ordinary panel transitions underneath the workspace fade.
         let show_left = self.show_navigation(width);
         let left_open = !compact && show_left;
         let right_open =
-            !compact && self.panel.is_some() && (!self.grid || self.organizer.inspector_open);
+            !compact && self.panel.is_some() && (!self.grid() || self.organizer.inspector_open);
         let left_target = if left_open { 1. } else { 0. };
         let right_target = if right_open { 1. } else { 0. };
         let left_progress = motion::tween("page-rail", left_target, 195, window, cx);
@@ -130,10 +130,10 @@ impl Editor {
             )
         };
         let canvas_width = width - left_space - right_space - organizer_width;
-        let inspector_open = compact && self.compact_inspector_open && self.panel.is_some();
+        let inspector_open = compact && self.compact_drawers.inspector() && self.panel.is_some();
         let navigation_open = compact
             && !inline_organizer
-            && self.compact_navigation_open
+            && self.compact_drawers.navigation()
             && (!inspector_open || desktop_shell::sidebar::below_page(window));
         if self.panel != Some(Panel::Properties) || focus || (!right_open && !inspector_open) {
             self.metadata_input = None;
@@ -144,7 +144,7 @@ impl Editor {
             self.last_panel = panel;
         }
         let navigation_drawer = motion::overlay(
-            if self.grid {
+            if self.grid() {
                 "compact-page-actions"
             } else {
                 "compact-navigation"
@@ -215,10 +215,10 @@ impl Editor {
             let chrome = transition.chrome;
             // Keep the Studio strip in the sliding header until it clears the window.
             let closing_studio =
-                chrome > 0. && self.focus_mode.is_some() && self.panel == Some(Panel::Studio);
+                chrome > 0. && self.focus_mode().is_some() && self.panel == Some(Panel::Studio);
             let prompt = if compact_workspace(width)
-                && !self.compact_navigation_open
-                && !self.compact_inspector_open
+                && !self.compact_drawers.navigation()
+                && !self.compact_drawers.inspector()
                 && (self.in_studio() || closing_studio)
             {
                 self.studio_compact_prompt(cx)
@@ -230,13 +230,13 @@ impl Editor {
             let full_header = TITLEBAR_HEIGHT + TOOLBAR_HEIGHT + strip;
             let header_height = full_header * chrome;
             let tabs_height = documents::HEIGHT * chrome;
-            let show_bar = !self.grid && (self.count() > 0 || self.focus_mode.is_some());
+            let show_bar = !self.grid() && (self.count() > 0 || self.focus_mode().is_some());
             let bar_height = if show_bar {
                 transition.dock_height()
             } else {
                 0.
             };
-            let panels = (!self.grid && desktop_shell::sidebar::below_page(window)).then(|| {
+            let panels = (!self.grid() && desktop_shell::sidebar::below_page(window)).then(|| {
                 desktop_shell::sidebar::PanelRow::new(
                     width,
                     navigation_progress.unwrap_or(0.),
@@ -246,7 +246,7 @@ impl Editor {
             let panel_height = panels.as_ref().map_or(0., |row| row.height);
             let body_height =
                 (height - header_height - tabs_height - bar_height - panel_height).max(1.);
-            let final_height = if self.focus_mode.is_some() {
+            let final_height = if self.focus_mode().is_some() {
                 height
             } else {
                 let dock_height = if show_bar {
@@ -305,7 +305,7 @@ impl Editor {
                     .min_h_0()
                     .items_stretch()
                     .when(inline_organizer, |row| {
-                        row.child(if self.split_setup.is_some() {
+                        row.child(if self.split_setup().is_some() {
                             self.split_controls(cx).into_any_element()
                         } else {
                             self.organizer_panel(cx).into_any_element()
@@ -329,7 +329,7 @@ impl Editor {
                             .min_w_0()
                             .min_h_0()
                             .children(tabs)
-                            .child(if self.grid {
+                            .child(if self.grid() {
                                 self.organizer(final_width, body_height, window, cx)
                                     .with_animation("organize-in", motion::enter(180), |grid, t| {
                                         grid.relative().top(px(8. * (1. - t))).opacity(t)
@@ -411,15 +411,15 @@ impl Editor {
                         },
                     )
                     .when_some(navigation_progress, |s, progress| {
-                        let width = if self.grid {
+                        let width = if self.grid() {
                             outputs::extract::RAIL_WIDTH
                         } else {
                             226.
                         };
-                        let content = if !self.grid {
+                        let content = if !self.grid() {
                             self.navigation(width, workspace_height, window, cx)
                                 .into_any_element()
-                        } else if self.split_setup.is_some() {
+                        } else if self.split_setup().is_some() {
                             self.split_controls(cx).into_any_element()
                         } else {
                             self.organizer_panel(cx).into_any_element()
@@ -491,13 +491,12 @@ impl Editor {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let c = self.colors();
-        if self.files.opening || self.notices.toast.is_some() {
-            let message = if self.files.opening {
+        if self.files.is_opening() || self.notices.toast().is_some() {
+            let message = if self.files.is_opening() {
                 "Opening document…".into()
             } else {
                 self.notices
-                    .toast
-                    .as_ref()
+                    .toast()
                     .map(|t| t.1.clone())
                     .unwrap_or_default()
             };
@@ -521,9 +520,9 @@ impl Editor {
                             .child(div().min_w_0().child(message))
                             .when_some(
                                 self.notices
-                                    .notice_action
-                                    .clone()
-                                    .filter(|_| !self.files.opening),
+                                    .notice_action()
+                                    .cloned()
+                                    .filter(|_| !self.files.is_opening()),
                                 |s, cmd| {
                                     let label = if matches!(cmd, Command::Undo) {
                                         "Undo"
@@ -543,9 +542,8 @@ impl Editor {
                             )
                             .when_some(
                                 self.notices
-                                    .toast
-                                    .as_ref()
-                                    .filter(|_| !self.files.opening)
+                                    .toast()
+                                    .filter(|_| !self.files.is_opening())
                                     .map(|t| t.0),
                                 |s, ticket| {
                                     s.child(
@@ -556,8 +554,7 @@ impl Editor {
                                                 cx.stop_propagation();
                                                 if editor
                                                     .notices
-                                                    .toast
-                                                    .as_ref()
+                                                    .toast()
                                                     .is_some_and(|t| t.0 == ticket)
                                                 {
                                                     editor.clear_notice();

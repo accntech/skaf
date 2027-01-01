@@ -70,7 +70,7 @@ impl Inspector {
                     s.finish_pending_markup(w, cx);
                     if let Some(size) = s.markup.size_fields() {
                         size.step_icon(*sign, w, cx);
-                        s.finish_markup_size(w, cx);
+                        s.commit_markup_size(w, cx);
                     }
                 }
             }))

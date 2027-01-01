@@ -17,7 +17,7 @@ impl Editor {
         };
         let c = self.colors();
         let compact = super::compact_sources(width);
-        let locked = ws.merging || ws.overlay.is_some();
+        let locked = ws.merging() || ws.overlay().is_some();
         let toolbar = row()
             .flex_none()
             .when(!compact, |s| s.h(px(53.)).px(px(INSET)).gap(px(8.)))
@@ -47,7 +47,7 @@ impl Editor {
                                 editor.choose_combine_paths(false, w, cx);
                             },
                         )
-                        .enabled(!locked && !ws.choosing)
+                        .enabled(!locked && !ws.choosing())
                         .outline(),
                     )
                     .child(
@@ -60,7 +60,7 @@ impl Editor {
                                 editor.show_combine_overlay(Overlay::Sources, w, cx);
                             },
                         )
-                        .enabled(!locked && !ws.choosing),
+                        .enabled(!locked && !ws.choosing()),
                     ),
             )
             .when(!compact, |s| {
@@ -98,8 +98,7 @@ impl Editor {
                             if let Some(ws) = editor.combine.as_mut() {
                                 ws.mode = mode;
                                 ws.scroll = UniformListScrollHandle::new();
-                                ws.clear_drag();
-                                ws.reorder = None;
+                                ws.reset_drag();
                             }
                         })
                         .enabled(!locked)
@@ -130,7 +129,7 @@ impl Editor {
                         editor.combine_escape(w, cx);
                     },
                 )
-                .enabled(ws.overlay.is_none()),
+                .enabled(ws.overlay().is_none()),
             );
 
         let has_open = self
@@ -156,7 +155,7 @@ impl Editor {
                 cx.stop_propagation();
             }))
             .child(if ws.items.is_empty() {
-                combine_empty(has_open, locked || ws.choosing, c, compact, cx).into_any_element()
+                combine_empty(has_open, locked || ws.choosing(), c, compact, cx).into_any_element()
             } else {
                 self.combine_items(ws, width, cx).into_any_element()
             });
@@ -192,9 +191,9 @@ impl Editor {
         };
         let status = if let Some(error) = &ws.error {
             error.clone()
-        } else if ws.merging && office_queued {
+        } else if ws.merging() && office_queued {
             "Converting Office files and combining pages…".into()
-        } else if ws.merging {
+        } else if ws.merging() {
             "Creating the combined PDF…".into()
         } else if pending > 0 {
             format!(
@@ -270,7 +269,7 @@ impl Editor {
                     .child(
                         combine_button(
                             "combine-submit",
-                            if ws.merging {
+                            if ws.merging() {
                                 "Combining…"
                             } else {
                                 "Combine"
@@ -283,7 +282,7 @@ impl Editor {
                         .enabled(!locked && ws.can_combine()),
                     ),
             )
-            .when_some(ws.overlay, |root, panel| {
+            .when_some(ws.overlay(), |root, panel| {
                 root.child(self.combine_overlay(ws, panel, width, window, cx))
             })
     }

@@ -136,7 +136,7 @@ fn exercise_word_input(cx: &mut TestAppContext, width: f32, height: f32, dark: b
     draw(&mut v);
     v.update(|_, cx| {
         let editor = e.read(cx);
-        assert!(!editor.grid && editor.dialog.is_none());
+        assert!(!editor.grid() && editor.dialog.is_none());
         assert_eq!(editor.active_word(), Some(id));
         assert_eq!(
             editor.word().unwrap().session().selected_text(),

@@ -39,37 +39,121 @@ use split_plan::SplitPlan;
 #[derive(Default)]
 struct OutputSession {
     folder: Option<PathBuf>,
-    choosing_folder: bool,
-    busy: bool,
-    cancelled: Arc<AtomicBool>,
+    phase: OutputPhase,
+}
+
+#[derive(Default)]
+enum OutputPhase {
+    #[default]
+    Ready,
+    ChoosingFolder,
+    ChoosingFile,
+    ConfirmingReplacement,
+    Writing {
+        cancelled: Arc<AtomicBool>,
+    },
+}
+
+impl OutputSession {
+    fn ready(&self) -> bool {
+        matches!(self.phase, OutputPhase::Ready)
+    }
+
+    fn choosing_destination(&self) -> bool {
+        matches!(
+            self.phase,
+            OutputPhase::ChoosingFolder
+                | OutputPhase::ChoosingFile
+                | OutputPhase::ConfirmingReplacement
+        )
+    }
+
+    fn busy(&self) -> bool {
+        matches!(self.phase, OutputPhase::Writing { .. })
+    }
+
+    fn start_writing(&mut self) -> Arc<AtomicBool> {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        self.phase = OutputPhase::Writing {
+            cancelled: cancelled.clone(),
+        };
+        cancelled
+    }
+
+    fn cancel(&self) {
+        if let OutputPhase::Writing { cancelled } = &self.phase {
+            cancelled.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+#[derive(Clone)]
+enum OutputRoute {
+    Split {
+        plan: SplitPlan,
+        intent: SplitIntent,
+    },
+    Extract(Entity<InputState>),
+    Images(Box<ExportOptions>),
+    Text(Box<ExportOptions>),
+    StaticCopy,
+}
+
+#[derive(Clone, Copy)]
+enum SplitIntent {
+    Configure,
+    Write,
 }
 
 #[derive(Clone)]
 pub(super) struct OutputForm {
-    kind: OutputKind,
+    route: OutputRoute,
     document: Option<(DocId, u64)>,
     page_count: usize,
     encrypted: bool,
-    range: Option<Entity<InputState>>,
-    export: Option<Box<ExportOptions>>,
-    split: Option<SplitPlan>,
-    options_only: bool,
     name: Entity<InputState>,
     state: Rc<RefCell<OutputSession>>,
 }
 
 impl OutputForm {
+    fn kind(&self) -> OutputKind {
+        match self.route {
+            OutputRoute::Split { .. } => OutputKind::Split,
+            OutputRoute::Extract(_) => OutputKind::Extract,
+            OutputRoute::Images(_) => OutputKind::Images,
+            OutputRoute::Text(_) => OutputKind::Text,
+            OutputRoute::StaticCopy => OutputKind::StaticCopy,
+        }
+    }
+
+    fn export(&self) -> Option<&ExportOptions> {
+        match &self.route {
+            OutputRoute::Images(options) | OutputRoute::Text(options) => Some(options),
+            _ => None,
+        }
+    }
+
+    fn configures_split(&self) -> bool {
+        matches!(
+            self.route,
+            OutputRoute::Split {
+                intent: SplitIntent::Configure,
+                ..
+            }
+        )
+    }
+
     pub(crate) fn has_page_export(&self) -> bool {
-        self.export.is_some()
+        self.export().is_some()
     }
 
     pub(super) fn cancel(&self) {
-        self.state.borrow().cancelled.store(true, Ordering::Relaxed);
+        self.state.borrow().cancel();
     }
 
     pub(super) fn title(&self) -> &'static str {
-        match self.kind {
-            OutputKind::Split if self.options_only => "Output options",
+        match self.kind() {
+            OutputKind::Split if self.configures_split() => "Output options",
             OutputKind::Split => "Save split files",
             OutputKind::Extract => "Extract pages",
             OutputKind::Images => "Export pages as images",
@@ -79,9 +163,11 @@ impl OutputForm {
     }
 
     pub(super) fn action(&self) -> &'static str {
-        match self.kind {
-            OutputKind::Split if self.options_only => "Done",
-            OutputKind::Split if self.split.as_ref().is_some_and(SplitPlan::is_manual) => "Save",
+        match self.kind() {
+            OutputKind::Split if self.configures_split() => "Done",
+            OutputKind::Split if matches!(&self.route, OutputRoute::Split { plan, .. } if plan.is_manual()) => {
+                "Save"
+            }
             OutputKind::Split => "Split",
             OutputKind::Images | OutputKind::Text => "Export…",
             OutputKind::Extract | OutputKind::StaticCopy => "Save PDF",
@@ -89,7 +175,7 @@ impl OutputForm {
     }
 
     fn name_label(&self) -> &'static str {
-        if self.kind == OutputKind::Split {
+        if self.kind() == OutputKind::Split {
             "Filename pattern"
         } else {
             "Filename"
@@ -98,26 +184,17 @@ impl OutputForm {
 
     fn plan(&self, cx: &App, in_tab: bool) -> Result<Plan> {
         let pattern = self.name.read(cx).value();
-        let plan = match self.kind {
-            OutputKind::Split => Plan::split(
-                self.split.clone().context("Choose a split rule first.")?,
-                &pattern,
-                self.page_count,
-            )?,
-            OutputKind::Extract => {
-                let range = self.range.as_ref().map(|field| field.read(cx).value());
-                Plan::extract(
-                    range.as_ref().map_or("", |range| range.as_ref()),
-                    &pattern,
-                    self.page_count,
-                )?
+        let plan = match &self.route {
+            OutputRoute::Split { plan, .. } => {
+                Plan::split(plan.clone(), &pattern, self.page_count)?
             }
-            OutputKind::Images | OutputKind::Text => self
-                .export
-                .as_ref()
-                .context("Open the export dialog again.")?
-                .plan(&pattern, self.page_count, cx)?,
-            OutputKind::StaticCopy => Plan::static_copy(&pattern, self.page_count)?,
+            OutputRoute::Extract(range) => {
+                Plan::extract(&range.read(cx).value(), &pattern, self.page_count)?
+            }
+            OutputRoute::Images(options) | OutputRoute::Text(options) => {
+                options.plan(&pattern, self.page_count, cx)?
+            }
+            OutputRoute::StaticCopy => Plan::static_copy(&pattern, self.page_count)?,
         };
         plan.validate(in_tab)
     }
@@ -137,7 +214,7 @@ impl Editor {
             .and_then(|b| b.to_str())
             .map(safe_default_stem)
             .unwrap_or_else(|| "Document".into());
-        let (range, name) = match kind {
+        let (route, name) = match kind {
             OutputKind::Split => anyhow::bail!("Open the split workspace first."),
             OutputKind::Extract => {
                 let pages = if self.selection.is_empty() {
@@ -149,42 +226,46 @@ impl Editor {
                         .collect::<Vec<_>>()
                         .join(", ")
                 };
-                (Some(pages), format!("{stem} extracted"))
+                (
+                    OutputRoute::Extract(output_input(pages, window, cx)),
+                    format!("{stem} extracted"),
+                )
             }
-            OutputKind::Images => (None, format!("{stem} page {{page}}")),
-            OutputKind::Text => (None, stem),
-            OutputKind::StaticCopy => (None, format!("{stem} flattened")),
+            OutputKind::Images | OutputKind::Text => {
+                doc.check_copying()?;
+                let (format, name) = if kind == OutputKind::Images {
+                    (
+                        plan::Format::Image(self.prefs.saving.format()),
+                        format!("{stem} page {{page}}"),
+                    )
+                } else {
+                    (plan::Format::Text, stem)
+                };
+                let options = Box::new(ExportOptions::new(
+                    format,
+                    self.page(),
+                    &self.prefs.saving,
+                    &name,
+                    window,
+                    cx,
+                ));
+                let route = if kind == OutputKind::Images {
+                    OutputRoute::Images(options)
+                } else {
+                    OutputRoute::Text(options)
+                };
+                (route, name)
+            }
+            OutputKind::StaticCopy => (OutputRoute::StaticCopy, format!("{stem} flattened")),
         };
         let document = Some((doc.id, doc.edit_generation()));
         let encrypted = doc.info.encrypted;
-        let output_format = match kind {
-            OutputKind::Images => Some(plan::Format::Image(self.prefs.saving.format())),
-            OutputKind::Text => Some(plan::Format::Text),
-            _ => None,
-        };
-        let export = if let Some(format) = output_format {
-            doc.check_copying()?;
-            Some(Box::new(ExportOptions::new(
-                format,
-                self.page(),
-                &self.prefs.saving,
-                &name,
-                window,
-                cx,
-            )))
-        } else {
-            None
-        };
         let folder = self.prefs.saving.folder(doc.path.as_deref().map(Path::new));
         let form = OutputForm {
-            kind,
+            route,
             document,
             page_count,
             encrypted,
-            range: range.map(|value| output_input(value, window, cx)),
-            split: None,
-            options_only: false,
-            export,
             name: output_input(name, window, cx),
             state: Rc::new(RefCell::new(OutputSession {
                 folder,
@@ -204,12 +285,12 @@ impl Editor {
     ) {
         {
             let mut state = form.state.borrow_mut();
-            if state.busy || state.choosing_folder {
+            if !state.ready() {
                 return;
             }
-            state.choosing_folder = true;
+            state.phase = OutputPhase::ChoosingFolder;
         }
-        let chosen = if form.kind == OutputKind::Images {
+        let chosen = if form.kind() == OutputKind::Images {
             file_picker::choose_folder(window, cx, &self.image_output_directory(&form))
         } else {
             let answer = cx.prompt_for_paths(PathPromptOptions {
@@ -234,7 +315,7 @@ impl Editor {
         };
         cx.spawn_in(window, async move |this, cx| {
             let answer = chosen.await;
-            form.state.borrow_mut().choosing_folder = false;
+            form.state.borrow_mut().phase = OutputPhase::Ready;
             let _ = cx.update(|w, cx| {
                 this.update(cx, |editor, cx| {
                     if !editor.is_current_output(&form) {
@@ -243,7 +324,7 @@ impl Editor {
                     match answer {
                         Ok(Some(path)) => {
                             form.state.borrow_mut().folder = Some(path);
-                            if let Some(dialog) = &mut editor.dialog {
+                            if let Some(dialog) = editor.dialog.as_mut() {
                                 dialog.error = None;
                             }
                             if export_immediately
@@ -286,10 +367,10 @@ impl Editor {
         let directory = self.image_output_directory(&form);
         {
             let mut state = form.state.borrow_mut();
-            if state.busy || state.choosing_folder {
+            if !state.ready() {
                 return;
             }
-            state.choosing_folder = true;
+            state.phase = OutputPhase::ChoosingFile;
         }
         let chosen = file_picker::save(window, cx, &directory, name);
         let background = cx.background_executor().clone();
@@ -307,6 +388,7 @@ impl Editor {
                     )
                     .await?;
                 if replacement.is_some() {
+                    form.state.borrow_mut().phase = OutputPhase::ConfirmingReplacement;
                     let confirmation = cx.update(|w, cx| {
                         let active = this
                             .upgrade()
@@ -323,7 +405,7 @@ impl Editor {
                 Ok(Some(ImageDestination { path, replacement }))
             }
             .await;
-            form.state.borrow_mut().choosing_folder = false;
+            form.state.borrow_mut().phase = OutputPhase::Ready;
             let _ = cx.update(|w, cx| {
                 this.update(cx, |editor, cx| {
                     if !editor.is_current_output(&form) {
@@ -357,7 +439,7 @@ impl Editor {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        if form.export.is_some() {
+        if form.export().is_some() {
             // Enter in a field must respect the same live validation as the button.
             if let Ok(plan) = form.plan(cx, false) {
                 if let Operation::Images(_, _, format) = plan.operation
@@ -373,9 +455,9 @@ impl Editor {
             }
             return Ok(());
         }
-        if form.options_only {
+        if form.configures_split() {
             form.plan(cx, false)?;
-            let setup = self.split_setup.as_mut().context("Open Split PDF again.")?;
+            let setup = self.split_setup_mut().context("Open Split PDF again.")?;
             setup.set_output(
                 form.state.borrow().folder.clone(),
                 form.name.read(cx).value(),
@@ -405,7 +487,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Result<()> {
         let state = form.state.borrow();
-        if state.busy || state.choosing_folder {
+        if !state.ready() {
             return Ok(());
         }
         let plan = form.plan(cx, in_tab)?;
@@ -423,7 +505,7 @@ impl Editor {
         let source = form.document.map(|(id, revision)| {
             let doc = self.workspace.primary.session.get(id).context("The source PDF was closed. Open the output dialog again.")?;
             ensure!(doc.edit_generation() == revision, "The source PDF changed. Open the output dialog again to refresh the page ranges.");
-            Snapshot::capture(&self.workspace.primary.session, doc, form.kind)
+            Snapshot::capture(&self.workspace.primary.session, doc, form.kind())
         }).transpose()?;
         let open_files: Vec<_> = self
             .workspace
@@ -435,13 +517,8 @@ impl Editor {
             .map(PathBuf::from)
             .collect();
         let form = form.clone();
-        let cancelled = {
-            let mut state = form.state.borrow_mut();
-            state.busy = true;
-            state.cancelled.store(false, Ordering::Relaxed);
-            state.cancelled.clone()
-        };
-        if let Some(dialog) = &mut self.dialog {
+        let cancelled = form.state.borrow_mut().start_writing();
+        if let Some(dialog) = self.dialog.as_mut() {
             dialog.error = None;
         }
         cx.notify();
@@ -464,7 +541,7 @@ impl Editor {
         });
         cx.spawn_in(w, async move |this, cx| {
             let result = task.await;
-            form.state.borrow_mut().busy = false;
+            form.state.borrow_mut().phase = OutputPhase::Ready;
             let _ = cx.update(|w, cx| {
                 this.update(cx, |this, cx| {
                     this.complete_output(&form, result, image_options, w, cx);
@@ -499,8 +576,8 @@ impl Editor {
             Ok(CompletedOutput::Disk { path, count }) => {
                 if current {
                     self.close_dialog(w, cx);
-                    if form.kind == OutputKind::Split {
-                        self.split_setup = None;
+                    if form.kind() == OutputKind::Split {
+                        self.close_split_setup();
                         w.focus(&self.focus, cx);
                     }
                 }
@@ -525,11 +602,11 @@ impl Editor {
                 {
                     eprintln!("Could not save the last export settings. {error}");
                 }
-                if form.export.is_some() && self.prefs.saving.reveal_export {
+                if form.export().is_some() && self.prefs.saving.reveal_export {
                     cx.reveal_path(&path);
                 }
                 self.notices.last_output = Some(path);
-                self.notices.notice_action = Some(Command::RevealOutput);
+                self.notices.set_action(Command::RevealOutput);
             }
             Err(error) => self.report_output_failure(error, current, w, cx),
         }
@@ -594,7 +671,7 @@ fn output_input(
     let state = cx.new(|cx| InputState::new(w, cx).default_value(value));
     cx.subscribe_in(&state, w, |this, _, event, w, cx| match event {
         InputEvent::Change => {
-            if let Some(dialog) = &mut this.dialog
+            if let Some(dialog) = this.dialog.as_mut()
                 && matches!(dialog.form, Form::Output(_))
             {
                 dialog.error = None;

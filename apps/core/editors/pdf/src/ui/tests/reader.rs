@@ -345,7 +345,7 @@ fn reader_controls_fit_and_remain_usable_at_phone_widths(cx: &mut TestAppContext
     view.update(|_, cx| {
         let editor = editor.read(cx);
         assert_eq!(editor.page(), 1);
-        assert!(!editor.compact_navigation_open);
+        assert!(!editor.compact_drawers.navigation());
     });
     click(&mut view, "next");
     click(&mut view, "more-tools");
@@ -355,7 +355,7 @@ fn reader_controls_fit_and_remain_usable_at_phone_widths(cx: &mut TestAppContext
         let editor = editor.read(cx);
         assert_eq!(editor.page(), 2);
         assert_eq!(editor.tool, crate::Tool::Pan);
-        assert!(!editor.compact_inspector_open);
+        assert!(!editor.compact_drawers.inspector());
         assert!(editor.dialog.is_none());
     });
     click(&mut view, "zoom");
@@ -381,11 +381,11 @@ fn reader_controls_fit_and_remain_usable_at_phone_widths(cx: &mut TestAppContext
     view.update(|w, cx| {
         let editor = editor.read(cx);
         assert_eq!(editor.panel, Some(crate::Panel::Search));
-        assert!(editor.compact_inspector_open);
+        assert!(editor.compact_drawers.inspector());
         assert!(editor.find_ui.search.focus_handle(cx).is_focused(w));
     });
     click(&mut view, "tools");
-    view.update(|_, cx| assert!(!editor.read(cx).compact_inspector_open));
+    view.update(|_, cx| assert!(!editor.read(cx).compact_drawers.inspector()));
     view.dispatch_action(crate::Organize);
     draw(&mut view);
     assert!(view.debug_bounds("grid-page-0").is_some());
@@ -923,7 +923,7 @@ fn zoom_popup_validates_applies_and_dismisses_in_both_toolbar_layouts(cx: &mut T
     // Focus mode is the final item in Page view.
     view.simulate_keystrokes("up enter");
     draw(&mut view);
-    assert!(view.update(|_, cx| editor.read(cx).focus_mode.is_some()));
+    assert!(view.update(|_, cx| editor.read(cx).focus_mode().is_some()));
     click(&mut view, "zoom");
     view.simulate_mouse_move(point(px(100.), px(200.)), None, Modifiers::default());
     view.executor().advance_clock(Duration::from_secs(3));
@@ -937,7 +937,7 @@ fn zoom_popup_validates_applies_and_dismisses_in_both_toolbar_layouts(cx: &mut T
     view.simulate_keystrokes("escape");
     draw(&mut view);
     assert!(view.debug_bounds("zoom-input").is_none());
-    assert!(view.update(|_, cx| editor.read(cx).focus_mode.is_some()));
+    assert!(view.update(|_, cx| editor.read(cx).focus_mode().is_some()));
     view.dispatch_action(crate::ToggleFocusMode);
     view.simulate_resize(size(px(1050.), px(700.)));
     draw(&mut view);

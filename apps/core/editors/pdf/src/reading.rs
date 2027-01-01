@@ -1,8 +1,14 @@
 //! Coordinate reading history for the active document.
 use crate::{Editor, View};
 pub(crate) use desktop_shell::reading::{DefaultZoom, Settings};
-use gpui::Context;
+use gpui::{Context, Task};
 use std::{path::Path, time::Duration};
+
+pub(super) enum ProfileSave {
+    Idle,
+    Scheduled { _timer: Task<()> },
+}
+
 impl crate::preferences::Preferences {
     pub(super) fn initial_reading_view(&self, doc: Option<&skaf_pdf_engine::Document>) -> View {
         let Some(doc) = doc else {
@@ -55,21 +61,24 @@ impl Editor {
     }
 
     pub(crate) fn schedule_profile_save(&mut self, cx: &mut Context<Self>) {
-        if self.reading_history_save.is_some() {
+        if matches!(self.reading_history_save, ProfileSave::Scheduled { .. }) {
             return;
         }
-        self.reading_history_save = Some(cx.spawn(async move |editor, cx| {
+        let timer = cx.spawn(async move |editor, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(550))
                 .await;
             let _ = editor.update(cx, |editor, _| editor.flush_reading_history());
-        }));
+        });
+        self.reading_history_save = ProfileSave::Scheduled { _timer: timer };
     }
 
     pub(super) fn flush_reading_history(&mut self) {
-        if self.reading_history_save.take().is_some()
-            && let Err(error) = self.prefs.persist()
-        {
+        let scheduled = matches!(
+            std::mem::replace(&mut self.reading_history_save, ProfileSave::Idle),
+            ProfileSave::Scheduled { .. }
+        );
+        if scheduled && let Err(error) = self.prefs.persist() {
             eprintln!("Could not save window settings. {error}");
         }
     }

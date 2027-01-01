@@ -233,14 +233,14 @@ fn placement_respects_annotation_and_modification_permissions(cx: &mut TestAppCo
                 e.start_qr([30., 40.], w, cx);
                 assert!(e.comment.is_none());
                 assert_eq!(
-                    e.notices.toast.as_ref().unwrap().1,
+                    e.notices.toast().unwrap().1,
                     "This document is read-only."
                 );
                 e.start_note([30., 40.], w, cx);
                 assert_eq!(e.comment.is_some(), can_note);
                 if !can_note {
                     assert_eq!(
-                        e.notices.toast.as_ref().unwrap().1,
+                        e.notices.toast().unwrap().1,
                         "This PDF does not permit annotations."
                     );
                 }

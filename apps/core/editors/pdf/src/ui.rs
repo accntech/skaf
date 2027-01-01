@@ -103,8 +103,7 @@ impl Editor {
         }
         if key != "tab"
             && self
-                .split_setup
-                .as_ref()
+                .split_setup()
                 .is_some_and(|setup| setup.input_focused(w, cx))
         {
             if key == "escape" {
@@ -112,7 +111,7 @@ impl Editor {
             }
             return;
         }
-        if self.grid && key != "tab" && self.organizer.range_focused(w, cx) {
+        if self.grid() && key != "tab" && self.organizer.range_focused(w, cx) {
             if key == "escape" {
                 w.focus(&self.focus, cx);
             }
@@ -145,18 +144,18 @@ impl Editor {
             } else if self.markup.moving() {
                 self.markup.cancel_move(cx);
                 cx.notify();
-            } else if self.dialog.is_some() || self.split_setup.is_some() {
+            } else if self.dialog.is_some() || self.split_setup().is_some() {
                 self.dispatch(Command::Dismiss, w, cx);
-            } else if self.focus_mode.is_some() {
+            } else if self.focus_mode().is_some() {
                 self.dispatch(Command::ToggleFocusMode, w, cx);
             } else if compact_workspace(f32::from(w.viewport_size().width))
-                && (self.compact_navigation_open || self.compact_inspector_open)
+                && self.compact_drawers.open()
             {
                 self.close_compact_drawers(w, cx);
             } else if self.organizer.dismiss() {
                 w.focus(&self.focus, cx);
                 cx.notify();
-            } else if self.grid {
+            } else if self.grid() {
                 self.dispatch(Command::Grid, w, cx);
             } else if self.panel == Some(Panel::Search) {
                 self.panel = Some(Panel::Tools);
@@ -235,7 +234,7 @@ impl Editor {
             "right" | "pagedown" | "down" => Command::Next(1),
             "home" => Command::ScrollToPage(0),
             "end" => Command::ScrollToPage(self.count().saturating_sub(1)),
-            "backspace" | "delete" if self.grid => Command::Delete,
+            "backspace" | "delete" if self.grid() => Command::Delete,
             "backspace" | "delete" if self.tool == Tool::Select && self.focus.is_focused(w) => {
                 let page = self.page();
                 let Some(index) = self.markup.selected_component(self.doc(), page) else {
@@ -262,8 +261,7 @@ impl Editor {
     }
 
     pub(crate) fn close_compact_drawers(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.compact_navigation_open = false;
-        self.compact_inspector_open = false;
+        self.compact_drawers = CompactDrawers::Closed;
         w.focus(&self.focus, cx);
         cx.notify();
     }
@@ -288,7 +286,7 @@ impl Render for Editor {
                         && self.comment.is_none()
                         && !self.content.is_editing()
                         && !self.text_drag_mode()
-                        && !self.grid
+                        && !self.grid()
                         && self
                             .doc()
                             .and_then(|doc| doc.info.pages.get(self.page()))
@@ -301,7 +299,7 @@ impl Render for Editor {
         }
         let width = f32::from(window.viewport_size().width);
         let docs_transition = (self.word().is_some() && !self.combine_open())
-            .then(|| motion::focus_transition(self.focus_mode.is_some(), window, cx));
+            .then(|| motion::focus_transition(self.focus_mode().is_some(), window, cx));
         let mut root = col()
             .id("editor")
             .size_full()
@@ -319,7 +317,7 @@ impl Render for Editor {
                 }
             }))
             .on_key_down(cx.listener(Self::key))
-            .when(self.focus_mode.is_some(), |s| {
+            .when(self.focus_mode().is_some(), |s| {
                 s.on_mouse_move(cx.listener(Self::focus_toolbar_pointer_moved))
             })
             .on_modifiers_changed(cx.listener(move |s, ev: &ModifiersChangedEvent, _, cx| {
@@ -380,9 +378,9 @@ impl Render for Editor {
             return root;
         }
         if !open && progress == 0. {
-            self.closing = None;
+            self.dialog.finish_exit();
         }
-        let Some(d) = self.dialog.as_ref().or(self.closing.as_ref()) else {
+        let Some(d) = self.dialog.presented() else {
             return root;
         };
         root.child(self.dialog_view(d, progress, window, cx))

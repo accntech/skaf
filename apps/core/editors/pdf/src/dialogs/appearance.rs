@@ -262,7 +262,7 @@ impl Card {
     }
 
     fn changed(editor: &mut Editor, dark: bool, w: &mut Window, cx: &mut Context<Editor>) {
-        if let Some(dialog) = &mut editor.dialog
+        if let Some(dialog) = editor.dialog.as_mut()
             && let Some(setup) = dialog.body.settings_mut().map(|s| &mut s.appearance)
         {
             dialog.error = None;
@@ -349,7 +349,7 @@ impl Card {
                     SharedString::from(id),
                     format!("{name}, {label}"),
                     cx.listener(move |editor, _, w, cx| {
-                        if let Some(dialog) = &mut editor.dialog
+                        if let Some(dialog) = editor.dialog.as_mut()
                             && let Some(setup) =
                                 dialog.body.settings_mut().map(|s| &mut s.appearance)
                         {

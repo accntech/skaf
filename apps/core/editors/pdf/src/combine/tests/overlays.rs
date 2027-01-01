@@ -1,3 +1,4 @@
+use super::super::{CombinePhase, OverlayState};
 use super::*;
 
 fn empty_workspace(cx: &mut TestAppContext) -> (gpui::Entity<Editor>, VisualTestContext) {
@@ -28,7 +29,7 @@ fn sources_menu_routes_pickers_across_the_compact_boundary(cx: &mut TestAppConte
             click(&mut view, "combine-menu-open");
             view.update(|_, cx| {
                 assert!(
-                    editor.read(cx).combine.as_ref().unwrap().overlay == Some(Overlay::Sources)
+                    editor.read(cx).combine.as_ref().unwrap().overlay() == Some(Overlay::Sources)
                 );
             });
             click(&mut view, button);
@@ -43,7 +44,7 @@ fn sources_menu_routes_pickers_across_the_compact_boundary(cx: &mut TestAppConte
             view.run_until_parked();
             view.update(|_, cx| {
                 let ws = editor.read(cx).combine.as_ref().unwrap();
-                assert!(ws.overlay.is_none() && !ws.choosing);
+                assert!(ws.overlay().is_none() && !ws.choosing());
                 assert!(ws.items.is_empty() && ws.sources.is_empty() && ws.error.is_none());
             });
         }
@@ -82,7 +83,7 @@ fn open_files_filters_sources_and_adds_only_selected_tabs(cx: &mut TestAppContex
     click(&mut view, "combine-open-confirm");
     view.update(|_, cx| {
         let ws = editor.read(cx).combine.as_ref().unwrap();
-        assert!(ws.overlay == Some(Overlay::OpenFiles) && ws.open_selection.is_empty());
+        assert!(ws.overlay() == Some(Overlay::OpenFiles) && ws.open_selection.is_empty());
     });
     click(&mut view, "combine-open-doc-2");
     click(&mut view, "combine-open-cancel");
@@ -232,7 +233,7 @@ fn options_save_on_done_escape_and_backdrop_and_feed_the_next_merge(cx: &mut Tes
         view.update(|_, cx| {
             let e = editor.read(cx);
             let ws = e.combine.as_ref().unwrap();
-            assert!(ws.overlay.is_none() && ws.error.is_none());
+            assert!(ws.overlay().is_none() && ws.error.is_none());
             assert_eq!(flags(e.prefs.combine), expected);
             let plan = ws.merge_plan().unwrap();
             assert_eq!(flags(plan.options), expected);
@@ -279,7 +280,7 @@ fn overlays_trap_focus_restore_the_opener_and_obey_merge_lock(cx: &mut TestAppCo
         view.simulate_keystrokes(key);
         view.update(|w, cx| {
             let ws = editor.read(cx).combine.as_ref().unwrap();
-            assert!(ws.overlay == Some(Overlay::OpenFiles));
+            assert!(ws.overlay() == Some(Overlay::OpenFiles));
             assert!(ws.overlay_focus.contains_focused(w, cx));
             let focus = w.focused(cx).unwrap();
             if !visited.contains(&focus) {
@@ -303,22 +304,35 @@ fn overlays_trap_focus_restore_the_opener_and_obey_merge_lock(cx: &mut TestAppCo
     view.update(|_, cx| {
         editor.update(cx, |e, _| {
             let ws = e.combine.as_mut().unwrap();
-            assert!(ws.overlay == Some(Overlay::Options));
-            ws.overlay_return_focus = None;
+            assert!(ws.overlay() == Some(Overlay::Options));
+            let OverlayState::Open { return_focus, .. } = &mut ws.overlay_state else {
+                panic!("expected open options overlay");
+            };
+            *return_focus = None;
         })
     });
     view.simulate_click(point(px(8.), px(300.)), Modifiers::default());
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
             let ws = e.combine.as_mut().unwrap();
-            assert!(ws.focus.is_focused(w) && ws.overlay.is_none());
-            ws.merging = true;
+            assert!(ws.focus.is_focused(w) && ws.overlay().is_none());
+            ws.phase = CombinePhase::Combining;
             e.show_combine_overlay(Overlay::Options, w, cx);
             cx.notify();
         })
     });
     click(&mut view, "combine-options-0");
-    view.update(|_, cx| assert!(editor.read(cx).combine.as_ref().unwrap().overlay.is_none()));
+    view.update(|_, cx| {
+        assert!(
+            editor
+                .read(cx)
+                .combine
+                .as_ref()
+                .unwrap()
+                .overlay()
+                .is_none()
+        )
+    });
 }
 
 #[gpui::test]
@@ -351,7 +365,7 @@ fn a_late_file_picker_cannot_add_sources_to_a_reopened_workspace(cx: &mut TestAp
     let current = view.update(|w, cx| {
         editor.update(cx, |e, cx| {
             let previous = e.combine.as_ref().unwrap();
-            assert!(previous.choosing);
+            assert!(previous.choosing());
             let id = previous.id;
             e.close_combine(cx);
             e.open_combine(w, cx);
@@ -367,7 +381,7 @@ fn a_late_file_picker_cannot_add_sources_to_a_reopened_workspace(cx: &mut TestAp
         let ws = editor.read(cx).combine.as_ref().unwrap();
         assert_eq!(ws.id, current);
         assert!(ws.sources.is_empty() && ws.items.is_empty());
-        assert!(!ws.choosing && ws.error.is_none());
+        assert!(!ws.choosing() && ws.error.is_none());
     });
     assert!(view.debug_bounds("combine-empty-add").is_some());
 }

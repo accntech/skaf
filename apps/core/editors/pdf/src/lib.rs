@@ -62,7 +62,7 @@ use skaf_pdf_engine::render::PageText;
 use skaf_pdf_engine::{DocId, Document, Edit, Session};
 use std::{
     cell::Cell,
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     ops::Range,
     path::PathBuf,
     rc::Rc,
@@ -91,41 +91,407 @@ enum Tool {
     EditImage,
 }
 
-struct Gesture {
+enum Gesture {
+    Text { start: [f32; 2], kind: TextGesture },
+    Drawing(DrawingGesture),
+    Pan { last: Point<Pixels> },
+    Press,
+}
+
+#[derive(Clone, Copy)]
+enum TextGesture {
+    Select,
+    Highlight,
+    Underline,
+}
+
+impl TextGesture {
+    fn tool(self) -> Tool {
+        match self {
+            Self::Select => Tool::Select,
+            Self::Highlight => Tool::Highlight,
+            Self::Underline => Tool::Underline,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum DrawingKind {
+    Ink,
+    Rectangle,
+    Signature,
+}
+
+impl DrawingKind {
+    fn tool(self) -> Tool {
+        match self {
+            Self::Ink => Tool::Pen,
+            Self::Rectangle => Tool::Box,
+            Self::Signature => Tool::Sign,
+        }
+    }
+}
+
+struct DrawingGesture {
+    kind: DrawingKind,
     start: [f32; 2],
-    last: Point<Pixels>,
     points: Vec<[f32; 2]>,
 }
 
+impl Gesture {
+    fn begin(tool: Tool, start: [f32; 2], pointer: Point<Pixels>) -> Self {
+        let text = |kind| Self::Text { start, kind };
+        let drawing = |kind| {
+            Self::Drawing(DrawingGesture {
+                kind,
+                start,
+                points: vec![start],
+            })
+        };
+        match tool {
+            Tool::Select => text(TextGesture::Select),
+            Tool::Highlight => text(TextGesture::Highlight),
+            Tool::Underline => text(TextGesture::Underline),
+            Tool::Pen => drawing(DrawingKind::Ink),
+            Tool::Box => drawing(DrawingKind::Rectangle),
+            Tool::Sign => drawing(DrawingKind::Signature),
+            Tool::Pan => Self::Pan { last: pointer },
+            _ => Self::Press,
+        }
+    }
+
+    fn drawing(&self) -> Option<&DrawingGesture> {
+        match self {
+            Self::Drawing(drawing) => Some(drawing),
+            Self::Text { .. } | Self::Pan { .. } | Self::Press => None,
+        }
+    }
+}
+
 struct SearchState {
-    no_text: bool,
     search: Entity<InputState>,
     search_scroll: ScrollHandle,
     query: String,
     search_version: Arc<AtomicU64>,
-    searching: bool,
     fuzzy_search: bool,
-    results: Vec<(usize, Range<usize>, ui::FindExcerpt)>,
-    result: usize,
+    phase: SearchPhase,
+}
+
+type SearchHit = (usize, Range<usize>, ui::FindExcerpt);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SearchRequest {
+    document: DocId,
+    generation: u64,
+}
+
+enum SearchPhase {
+    Idle,
+    Searching(SearchRequest),
+    NoText,
+    NoMatches,
+    Matches {
+        hits: Vec<SearchHit>,
+        selected: usize,
+    },
+}
+
+impl SearchPhase {
+    fn finished(hits: Vec<SearchHit>, no_text: bool) -> Self {
+        if !hits.is_empty() {
+            Self::Matches { hits, selected: 0 }
+        } else if no_text {
+            Self::NoText
+        } else {
+            Self::NoMatches
+        }
+    }
+}
+
+#[cfg(test)]
+mod search_phase_tests {
+    use super::{SearchHit, SearchPhase};
+
+    #[test]
+    fn no_searchable_text_and_no_matches_have_distinct_outcomes() {
+        assert!(matches!(SearchPhase::finished(Vec::new(), true), SearchPhase::NoText));
+        assert!(matches!(SearchPhase::finished(Vec::new(), false), SearchPhase::NoMatches));
+
+        let hit: SearchHit = (2, 0..3, crate::ui::FindExcerpt::new("oak", 0..3));
+        assert!(matches!(
+            SearchPhase::finished(vec![hit], false),
+            SearchPhase::Matches { hits, selected: 0 } if hits.len() == 1
+        ));
+    }
+}
+
+impl SearchState {
+    fn reset(&mut self) {
+        self.search_version.fetch_add(1, Ordering::Relaxed);
+        self.query.clear();
+        self.phase = SearchPhase::Idle;
+        self.search_scroll.set_offset(Point::default());
+    }
+
+    fn start(&mut self, document: DocId) -> SearchRequest {
+        let request = SearchRequest {
+            document,
+            generation: self.search_version.load(Ordering::Relaxed),
+        };
+        self.phase = SearchPhase::Searching(request);
+        request
+    }
+
+    fn complete(&mut self, request: SearchRequest, hits: Vec<SearchHit>, no_text: bool) -> bool {
+        if !matches!(self.phase, SearchPhase::Searching(active) if active == request) {
+            return false;
+        }
+        self.set_results(hits, no_text);
+        true
+    }
+
+    fn set_results(&mut self, hits: Vec<SearchHit>, no_text: bool) {
+        self.phase = SearchPhase::finished(hits, no_text);
+    }
+
+    fn searching(&self) -> bool {
+        matches!(self.phase, SearchPhase::Searching(_))
+    }
+
+    fn no_text(&self) -> bool {
+        matches!(self.phase, SearchPhase::NoText)
+    }
+
+    fn results(&self) -> &[SearchHit] {
+        match &self.phase {
+            SearchPhase::Matches { hits, .. } => hits,
+            _ => &[],
+        }
+    }
+
+    fn result(&self) -> Option<usize> {
+        match self.phase {
+            SearchPhase::Matches { selected, .. } => Some(selected),
+            _ => None,
+        }
+    }
+
+    fn select(&mut self, index: usize, page: usize) {
+        if let SearchPhase::Matches { hits, selected } = &mut self.phase
+            && hits.get(index).is_some_and(|hit| hit.0 == page)
+        {
+            *selected = index;
+        }
+    }
+
+    fn step(&mut self, back: bool) -> Option<usize> {
+        let SearchPhase::Matches { hits, selected } = &mut self.phase else {
+            return None;
+        };
+        let len = hits.len();
+        *selected = (*selected + if back { len - 1 } else { 1 }) % len;
+        self.search_scroll.scroll_to_item(*selected);
+        Some(hits[*selected].0)
+    }
 }
 
 struct Notices {
     last_output: Option<PathBuf>,
-    notice_action: Option<Command>,
-    toast: Option<(u64, String)>,
+    visible: Option<Toast>,
     ticket: u64,
 }
 
+struct Toast {
+    message: (u64, String),
+    action: Option<Command>,
+}
+
+impl Notices {
+    fn toast(&self) -> Option<&(u64, String)> {
+        self.visible.as_ref().map(|toast| &toast.message)
+    }
+
+    fn notice_action(&self) -> Option<&Command> {
+        self.visible.as_ref().and_then(|toast| toast.action.as_ref())
+    }
+
+    fn set_action(&mut self, action: Command) {
+        if let Some(toast) = &mut self.visible {
+            toast.action = Some(action);
+        }
+    }
+}
+
+enum RecentAvailability {
+    Idle(BTreeSet<PathBuf>),
+    Checking {
+        missing: BTreeSet<PathBuf>,
+        request: Rc<()>,
+        _task: Task<()>,
+    },
+}
+
+impl Default for RecentAvailability {
+    fn default() -> Self {
+        Self::Idle(BTreeSet::new())
+    }
+}
+
+impl RecentAvailability {
+    fn missing(&self) -> &BTreeSet<PathBuf> {
+        match self {
+            Self::Idle(missing) | Self::Checking { missing, .. } => missing,
+        }
+    }
+
+    fn missing_mut(&mut self) -> &mut BTreeSet<PathBuf> {
+        match self {
+            Self::Idle(missing) | Self::Checking { missing, .. } => missing,
+        }
+    }
+
+    fn start(&mut self, request: Rc<()>, task: Task<()>) {
+        *self = Self::Checking {
+            missing: std::mem::take(self.missing_mut()),
+            request,
+            _task: task,
+        };
+    }
+
+    fn finish(&mut self, expected: &Rc<()>, missing: BTreeSet<PathBuf>) -> bool {
+        let Self::Checking { request, missing: previous, .. } = self else {
+            return false;
+        };
+        if !Rc::ptr_eq(request, expected) {
+            return false;
+        }
+        let changed = previous != &missing;
+        *self = Self::Idle(missing);
+        changed
+    }
+}
+
 struct OpenFiles {
-    missing_recents: BTreeSet<PathBuf>,
-    recent_check: Option<Task<()>>,
-    queued: Vec<PathBuf>,
-    opening: bool,
+    recents: RecentAvailability,
+    queued: VecDeque<PathBuf>,
+    phase: OpenPhase,
+}
+
+enum OpenPhase {
+    Idle,
+    Reading {
+        requested: PathBuf,
+        path: PathBuf,
+    },
+    Unlocking {
+        path: PathBuf,
+        field: Entity<InputState>,
+    },
+}
+
+impl OpenFiles {
+    fn is_opening(&self) -> bool {
+        !matches!(self.phase, OpenPhase::Idle)
+    }
+
+    fn finish_reading(&mut self) -> Option<(PathBuf, PathBuf)> {
+        if !matches!(self.phase, OpenPhase::Reading { .. }) {
+            return None;
+        }
+        match std::mem::replace(&mut self.phase, OpenPhase::Idle) {
+            OpenPhase::Reading { requested, path } => Some((requested, path)),
+            _ => unreachable!("checked the reading phase above"),
+        }
+    }
+
+    fn finish_unlocking(&mut self) -> Option<(PathBuf, Entity<InputState>)> {
+        if !matches!(self.phase, OpenPhase::Unlocking { .. }) {
+            return None;
+        }
+        match std::mem::replace(&mut self.phase, OpenPhase::Idle) {
+            OpenPhase::Unlocking { path, field } => Some((path, field)),
+            _ => unreachable!("checked the unlocking phase above"),
+        }
+    }
 }
 
 struct PdfDocuments {
     session: Session,
     tabs: Tabs<DocId>,
+}
+
+#[derive(Clone, Copy)]
+enum CompactDrawers {
+    Closed,
+    Navigation,
+    Inspector,
+    Both,
+}
+
+impl CompactDrawers {
+    fn navigation(self) -> bool {
+        matches!(self, Self::Navigation | Self::Both)
+    }
+
+    fn inspector(self) -> bool {
+        matches!(self, Self::Inspector | Self::Both)
+    }
+
+    fn open(self) -> bool {
+        !matches!(self, Self::Closed)
+    }
+
+    fn from_visibility(navigation: bool, inspector: bool) -> Self {
+        match (navigation, inspector) {
+            (false, false) => Self::Closed,
+            (true, false) => Self::Navigation,
+            (false, true) => Self::Inspector,
+            (true, true) => Self::Both,
+        }
+    }
+
+    fn set_navigation(&mut self, show: bool, exclusive: bool) {
+        *self = Self::from_visibility(show, !exclusive && self.inspector());
+    }
+
+    fn set_inspector(&mut self, show: bool, exclusive: bool) {
+        *self = Self::from_visibility(!exclusive && self.navigation(), show);
+    }
+}
+
+struct RecognitionTarget {
+    document: DocId,
+    guard: skaf_pdf_engine::ocr::OcrGuard,
+}
+
+enum PageRecognition {
+    Idle,
+    Recognizing {
+        target: Rc<RecognitionTarget>,
+        _task: Task<()>,
+    },
+}
+
+impl PageRecognition {
+    fn is_idle(&self) -> bool {
+        matches!(self, Self::Idle)
+    }
+
+    fn finish(&mut self, expected: &Rc<RecognitionTarget>) -> bool {
+        if matches!(self, Self::Recognizing { target, .. } if Rc::ptr_eq(target, expected)) {
+            *self = Self::Idle;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+enum CanvasMode {
+    Reading,
+    Focus(canvas::FocusMode),
+    Organizing,
+    Splitting(Box<outputs::SplitSetup>),
 }
 
 struct Editor {
@@ -136,7 +502,7 @@ struct Editor {
     exit_slideshow_fullscreen: bool,
     prefs: Preferences,
     docs_dictionary_path: Option<PathBuf>,
-    reading_history_save: Option<Task<()>>,
+    reading_history_save: reading::ProfileSave,
     pub(crate) recovery: crate::settings::Recovery,
     system_reduce_motion: bool,
     colors: Colors,
@@ -145,15 +511,11 @@ struct Editor {
     panel: Option<Panel>,
     last_panel: Panel,
     metadata_input: Option<panels::MetadataInput>,
-    compact_navigation_open: bool,
-    compact_inspector_open: bool,
-    grid: bool,
-    focus_mode: Option<canvas::FocusMode>,
+    compact_drawers: CompactDrawers,
+    canvas_mode: CanvasMode,
     focus_toolbar_position: Option<Point<Pixels>>,
-    toolbar_fullscreen: bool,
-    toolbar_fullscreen_started: Option<Instant>,
-    focus_toolbar_grab: Point<Pixels>,
-    split_setup: Option<outputs::SplitSetup>,
+    toolbar_fullscreen_motion: Cell<canvas::FullscreenToolbarMotion>,
+    focus_toolbar_pickup: Option<Point<Pixels>>,
     selection: BTreeSet<usize>,
     organizer: outputs::extract::Organizer,
     tool: Tool,
@@ -173,8 +535,7 @@ struct Editor {
     bookmark_scroll: ScrollHandle,
     grid_scroll: ScrollHandle,
     tools_scroll: ScrollHandle,
-    dragging_page: Option<canvas::DragPage>,
-    grid_reorder: Option<canvas::GridReorder>,
+    page_reorder: canvas::PageReorder,
     page_bounds: Rc<Cell<Bounds<Pixels>>>,
     painted_page: Rc<Cell<Option<canvas::PaintedPage>>>,
     #[cfg(target_os = "macos")]
@@ -187,16 +548,64 @@ struct Editor {
     studio_drafts: HashMap<(DocId, usize), forms::studio::Studio>,
     inline_field: Option<forms::ActiveField>,
     comment: Option<review::CommentDraft>,
-    dialog: Option<Dialog>,
-    closing: Option<Dialog>,
+    dialog: dialogs::Modal,
     wheel: canvas::Wheel,
-    recognizing: Option<Task<()>>,
+    page_recognition: PageRecognition,
     find_ui: SearchState,
     notices: Notices,
     files: OpenFiles,
 }
 
 impl Editor {
+    fn grid(&self) -> bool {
+        matches!(
+            self.canvas_mode,
+            CanvasMode::Organizing | CanvasMode::Splitting(_)
+        )
+    }
+
+    fn close_grid(&mut self) {
+        if self.grid() {
+            self.canvas_mode = CanvasMode::Reading;
+        }
+    }
+
+    fn focus_mode(&self) -> Option<&canvas::FocusMode> {
+        match &self.canvas_mode {
+            CanvasMode::Focus(mode) => Some(mode),
+            _ => None,
+        }
+    }
+
+    fn focus_mode_mut(&mut self) -> Option<&mut canvas::FocusMode> {
+        match &mut self.canvas_mode {
+            CanvasMode::Focus(mode) => Some(mode),
+            _ => None,
+        }
+    }
+
+    fn split_setup(&self) -> Option<&outputs::SplitSetup> {
+        match &self.canvas_mode {
+            CanvasMode::Splitting(setup) => Some(setup),
+            _ => None,
+        }
+    }
+
+    fn split_setup_mut(&mut self) -> Option<&mut outputs::SplitSetup> {
+        match &mut self.canvas_mode {
+            CanvasMode::Splitting(setup) => Some(setup),
+            _ => None,
+        }
+    }
+
+    fn close_split_setup(&mut self) -> bool {
+        if self.split_setup().is_none() {
+            return false;
+        }
+        self.canvas_mode = CanvasMode::Organizing;
+        true
+    }
+
     fn new(
         paths: Vec<PathBuf>,
         mut prefs: Preferences,
@@ -263,7 +672,7 @@ impl Editor {
             ),
             prefs,
             docs_dictionary_path: Preferences::load_custom_dictionary(),
-            reading_history_save: None,
+            reading_history_save: reading::ProfileSave::Idle,
             recovery: Default::default(),
             system_reduce_motion,
             colors,
@@ -272,15 +681,13 @@ impl Editor {
             panel,
             last_panel: Panel::Tools,
             metadata_input: None,
-            compact_navigation_open: false,
-            compact_inspector_open: false,
-            grid: false,
-            focus_mode: None,
+            compact_drawers: CompactDrawers::Closed,
+            canvas_mode: CanvasMode::Reading,
             focus_toolbar_position: None,
-            toolbar_fullscreen: window.is_fullscreen(),
-            toolbar_fullscreen_started: None,
-            focus_toolbar_grab: Point::default(),
-            split_setup: None,
+            toolbar_fullscreen_motion: Cell::new(canvas::FullscreenToolbarMotion::Settled {
+                fullscreen: window.is_fullscreen(),
+            }),
+            focus_toolbar_pickup: None,
             selection: BTreeSet::new(),
             organizer: outputs::extract::Organizer::new(window, cx),
             tool: Tool::Select,
@@ -300,8 +707,7 @@ impl Editor {
             bookmark_scroll: ScrollHandle::new(),
             grid_scroll: ScrollHandle::new(),
             tools_scroll: ScrollHandle::new(),
-            dragging_page: None,
-            grid_reorder: None,
+            page_reorder: canvas::PageReorder::Idle,
             page_bounds: Rc::default(),
             painted_page: Rc::default(),
             #[cfg(target_os = "macos")]
@@ -314,32 +720,26 @@ impl Editor {
             studio_drafts: HashMap::new(),
             inline_field: None,
             comment: None,
-            dialog: None,
-            closing: None,
+            dialog: dialogs::Modal::default(),
             wheel: Default::default(),
-            recognizing: None,
+            page_recognition: PageRecognition::Idle,
             find_ui: SearchState {
-                no_text: false,
                 search,
                 search_scroll: ScrollHandle::new(),
                 query: String::new(),
                 search_version: Arc::default(),
-                searching: false,
                 fuzzy_search: false,
-                results: vec![],
-                result: 0,
+                phase: SearchPhase::Idle,
             },
             notices: Notices {
                 last_output: None,
-                notice_action: None,
-                toast: None,
+                visible: None,
                 ticket: 0,
             },
             files: OpenFiles {
-                missing_recents: BTreeSet::new(),
-                recent_check: None,
-                queued: vec![],
-                opening: false,
+                recents: RecentAvailability::default(),
+                queued: VecDeque::new(),
+                phase: OpenPhase::Idle,
             },
         };
         editor.start_recovery(cx);

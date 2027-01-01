@@ -90,9 +90,20 @@ pub(super) struct Markup {
     inspector: Option<Inspector>,
 }
 
+enum InspectorMode {
+    ToolDefaults,
+    Existing(Target),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PropertyFinish {
+    Enter,
+    Blur,
+}
+
 struct Inspector {
     tool: Tool,
-    target: Option<Target>,
+    mode: InspectorMode,
     current: Appearance,
     fields: HashMap<Property, Entity<InputState>>,
     open_colors: Option<Property>,
@@ -143,7 +154,7 @@ impl Markup {
         if let Some(tool) = self
             .inspector
             .as_ref()
-            .filter(|i| i.target.is_none())
+            .filter(|i| i.target().is_none())
             .map(|i| i.tool)
         {
             self.open(tool, w, cx);
@@ -181,10 +192,10 @@ impl Editor {
             .find(|a| a.page == page && a.index == index)
             .context("This comment is unavailable.")?;
         let frame = Frame::for_comment(doc, annotation);
-        if self.page() != page || self.grid {
+        if self.page() != page || self.grid() {
             self.goto(page, cx);
         }
-        self.grid = false;
+        self.close_grid();
         self.content.clear();
         self.markup.close();
         self.tool = Tool::Select;
@@ -239,13 +250,13 @@ impl Editor {
         self.tool = Tool::Select;
         self.selected_text = None;
         self.gesture = None;
-        self.grid = false;
+        self.close_grid();
         self.panel = Some(Panel::Comments);
         if self.page() != page {
             self.goto(page, cx);
         }
         self.markup.movement.selected = frame.map(|f| (index, f));
-        self.markup.inspect(tool, current, Some(target), w, cx);
+        self.markup.inspect(tool, current, InspectorMode::Existing(target), w, cx);
         Ok(())
     }
 
@@ -253,7 +264,7 @@ impl Editor {
         &mut self,
         property: Property,
         field: &Entity<InputState>,
-        blur: bool,
+        finish: PropertyFinish,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -266,7 +277,7 @@ impl Editor {
             .parse(&value, &mut proposed, inspector.tool)
             .is_none()
         {
-            if blur {
+            if finish == PropertyFinish::Blur {
                 let previous = property.value(&inspector.current);
                 field.update(cx, |input, cx| input.set_value(previous, w, cx));
             }
@@ -289,25 +300,15 @@ impl Editor {
         let Some(inspector) = self.markup.inspector.as_ref() else {
             return;
         };
-        let field = inspector.fields.iter().find_map(|(&property, input)| {
-            let pending = if inspector.target.is_some() {
-                input.read(cx).value().as_str() != property.value(&inspector.current)
-            } else {
-                input.read(cx).focus_handle(cx).is_focused(w)
-            };
-            pending.then(|| (property, input.clone()))
-        });
-        if let Some((property, field)) = field {
-            self.finish_markup_field(property, &field, true, w, cx);
+        if let Some((property, field)) = inspector.pending_property(w, cx) {
+            self.finish_markup_field(property, &field, PropertyFinish::Blur, w, cx);
         }
         if self
             .markup
             .size_fields()
             .is_some_and(|size| size.changed(cx))
-            && !self.finish_markup_size(w, cx)
-            && let Some(size) = self.markup.size_fields()
         {
-            size.sync(w, cx);
+            self.finish_markup_size(PropertyFinish::Blur, w, cx);
         }
     }
 
@@ -333,7 +334,7 @@ impl Editor {
             .markup
             .inspector
             .as_ref()
-            .is_some_and(|i| i.target.is_some())
+            .is_some_and(|i| i.target().is_some())
             && let Err(error) = self.apply_markup(false, w, cx)
         {
             self.restore_markup_inputs(w, cx);
@@ -349,7 +350,7 @@ impl Editor {
             .markup
             .inspector
             .as_ref()
-            .filter(|i| i.target.is_none())
+            .filter(|i| i.target().is_none())
         else {
             return;
         };
@@ -373,7 +374,7 @@ impl Editor {
             .markup
             .inspector
             .as_ref()
-            .and_then(|i| i.target.as_ref())
+            .and_then(|i| i.target())
             .map(|t| t.original.clone())
         {
             if let Some(size) = self.markup.size_fields() {
@@ -388,7 +389,7 @@ impl Editor {
             .markup
             .inspector
             .as_ref()
-            .is_some_and(|i| i.target.is_some())
+            .is_some_and(|i| i.target().is_some())
             || !self.markup.input_focused(w, cx)
         {
             return false;
@@ -404,7 +405,7 @@ impl Editor {
             .inspector
             .as_ref()
             .context("Select a mark first.")?;
-        let target = inspector.target.as_ref().context("Select a mark first.")?;
+        let target = inspector.target().context("Select a mark first.")?;
         let doc = self.doc().context("Open a PDF first.")?;
         ensure!(
             doc.id == target.doc && doc.edit_generation() == target.generation,
@@ -481,7 +482,7 @@ impl Editor {
             .markup
             .inspector
             .as_mut()
-            .and_then(|i| i.target.as_mut())
+            .and_then(|i| i.target_mut())
         else {
             return;
         };

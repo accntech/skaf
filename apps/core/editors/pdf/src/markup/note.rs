@@ -110,7 +110,7 @@ impl Inspector {
     }
 
     pub(super) fn note_controls(&self, c: Colors, cx: &Context<Editor>) -> Div {
-        let size = self.target.as_ref().and_then(|t| t.size.as_ref());
+        let size = self.target().and_then(|t| t.size.as_ref());
         let supported = ICONS.iter().any(|(kind, _)| *kind == self.current.icon);
         let caption = |text: &'static str| {
             div()

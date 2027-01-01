@@ -225,10 +225,9 @@ impl Editor {
             && !self.studio_property_input_focused(window, cx)
             && !self.markup.input_focused(window, cx)
             && !self
-                .split_setup
-                .as_ref()
+                .split_setup()
                 .is_some_and(|setup| setup.input_focused(window, cx))
-            && !(self.grid && self.organizer.range_focused(window, cx));
+            && !(self.grid() && self.organizer.range_focused(window, cx));
 
         // macOS validates each command by checking for an action listener on the focus path.
         macro_rules! command {
@@ -335,7 +334,7 @@ impl Editor {
                 FitWidth => Command::Width,
                 GoToPage => Command::GoToPage,
             );
-            root.when(!self.grid, |root| {
+            root.when(!self.grid(), |root| {
                 bind!(
                     root,
                     ToggleCanvasGrid => Command::Alignment(alignment::Change::ShowGrid),
@@ -343,7 +342,7 @@ impl Editor {
                     TogglePageSnap => Command::Alignment(alignment::Change::SnapPage),
                 )
             })
-            .when(!self.find_ui.results.is_empty(), |root| {
+            .when(!self.find_ui.results().is_empty(), |root| {
                 bind!(root, FindNext => Command::Match(false), FindPrevious => Command::Match(true))
             })
             .when(self.page() > 0, |root| {
@@ -383,7 +382,7 @@ impl Editor {
             })
             .when(can_edit_pdf, |root| {
                 let root = root.when(doc.allows_modification(), |root| {
-                    root.when(self.recognizing.is_none(), |root| bind!(root, RecognizePage => Command::RecognizePage))
+                    root.when(self.page_recognition.is_idle(), |root| bind!(root, RecognizePage => Command::RecognizePage))
                         .when(doc.allows_annotation(), |root| bind!(root, SignPdfCopy => Command::ChooseSigningIdentity))
                         .when(!doc.is_signed(), |root| {
                             root.when(doc.redaction_marks() > 0 && doc.info.attachments.is_empty(), |root| bind!(root, CreateRedactedCopy => Command::CreateRedactedCopy))
@@ -392,7 +391,7 @@ impl Editor {
                 });
                 root.when(doc.can_undo().is_some(), |root| bind!(root, Undo => Command::Undo))
                     .when(doc.can_redo().is_some(), |root| bind!(root, Redo => Command::Redo))
-                    .when(self.grid || self.preview.text(self.page()).is_some_and(|text| !text.glyphs.is_empty()), |root| {
+                    .when(self.grid() || self.preview.text(self.page()).is_some_and(|text| !text.glyphs.is_empty()), |root| {
                         bind!(root, SelectAll => Command::SelectAll)
                     })
             })
@@ -456,7 +455,7 @@ mod tests {
         draw(&mut view);
         view.update(|w, cx| {
             let editor = editor.read(cx);
-            assert!(!editor.grid);
+            assert!(!editor.grid());
             assert!(editor.page_input.focus_handle(cx).is_focused(w));
         });
         view.simulate_keystrokes("3 enter");

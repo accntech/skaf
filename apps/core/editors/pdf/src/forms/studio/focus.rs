@@ -19,8 +19,7 @@ fn short_review(
     view.simulate_resize(size(px(640.), px(320.)));
     view.update(|_, cx| {
         editor.update(cx, |e, cx| {
-            e.studio.generation = Some(e.doc().unwrap().edit_generation());
-            e.studio.suggestions = (0..8)
+            e.stage_test_review().edits = (0..8)
                 .map(|i| Edit::AddField {
                     page: 0,
                     rect: [30., 100. + i as f64 * 20., 46., 116. + i as f64 * 20.],
@@ -50,7 +49,7 @@ fn tab_reveals_review_controls_in_a_short_inspector(cx: &mut TestAppContext) {
     view.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
     view.simulate_mouse_up(start, MouseButton::Left, Modifiers::default());
     view.update(|_, cx| {
-        assert!(editor.read(cx).studio.excluded.contains("Candidate 1"));
+        assert!(editor.read(cx).studio.review.excluded("Candidate 1"));
     });
     let first_focus = view.update(|w, cx| w.focused(cx).unwrap());
 
@@ -63,7 +62,7 @@ fn tab_reveals_review_controls_in_a_short_inspector(cx: &mut TestAppContext) {
     assert!(checkbox_center + px(16.) <= scroll.bounds().bottom());
     view.simulate_keystrokes("space");
     view.update(|_, cx| {
-        assert!(editor.read(cx).studio.excluded.contains("Candidate 6"));
+        assert!(editor.read(cx).studio.review.excluded("Candidate 6"));
     });
 
     for _ in 0..15 {

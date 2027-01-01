@@ -7,7 +7,7 @@ impl Markup {
         page: usize,
     ) -> Option<(usize, [f64; 4], Corners)> {
         let i = self.inspector.as_ref()?;
-        let t = i.target.as_ref()?;
+        let t = i.target()?;
         let (index, frame) = self.movement.selected?;
         let rect = frame.rectangle?;
         if index != t.index
@@ -38,31 +38,34 @@ impl Markup {
     }
 
     pub(crate) fn moving(&self) -> bool {
-        self.movement.drag.is_some()
+        self.movement.overlay.drag().is_some()
     }
 
     pub(crate) fn moving_bounds(&self) -> Option<Rect> {
-        let drag = self.movement.drag.as_ref()?;
-        let moving = matches!(drag.resize, None | Some((_, BoxControl::Move)));
-        (moving && drag.moved).then_some(drag.bounds)
+        let drag = self.movement.overlay.drag()?;
+        let moving = matches!(
+            drag.operation.adjustment(),
+            None | Some((_, BoxControl::Move))
+        );
+        (moving && drag.moved()).then_some(drag.bounds)
     }
 
     pub(crate) fn move_cursor(&self) -> CursorStyle {
-        if let Some(d) = &self.movement.drag {
-            match d.resize {
+        if let Some(d) = self.movement.overlay.drag() {
+            match d.operation.adjustment() {
                 Some((frame, grip @ BoxControl::Resize(_))) => {
                     grip.cursor(frame.symbol.map_or(0., |s| s.angle))
                 }
                 _ => CursorStyle::ClosedHand,
             }
-        } else if let Some(grip) = self.movement.grip {
+        } else if let Some(grip) = self.movement.hover.handle() {
             grip.cursor(
                 self.movement
                     .selected
                     .and_then(|(_, f)| f.symbol)
                     .map_or(0., |s| s.angle),
             )
-        } else if self.movement.hover {
+        } else if self.movement.hover == MoveHover::Mark {
             CursorStyle::OpenHand
         } else {
             CursorStyle::Arrow
@@ -74,7 +77,7 @@ impl Editor {
     pub(super) fn grip_at(&self, at: [f64; 2]) -> Option<(usize, Frame, BoxControl)> {
         let (index, frame) = self.markup.selection_frame(self.doc()?, self.page())?;
         if self.tool != Tool::Select
-            || self.grid
+            || self.grid()
             || self.dialog.is_some()
             || self.inline_field.is_some()
         {
@@ -85,7 +88,7 @@ impl Editor {
 
     pub(super) fn mark_at(&self, at: [f64; 2], depth: usize) -> Option<Hit> {
         if !matches!(self.tool, Tool::Select | Tool::Move)
-            || self.grid
+            || self.grid()
             || self.dialog.is_some()
             || self.inline_field.is_some()
         {

@@ -20,23 +20,43 @@ impl Preview {
     }
 }
 
-pub(super) fn update(
-    slot: &mut Option<Preview>,
-    text: &str,
-    cx: &mut Context<Editor>,
-) -> Option<String> {
-    if let Some(old) = slot.take() {
-        cx.defer(move |cx| cx.drop_image(old.image, None));
+#[derive(Default)]
+pub(super) enum PreviewState {
+    #[default]
+    Empty,
+    Ready(Preview),
+    Invalid(String),
+}
+
+impl PreviewState {
+    pub(super) fn from_existing(text: &str) -> Self {
+        Preview::new(text).map_or(Self::Empty, Self::Ready)
     }
-    if text.is_empty() {
-        return None;
-    }
-    match Preview::new(text) {
-        Ok(qr) => {
-            *slot = Some(qr);
-            None
+
+    pub(super) fn preview(&self) -> Option<&Preview> {
+        match self {
+            Self::Ready(preview) => Some(preview),
+            _ => None,
         }
-        Err(error) => Some(error.to_string()),
+    }
+
+    pub(super) fn error(&self) -> Option<&String> {
+        match self {
+            Self::Invalid(error) => Some(error),
+            _ => None,
+        }
+    }
+
+    pub(super) fn update(&mut self, text: &str, cx: &mut Context<Editor>) {
+        if let Self::Ready(old) = std::mem::take(self) {
+            cx.defer(move |cx| cx.drop_image(old.image, None));
+        }
+        if !text.is_empty() {
+            *self = match Preview::new(text) {
+                Ok(preview) => Self::Ready(preview),
+                Err(error) => Self::Invalid(error.to_string()),
+            };
+        }
     }
 }
 

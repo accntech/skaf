@@ -28,17 +28,68 @@ pub(super) struct Inspector {
     search: Entity<InputState>,
     hex: Entity<InputState>,
     size: Entity<InputState>,
-    picker_open: bool,
+    open_panel: InspectorPanel,
     picker_width: std::rc::Rc<std::cell::Cell<Pixels>>,
-    colors_open: bool,
-    page_fonts: Option<Vec<(String, String)>>,
-    scanning_page: bool,
-    loading_face: bool,
+    page_catalog: PageCatalog,
+    face_load: FaceLoad,
     hex_error: bool,
     size_error: bool,
-    font_error: Option<String>,
     pending: VecDeque<(FormatChange, Range<usize>, bool)>,
     _selection: Subscription,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InspectorPanel {
+    Closed,
+    FontPicker,
+    Colors,
+}
+
+type PageFonts = Vec<(String, String)>;
+
+enum PageCatalog {
+    Unrequested,
+    Scanning(PageFonts),
+    Ready(PageFonts),
+}
+
+impl PageCatalog {
+    fn fonts(&self) -> &[(String, String)] {
+        match self {
+            Self::Unrequested => &[],
+            Self::Scanning(fonts) | Self::Ready(fonts) => fonts,
+        }
+    }
+
+    fn scanning(&self) -> bool {
+        matches!(self, Self::Scanning(_))
+    }
+
+    fn add_resource(&mut self, resource: (String, String)) {
+        match self {
+            Self::Unrequested => *self = Self::Ready(vec![resource]),
+            Self::Scanning(fonts) | Self::Ready(fonts) => fonts.push(resource),
+        }
+    }
+}
+
+enum FaceLoad {
+    Idle,
+    Loading { draft: gpui::EntityId },
+    Failed(String),
+}
+
+impl FaceLoad {
+    fn loading(&self) -> bool {
+        matches!(self, Self::Loading { .. })
+    }
+
+    fn error(&self) -> Option<&String> {
+        match self {
+            Self::Failed(error) => Some(error),
+            _ => None,
+        }
+    }
 }
 
 pub(super) fn inspector(
@@ -77,15 +128,12 @@ pub(super) fn inspector(
         search,
         hex,
         size,
-        picker_open: false,
+        open_panel: InspectorPanel::Closed,
         picker_width: Default::default(),
-        colors_open: false,
-        page_fonts: None,
-        scanning_page: false,
-        loading_face: false,
+        page_catalog: PageCatalog::Unrequested,
+        face_load: FaceLoad::Idle,
         hex_error: false,
         size_error: false,
-        font_error: None,
         pending: VecDeque::new(),
         _selection: selection,
     }

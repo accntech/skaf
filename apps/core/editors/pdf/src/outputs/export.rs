@@ -149,7 +149,7 @@ impl ExportOptions {
 
 impl Editor {
     pub(crate) fn image_export_summary(&self, form: &OutputForm) -> Option<SharedString> {
-        if form.kind != OutputKind::Images {
+        if form.kind() != OutputKind::Images {
             return None;
         }
         let doc = self.workspace.primary.session.get(form.document?.0)?;
@@ -159,16 +159,16 @@ impl Editor {
     }
 
     fn change_export(&mut self, choice: Choice, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(dialog) = &mut self.dialog else {
+        let Some(dialog) = self.dialog.as_mut() else {
             return;
         };
         let Form::Output(form) = &mut dialog.form else {
             return;
         };
-        let Some(export) = &mut form.export else {
+        let (OutputRoute::Images(export) | OutputRoute::Text(export)) = &mut form.route else {
             return;
         };
-        if form.state.borrow().busy || form.state.borrow().choosing_folder {
+        if !form.state.borrow().ready() {
             return;
         }
         let mut focus = None;
@@ -246,7 +246,7 @@ impl Editor {
         viewport: Size<Pixels>,
         cx: &Context<Self>,
     ) -> Option<(impl IntoElement + use<>, SharedString, bool)> {
-        let export = form.export.as_ref()?;
+        let export = form.export()?;
         let state = form.state.borrow();
         let mut fields = col()
             .id("export-fields")
@@ -259,7 +259,7 @@ impl Editor {
             .mb(px(-::ui::FIELD_GUTTER))
             .px(px(::ui::FIELD_GUTTER))
             .mx(px(-::ui::FIELD_GUTTER));
-        if state.busy {
+        if state.busy() {
             return Some((
                 col().min_h_0().child(::ui::smooth_scroll_with(
                     fields.child(LiveRegion::new("export-status", "Saving files…")),
@@ -272,7 +272,7 @@ impl Editor {
         let (settings, inline_error) = self.export_settings(fields, form, export, compact, cx);
         fields = settings;
         let plan = form.plan(cx, false);
-        let enabled = plan.is_ok() && !state.choosing_folder;
+        let enabled = plan.is_ok() && !state.choosing_destination();
         let count = export.image_count(form.page_count, cx).unwrap_or(0);
         let action = export.action(count, state.folder.is_some());
         let layout = ExportLayout {
@@ -282,7 +282,7 @@ impl Editor {
         };
         let preview = self.export_preview(form, export, plan, inline_error, layout, cx);
         if let Some(folder) = &state.folder
-            && (form.kind != OutputKind::Images || layout.batch)
+            && (form.kind() != OutputKind::Images || layout.batch)
         {
             fields = fields.child(self.output_destination(form, Some(folder), cx));
         }

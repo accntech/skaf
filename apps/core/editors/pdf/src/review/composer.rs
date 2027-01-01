@@ -8,7 +8,7 @@ use skaf_pdf_engine::{NOTE_SIZE, render::quad_contains};
 struct QrDraft {
     index: Option<usize>,
     angle: f64,
-    preview: Option<qr_code::Preview>,
+    preview: qr_code::PreviewState,
     drag: Option<content::Drag>,
 }
 
@@ -28,6 +28,15 @@ pub(crate) struct CommentDraft {
     pending: Pending,
     pub(super) input: Entity<TextareaState>,
     error: Option<String>,
+}
+
+impl CommentDraft {
+    fn displayed_error(&self) -> Option<&String> {
+        self.error.as_ref().or_else(|| match &self.pending {
+            Pending::QrCode(qr) => qr.preview.error(),
+            _ => None,
+        })
+    }
 }
 
 impl Editor {
@@ -186,11 +195,10 @@ impl Editor {
             if matches!(event, InputEvent::Change)
                 && let Some(draft) = &mut editor.comment
             {
-                draft.error = if let Pending::QrCode(qr) = &mut draft.pending {
-                    qr_code::update(&mut qr.preview, &input.read(cx).value(), cx)
-                } else {
-                    None
-                };
+                draft.error = None;
+                if let Pending::QrCode(qr) = &mut draft.pending {
+                    qr.preview.update(&input.read(cx).value(), cx);
+                }
                 cx.notify();
             }
         })
@@ -294,10 +302,10 @@ impl Editor {
         );
         match &draft.pending {
             Pending::QrCode(qr) => {
-                let preview = qr.preview.as_ref().with_context(|| {
+                let preview = qr.preview.preview().with_context(|| {
                     draft
-                        .error
-                        .clone()
+                        .displayed_error()
+                        .cloned()
                         .unwrap_or_else(|| "Enter text or a URL.".into())
                 })?;
                 return self.stage_qr_code(qr.area(draft.anchor), qr.index, text, preview, w, cx);
@@ -353,7 +361,7 @@ impl Editor {
             Pending::Edit(_) => "Update comment",
         };
         let enabled = match &draft.pending {
-            Pending::QrCode(qr) => qr.preview.is_some(),
+            Pending::QrCode(qr) => qr.preview.preview().is_some(),
             _ => !draft.input.read(cx).value().trim().is_empty(),
         };
         let origin = paper.origin;
@@ -394,10 +402,10 @@ impl Editor {
             visible
         };
         // Grow away from the mark, reserving enough room for four wrapped lines.
-        let room = px(if draft.error.is_some() { 148. } else { 110. }).min(vertical.size.height);
+        let room = px(if draft.displayed_error().is_some() { 148. } else { 110. }).min(vertical.size.height);
         let up =
             below + room > vertical.bottom() && above - vertical.top() > vertical.bottom() - below;
-        let border = if draft.error.is_some() {
+        let border = if draft.displayed_error().is_some() {
             c.danger
         } else {
             c.ring
@@ -490,7 +498,7 @@ impl Editor {
                                 .child(icon("arrow-up", 16.)),
                         ),
                 )
-                .when_some(draft.error.clone(), |s, error| {
+                .when_some(draft.displayed_error().cloned(), |s, error| {
                     s.child(::ui::smooth_scroll(
                         div()
                             .id("comment-error")

@@ -10,20 +10,17 @@ impl Editor {
             return;
         };
         self.content.ticket.fetch_add(1, Ordering::Relaxed);
-        d.edit = None;
-        d.after = None;
-        d.prepared = None;
-        d.apply_when_ready = None;
-        d.moved.clear();
+        d.preview.check();
+        self.content.continuation.cancel_text_action();
         if !d.changed(cx) {
-            if self.content.pending_command.is_some() {
+            if self.content.continuation.command().is_some() {
                 cx.defer_in(w, |editor, w, cx| {
-                    if let Some(pending) = editor.content.pending_command.take() {
+                    if let Some(pending) = editor.content.continuation.take_command() {
                         pending.resume(editor, w, cx);
                     }
                 });
             }
-            d.format_pending = false;
+            d.format = FormatIntent::KeepDraft;
             if d.format_history
                 .as_ref()
                 .is_some_and(|h| !h.undo.is_empty() || !h.redo.is_empty())
@@ -32,16 +29,11 @@ impl Editor {
                 cx.notify();
                 return;
             }
-            d.preview = DraftPreview::default();
-            d.painted_reflowed = false;
             if d.index.is_some() {
                 d.area = d.original;
             }
-            d.painted_area = d.area;
-            d.painted_text = d.index.map(|_| PaintedText {
-                value: d.source.editor_text.clone(),
-                area: d.area,
-            });
+            d.preview =
+                DraftPreview::original(d.area, d.index.map(|_| d.source.editor_text.clone()));
             d.glyphs = self
                 .preview
                 .text(page)
@@ -60,11 +52,9 @@ impl Editor {
         if let Some(width) = d.style.width {
             d.area = d.area.with_size([width / unit(&info), d.area.size[1]]);
         }
-        d.show_validation |= self.content.pending_command.is_some();
-        d.preview.checking = true;
-        d.preview.error = None;
+        d.show_validation |= self.content.continuation.command().is_some();
         // Keep only the newest draft while the worker finishes its current render.
-        if d.rendering.is_none() {
+        if d.render.ticket().is_none() {
             self.render_paragraph(info, w, cx);
         }
         cx.notify();
@@ -77,15 +67,14 @@ impl Editor {
         let Some(Draft::Text(d)) = self.content.draft.as_mut() else {
             return;
         };
-        d.rendering = Some(ticket);
+        d.render = ParagraphWork::Rendering { ticket };
         let rendered_area = d.area;
         let request = plan::Paragraph {
             page,
             block: d.index,
             area: d.area,
             original: d.original,
-            framed: d.framed,
-            saved_frame: d.saved_frame,
+            frame: d.frame,
             invisible: d.source.invisible,
             text: d.input.read(cx).value().to_string(),
             style: d.style.clone(),
@@ -123,17 +112,18 @@ impl Editor {
                 let error = p.overflow.then(|| {
                     "Text extends beyond the page. Widen the box, shorten the text or reduce the size.".to_owned()
                 });
-                let preview = DraftPreview {
+                let result = ParagraphResult {
                     bounds: p.bounds,
-                    error,
-                    ..Default::default()
+                    edit: p.edit,
+                    prepared: p.prepared,
+                    after: PageAfterEdit {
+                        blocks: p.blocks,
+                        frames: p.frames,
+                        layer: p.rendered.text,
+                    },
+                    moved: p.moved,
                 };
-                let after = PageAfterEdit {
-                    blocks: p.blocks,
-                    frames: p.frames,
-                    layer: p.rendered.text,
-                };
-                (preview, p.edit, p.prepared, after, p.moved)
+                (result, error)
             }))
         });
         cx.spawn_in(w, async move |editor, cx| {
@@ -141,13 +131,10 @@ impl Editor {
                 let _ = editor.update(cx, |editor, cx| {
                     if editor.content.ticket.load(Ordering::Relaxed) == ticket
                         && let Some(Draft::Text(d)) = editor.content.draft.as_mut()
-                        && d.rendering == Some(ticket)
+                        && d.render.ticket() == Some(ticket)
                     {
-                        d.preview.image = Some(image);
-                        d.painted_area = rendered_area;
                         // The old glyph positions no longer describe the displayed raster.
-                        d.painted_text = None;
-                        d.painted_reflowed = reflowed;
+                        d.preview.show_raster(image, rendered_area, reflowed);
                         cx.notify();
                     }
                 });
@@ -158,21 +145,21 @@ impl Editor {
                     let Some(Draft::Text(d)) = editor.content.draft.as_mut() else {
                         return;
                     };
-                    if d.rendering != Some(ticket) {
+                    if d.render.ticket() != Some(ticket) {
                         return;
                     }
-                    d.rendering = None;
+                    d.render = ParagraphWork::Idle;
                     let Some(result) =
                         result.filter(|_| editor.content.ticket.load(Ordering::Relaxed) == ticket)
                     else {
-                        if d.preview.checking {
+                        if d.preview.checking() {
                             editor.render_paragraph(info, w, cx);
                         }
                         return;
                     };
                     match result {
-                        Ok((mut preview, edit, prepared, after, moved)) => {
-                            let bounds = preview
+                        Ok((result, error)) => {
+                            let bounds = result
                                 .bounds
                                 .map(|r| user_to_view(&info, r))
                                 .unwrap_or_else(|| rendered_area.bounds());
@@ -180,27 +167,19 @@ impl Editor {
                                 d.area == rendered_area && d.transform().is_none();
                             d.remap(
                                 &rendered_text,
-                                after.layer.as_deref(),
+                                result.after.layer.as_deref(),
                                 bounds,
                                 rendered_area,
                             );
-                            if mapping_is_current {
-                                d.painted_area = d.area;
-                            }
-                            d.painted_text = mapping_is_current.then_some(PaintedText {
-                                value: rendered_text,
-                                area: d.area,
-                            });
-                            preview.image = d.preview.image.take();
-                            d.preview = preview;
-                            d.after = Some(after);
-                            d.edit = Some(edit);
-                            d.prepared = Some(prepared);
-                            d.moved = moved;
+                            d.preview
+                                .resolve_mapping(mapping_is_current.then_some(PaintedText {
+                                    value: rendered_text,
+                                    area: d.area,
+                                }));
+                            d.preview.resolve(result, error);
                         }
                         Err(e) => {
-                            d.preview.checking = false;
-                            d.preview.error = Some(e);
+                            d.preview.fail(e);
                         }
                     }
                     if d.transform() == Some(Control::Rotate) && d.area != rendered_area {
@@ -208,49 +187,55 @@ impl Editor {
                             editor.refresh_paragraph(w, cx);
                             return;
                         }
-                        d.preview.checking = true;
-                        d.preview.error = None;
+                        d.preview.check();
                         editor.render_paragraph(info, w, cx);
                         cx.notify();
                         return;
                     }
-                    let apply = d.apply_when_ready.take();
-                    let pending = editor.content.pending_command.take();
-                    if d.format_pending && d.transform().is_none() {
-                        editor.apply_text_format(false, w, cx);
-                    }
-                    if editor.run_queued_text_format(w, cx) {
-                        if let Some(Draft::Text(d)) = editor.content.draft.as_mut() {
-                            d.apply_when_ready = apply;
-                        }
-                        editor.content.pending_command = pending;
-                        return;
-                    }
-                    if let Some(pending) = pending {
-                        pending.resume(editor, w, cx);
-                        return;
-                    }
-                    match apply {
-                        Some(TextApply::Apply(allow_overlap)) => {
-                            editor.apply_draft(w, cx, allow_overlap);
-                        }
-                        Some(TextApply::ClickPage(at, ev)) => {
-                            let target = (editor.pdf_active(), editor.page(), editor.tool);
-                            editor.apply_draft(w, cx, false);
-                            if editor.content.draft.is_none()
-                                && editor.dialog.is_none()
-                                && target == (editor.pdf_active(), editor.page(), editor.tool)
-                            {
-                                editor.text_down(at, &info, &ev, w, cx);
-                                editor.text_up(w, cx);
-                            }
-                        }
-                        None => (),
-                    }
-                    cx.notify();
+                    let commit_format =
+                        d.format == FormatIntent::ApplyAfterPreview && d.transform().is_none();
+                    editor.finish_paragraph_preview(commit_format, &info, w, cx);
                 })
             });
         })
         .detach();
+    }
+    fn finish_paragraph_preview(
+        &mut self,
+        commit_format: bool,
+        info: &PageInfo,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let continuation = std::mem::take(&mut self.content.continuation);
+        if commit_format {
+            self.apply_text_format(false, w, cx);
+        }
+        if let FormatProgress::WaitingForPreview = self.run_queued_text_format(w, cx) {
+            self.content.continuation = continuation;
+            return;
+        }
+        match continuation {
+            DraftContinuation::Idle => {}
+            DraftContinuation::ResumeCommand(command) => {
+                command.resume(self, w, cx);
+                return;
+            }
+            DraftContinuation::ApplyText { allow_overlap } => {
+                self.apply_draft(w, cx, allow_overlap);
+            }
+            DraftContinuation::ApplyTextThenClick { at, event } => {
+                let target = (self.pdf_active(), self.page(), self.tool);
+                self.apply_draft(w, cx, false);
+                if self.content.draft.is_none()
+                    && self.dialog.is_none()
+                    && target == (self.pdf_active(), self.page(), self.tool)
+                {
+                    self.text_down(at, info, &event, w, cx);
+                    self.text_up(w, cx);
+                }
+            }
+        }
+        cx.notify();
     }
 }

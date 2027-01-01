@@ -6,6 +6,7 @@ use skaf_pdf_engine::{Markup, Shape, Style};
 
 mod focus;
 mod focus_toolbar_visibility;
+pub(super) use focus_toolbar_visibility::FullscreenToolbarMotion;
 mod organizer;
 mod page_controls;
 mod page_view;
@@ -23,7 +24,8 @@ pub(crate) use desktop_shell::thumbnail::paper as thumbnail_paper;
 use desktop_shell::thumbnail::{
     GRID_COL, GRID_ROW, THUMB_LABEL_GAP, THUMB_LABEL_HEIGHT, Thumbnail,
 };
-pub(super) use page_drag::{DragPage, GridReorder, Preview as PageDragPreview, ReorderMotion};
+pub(super) use page_drag::{PageReorder, Preview as PageDragPreview, ReorderMotion};
+use page_drag::DragPage;
 pub(crate) use reading::{PageList, PageStack};
 
 const PAGE_GUTTER: Size<Pixels> = Size {
@@ -90,11 +92,9 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !cx.has_active_drag() {
-            self.dragging_page = None;
-        }
+        self.page_reorder.refresh(self.workspace.primary.session.get(id), cx);
         let CanvasLayout { viewport, target } = layout;
-        let stacked = self.continuous() && !self.grid;
+        let stacked = self.continuous() && !self.grid();
         let zoom = self
             .workspace
             .primary
@@ -116,7 +116,7 @@ impl Editor {
         let scale = motion::page_zoom(
             "pdf-page-zoom",
             destination,
-            self.animate_zoom && !self.grid,
+            self.animate_zoom && !self.grid(),
             window,
             cx,
         );
@@ -130,7 +130,7 @@ impl Editor {
         }
         // Preview requests and rendered tiles must use this frame's scroll position.
         self.update_page_list_scroll(left, window, cx);
-        if self.grid {
+        if self.grid() {
             self.painted_page.set(None);
         }
         self.prepare_content_targets(cx);
@@ -155,19 +155,19 @@ impl Editor {
             page_scale(zoom, target, [page.width, page.height])
         };
         if !stacked
-            && !self.grid
+            && !self.grid()
             && (self.canvas_scroll.bounds().size.height != viewport.height
                 || (self.animate_zoom && self.scale != scale))
         {
             let paper = size(px(p.width), px(p.height));
             self.anchor_single_page(paper, viewport, scale);
         }
-        let range = if self.grid || left && !self.bookmarks {
-            self.visible_thumbs(target.width.into(), viewport.height.into(), self.grid)
+        let range = if self.grid() || left && !self.bookmarks {
+            self.visible_thumbs(target.width.into(), viewport.height.into(), self.grid())
         } else {
             0..0
         };
-        let backing = if self.grid {
+        let backing = if self.grid() {
             0.
         } else {
             window.scale_factor().max(1.5)
@@ -341,11 +341,7 @@ impl Editor {
         } else {
             start
         };
-        self.gesture = Some(Gesture {
-            start,
-            last: ev.position,
-            points: vec![start],
-        });
+        self.gesture = Some(Gesture::begin(self.tool, start, ev.position));
         cx.notify();
     }
 
@@ -364,10 +360,9 @@ impl Editor {
         let Some(gesture) = self.gesture.as_ref() else {
             return;
         };
-        let (start, last) = (gesture.start, gesture.last);
         let at = self.position(ev.position);
-        match self.tool {
-            Tool::Select | Tool::Highlight | Tool::Underline => {
+        match gesture {
+            Gesture::Text { start, .. } => {
                 if let Some(text) = self.preview.text(self.page())
                     && let Some(i) = text.nearest(start[0], start[1])
                     && let Some(j) = text.nearest(at[0], at[1])
@@ -375,24 +370,24 @@ impl Editor {
                     self.selected_text = Some(i.min(j)..i.max(j) + 1);
                 }
             }
-            Tool::Pen | Tool::Box | Tool::Sign => {
-                let at = if self.tool == Tool::Box {
+            Gesture::Drawing(draw) => {
+                let at = if matches!(draw.kind, DrawingKind::Rectangle) {
                     self.rectangle_point(at)
                 } else {
                     at
                 };
-                if let Some(g) = self.gesture.as_mut() {
+                if let Some(Gesture::Drawing(g)) = self.gesture.as_mut() {
                     g.points.push(at);
                 }
             }
-            Tool::Pan => {
+            Gesture::Pan { last } => {
                 self.canvas_scroll
-                    .set_offset(self.canvas_scroll.offset() + ev.position - last);
-                if let Some(g) = self.gesture.as_mut() {
-                    g.last = ev.position;
+                    .set_offset(self.canvas_scroll.offset() + ev.position - *last);
+                if let Some(Gesture::Pan { last }) = self.gesture.as_mut() {
+                    *last = ev.position;
                 }
             }
-            _ => (),
+            Gesture::Press => {}
         }
         cx.notify();
     }
@@ -409,7 +404,7 @@ impl Editor {
         {
             return;
         }
-        let Some(mut g) = self.gesture.take() else {
+        let Some(gesture) = self.gesture.take() else {
             return;
         };
         if self.continuous() {
@@ -420,18 +415,27 @@ impl Editor {
             return;
         };
         let user = |[x, y]: [f32; 2]| info.view_to_user(x, y).map(f64::from);
-        let style = self.markup.style(self.tool);
-        let (shape, mark) = match self.tool {
-            Tool::Pen | Tool::Sign if g.points.len() > 1 => {
+        let (shape, mark, signature) = match gesture {
+            Gesture::Drawing(g)
+                if matches!(g.kind, DrawingKind::Ink | DrawingKind::Signature)
+                    && g.points.len() > 1 =>
+            {
                 let strokes = vec![g.points.iter().copied().map(user).collect()];
-                let shape = if self.tool == Tool::Sign {
+                let signature = matches!(g.kind, DrawingKind::Signature);
+                let shape = if signature {
                     Shape::Signature { strokes }
                 } else {
                     Shape::Ink { strokes }
                 };
-                (shape, Mark::Path(g.points.into(), style))
+                (
+                    shape,
+                    Mark::Path(g.points.into(), self.markup.style(g.kind.tool())),
+                    signature,
+                )
             }
-            Tool::Box if g.points.len() > 1 => {
+            Gesture::Drawing(mut g)
+                if matches!(g.kind, DrawingKind::Rectangle) && g.points.len() > 1 =>
+            {
                 if self.prefs.alignment.snap_grid || self.prefs.alignment.snap_page {
                     let end = self.rectangle_point(self.position(ev.position));
                     if end[0] == g.start[0] || end[1] == g.start[1] {
@@ -448,10 +452,14 @@ impl Editor {
                     Shape::Rectangle {
                         rect: [x.min(a), y.min(b), x.max(a), y.max(b)],
                     },
-                    Mark::drawing(self.tool, &g.points, &self.markup),
+                    Mark::drawing(g.kind.tool(), &g.points, &self.markup),
+                    false,
                 )
             }
-            Tool::Highlight | Tool::Underline => {
+            Gesture::Text {
+                kind: kind @ (TextGesture::Highlight | TextGesture::Underline),
+                ..
+            } => {
                 let Some(text) = self.preview.text(page) else {
                     return;
                 };
@@ -472,19 +480,20 @@ impl Editor {
                     .collect();
                 (
                     Shape::TextMarkup {
-                        kind: if self.tool == Tool::Highlight {
+                        kind: if matches!(kind, TextGesture::Highlight) {
                             Markup::Highlight
                         } else {
                             Markup::Underline
                         },
                         quads,
                     },
-                    Mark::text(self.tool, rects.into(), &self.markup),
+                    Mark::text(kind.tool(), rects.into(), &self.markup),
+                    false,
                 )
             }
             _ => return,
         };
-        let contents = if self.tool == Tool::Sign {
+        let contents = if signature {
             "Drawn signature (editable ink)".into()
         } else {
             String::new()
