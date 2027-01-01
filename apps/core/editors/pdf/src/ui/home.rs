@@ -253,9 +253,12 @@ fn recent_menu(
                 }),
         )
         .separator()
-        .item(command(
-            "Remove from recent documents",
-            "x",
-            Command::RemoveRecent(path.to_owned()),
-        ))
+        .item(
+            command(
+                "Remove from recent documents",
+                "x",
+                Command::RemoveRecent(path.to_owned()),
+            )
+            .danger(),
+        )
 }
