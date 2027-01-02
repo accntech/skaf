@@ -7,11 +7,13 @@ mod lexicon;
 pub mod packs;
 mod registry;
 mod spelling;
+mod thesaurus;
 mod user;
 pub use hyphen::vi;
 pub use lang::{PackLocale, ProofLang};
 pub use registry::{dictionary_load_error, installed_dictionaries, pack_dictionary_file, set_dictionaries_folder};
 pub use spelling::{EnglishSource, en_variants, english_source, is_correct_in_with, missing_dictionary, suggest_in};
+pub use thesaurus::synonyms;
 use std::ops::Range;
 pub use user::{MAX_CUSTOM_WORD_CHARS, add_word, custom_word, ignore_word, remove_word, user_dictionary};
 
