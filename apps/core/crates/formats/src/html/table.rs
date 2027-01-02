@@ -4,7 +4,7 @@ use super::{
     css::{Style, css_len_pt},
     lex::Tag,
 };
-use crate::model::{self, Cell, FBlock, FTable};
+use crate::model::{self, Cell, FBlock, FTable, TableExtra};
 use document_reader::{
     props::VAlign,
     table::{MAX_COLS, MAX_ROWS},
@@ -36,6 +36,7 @@ struct OpenRow {
     cells: Vec<Cell>,
     pending: Option<Cell>,
     column: usize,
+    height: Option<f32>,
 }
 
 enum ColumnGroup {
@@ -110,9 +111,9 @@ impl Grid {
             cell.blocks.push(block);
         }
     }
-    pub fn start_row(&mut self, cells: &mut usize) {
+    pub fn start_row(&mut self, cells: &mut usize, height: Option<f32>) {
         self.end_row(cells);
-        self.row = (self.table.rows.len() < MAX_ROWS).then(OpenRow::default);
+        self.row = (self.table.rows.len() < MAX_ROWS).then(|| OpenRow { height, ..Default::default() });
     }
     fn covered(&mut self, cells: &mut usize, continuation: bool) -> Option<u32> {
         let row = self.row.as_mut()?;
@@ -140,7 +141,7 @@ impl Grid {
     pub fn start_cell(&mut self, tag: &Tag<'_>, style: &Style, cells: &mut usize) {
         self.end_cell();
         if self.row.is_none() {
-            self.start_row(cells);
+            self.start_row(cells, None);
         }
         let merge = style.get("mso-yfti-vmerge").unwrap_or_default();
         let covered = merge.eq_ignore_ascii_case("continue");
@@ -202,6 +203,13 @@ impl Grid {
         if let Some(row) = self.row.take()
             && !row.cells.is_empty()
         {
+            if row.height.is_some() || self.table.extra.is_some() {
+                let extra = self.table.extra.get_or_insert_with(|| Box::new(TableExtra {
+                    heights: vec![None; self.table.rows.len()],
+                    ..Default::default()
+                }));
+                extra.heights.push(row.height.map(|height| (height, false)));
+            }
             self.table.rows.push(row.cells);
             self.columns = self.columns.max(row.column);
         }

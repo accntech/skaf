@@ -339,7 +339,8 @@ impl<'a> Writer<'a> {
     }
 
     fn row_properties(&mut self, table: &Table, row: &document_reader::Row) {
-        let _ = write!(self.out, r"\trowd\trleft{}", twips(table.props.indent.unwrap_or_default()));
+        let left = table.props.indent.unwrap_or_default();
+        let _ = write!(self.out, r"\trowd\trleft{}", twips(left));
         if table.props.bidi_visual {
             self.out.push_str(r"\taprtl");
         }
@@ -353,7 +354,7 @@ impl<'a> Writer<'a> {
             let sign = if row.props.height_rule == HeightRule::Exact { -1 } else { 1 };
             let _ = write!(self.out, r"\trrh{}", twips(height) * sign);
         }
-        let mut edge = 0.0;
+        let mut edge = left;
         let mut start = 0usize;
         for cell in &row.cells {
             let end = start.saturating_add(cell.props.span.max(1) as usize);

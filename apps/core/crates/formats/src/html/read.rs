@@ -566,7 +566,7 @@ impl<'a> Reader<'a> {
             }
             "tr" => {
                 if let Some(t) = self.grids.last_mut() {
-                    t.start_row(&mut self.cells);
+                    t.start_row(&mut self.cells, length(&tag, &style, "height"));
                 }
             }
             "td" | "th" => {

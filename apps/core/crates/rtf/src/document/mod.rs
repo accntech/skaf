@@ -141,13 +141,25 @@ mod tests {
 
     #[test]
     fn near_equal_edges_do_not_add_a_phantom_column() -> Result<(), Box<dyn Error>> {
-        let source = br"{\rtf1\trowd\trleft-20\cellx800\cellx2401\intbl One\cell Two\cell\row
-\trowd\trleft-20\cellx801\cellx1600\cellx2400\intbl Three\cell Four\cell Five\cell\row}";
+        let source = br"{\rtf1\trowd\trleft-20\cellx780\cellx2381\intbl One\cell Two\cell\row
+\trowd\trleft-20\cellx781\cellx1580\cellx2380\intbl Three\cell Four\cell Five\cell\row}";
         let reopened = import(export(&import(source)?).as_bytes())?;
         let table = reopened.body[0].as_table().ok_or("missing table")?;
         assert_eq!(table.grid, [40.0, 40.0, 40.0]);
         assert_eq!(table.props.indent, Some(-1.0));
         assert_eq!(table.rows[0].cells[1].props.span, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn word_table_uses_row_origin_and_inherits_cell_borders() -> Result<(), Box<dyn Error>> {
+        let source = br"{\rtf1\trowd\trleft-40\clbrdrt\brdrtbl\clbrdrb\brdrs\brdrw15\cellx2360\cellx4280\intbl One\cell Two\cell\row}";
+        let document = import(source)?;
+        let table = document.body[0].as_table().ok_or("missing table")?;
+        assert_eq!(table.grid, [120.0, 96.0]);
+        let borders = table.rows[0].cells[0].props.borders.ok_or("missing cell borders")?;
+        assert!(borders.outer[0].is_none());
+        assert_eq!(borders.outer[2].ok_or("missing bottom border")?.metrics.width, 0.75);
         Ok(())
     }
 

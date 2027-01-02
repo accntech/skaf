@@ -116,7 +116,16 @@ impl Grid {
                     Some(BorderTarget::Row(edge)) => edge.get(draft.row_borders.get_or_insert_with(Default::default)),
                     None => return false,
                 };
-                return borders::patch(name, arg, color, target.get_or_insert_with(|| document_reader::props::Border::single(0.5)));
+                if name == "brdrtbl" {
+                    *target = None;
+                    return true;
+                }
+                let mut border = target.unwrap_or_else(|| document_reader::props::Border::single(0.5));
+                if !borders::patch(name, arg, color, &mut border) {
+                    return false;
+                }
+                *target = Some(border);
+                return true;
             }
             _ => return false,
         }
@@ -268,7 +277,8 @@ impl RowDraft {
         }
         let mut format = self.formats.get_mut(index).map(std::mem::take).unwrap_or_default();
         let prior = self.ends.last().copied().unwrap_or(0);
-        let end_pos = format.end.filter(|&end| end > prior).unwrap_or_else(|| prior.saturating_add(1440));
+        let left = if neutral { 0 } else { self.indent };
+        let end_pos = format.end.map(|end| end - left).filter(|&end| end > prior).unwrap_or_else(|| prior.saturating_add(1440));
         if neutral {
             format.props.width = format.end.map(|end| end as f32 / 20.0);
         }
