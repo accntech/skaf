@@ -6,6 +6,8 @@ use xml_tree::El;
 use super::{WorkbookSession, grid};
 use crate::editing::{Coord, style::CellMerge};
 
+mod create;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CellHyperlink {
     External(String),

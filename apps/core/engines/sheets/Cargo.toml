@@ -13,13 +13,15 @@ workspace = true
 [dependencies]
 calamine = "0.41"
 compound = { version = "0.1.0", path = "../../crates/compound" }
+document-reader.workspace = true
 formats.workspace = true
 gridcraft-engine = { git = "https://github.com/storytold/gridcraft", rev = "fc9fd456b70041e7beced6d295085b83349c3ea3" }
 opc = { version = "0.1.0", path = "../../crates/opc" }
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.10"
 thiserror.workspace = true
-time = { version = "0.3.55", features = ["formatting", "parsing"] }
+time = { version = "0.3.55", features = ["formatting", "local-offset", "parsing"] }
 uuid = { version = "1", features = ["v4"] }
 xml-tree = { version = "0.1.0", path = "../../crates/xml-tree" }
 

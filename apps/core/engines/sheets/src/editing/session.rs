@@ -3,31 +3,94 @@ use super::{
     CellKind, CellValue, GridCell, LazyPackage, MAX_EDIT_BYTES, MAX_EDITS, PACKAGE_LIMITS, Parts,
     StoredValue, Workbook,
     comments::{self, CellComment, People},
-    formula::{Address, Program, ReadMode, Scalar},
-    grid, load_sheet, options,
+    formula::{Address, Program, ReadMode, Scalar, gridcraft},
+    formula_metadata, formula_pivots::PivotReports, grid, load_sheet, options, spill_xml::{self, ArrayRange},
     style::{
         CUSTOM_NUMBER_FORMAT_START, CellMerge, CellStyle, FormattedCell, HorizontalAlign,
         SheetLayout, StyleSheet, format_cell_value, format_code, parse_sheet_layout,
     },
 };
 use crate::Error;
+use gridcraft_engine::{
+    core::{CellRef, RangeRef, Value},
+    model::{Cell, Formula, Workbook as CalculationBook},
+};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet, VecDeque, hash_map::Entry},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque, hash_map::Entry},
     num::NonZeroUsize,
     sync::Arc,
 };
 
 mod autofill;
+mod auto_filter;
+mod goal_seek;
+mod charts;
+mod background;
+mod calculation_options;
+mod calculation_scope;
+pub use calculation_options::{CalculationMode, CalculationOptions};
 mod column_format;
+mod clipboard_html;
+mod clipboard_table;
+pub(super) mod clipboard_metadata;
+mod dimensions;
+mod drawings;
+mod formula_trace;
+pub use dimensions::{DimensionChange, WorksheetAxis};
+pub use formula_trace::FormulaTraceDirection;
+pub(super) mod freeze_panes;
 mod hyperlinks;
+mod legacy_array;
+mod linked_workbooks;
+mod outline;
+mod recorded_macros;
+mod scenarios;
+pub use scenarios::WorksheetScenario;
+mod page_setup;
+mod pictures;
+mod shapes;
+mod equations;
+mod sparklines;
+mod print_content;
+mod pivot_insert;
+mod pivot_chart;
+mod custom_views;
+pub use custom_views::CustomWorksheetView;
+pub use pivot_chart::PivotChartSource;
+mod print_titles;
+mod workbook_settings;
 mod sheet_controls;
+pub use sheet_controls::MacroSource;
+mod shortcut_structure;
 mod structure;
 mod tab_color;
 mod tables;
+mod text_queries;
+mod validation;
 pub use autofill::{AutofillMode, AutofillValue};
+pub use auto_filter::{AutoFilterColumn, AutoFilterRule, FilterComparison, FilterCondition, FilterDateGroup, FilterPeriod};
+pub use charts::{ChartData, ChartKind, ChartSeries, WorksheetChart};
+pub use clipboard_metadata::ClipboardComment;
+pub use clipboard_table::ClipboardTable;
+pub use drawings::{DrawingMarker, DrawingObject};
+pub use drawings::DrawingMarker as ChartMarker;
 pub use hyperlinks::{CellHyperlink, HyperlinkDestination};
+pub use linked_workbooks::ExternalWorkbookLink;
+pub use outline::OutlineChange;
+pub use recorded_macros::MAX_RECORDED_MACRO_BYTES;
+pub use page_setup::{PageMargins, PageOrientation, PageScale, PageSetup};
+pub use background::WorksheetBackground;
+pub use pictures::{MAX_WORKSHEET_PICTURE_BYTES, PictureFormat, PictureLink, WorksheetPicture};
+pub use shapes::{ShapePreset, WorksheetShape};
+pub use equations::{EquationFace, EquationItem, EquationPathCommand, WorksheetEquation};
+pub use sparklines::{SparklineKind, WorksheetSparkline};
+pub use print_content::{HeaderFooterPage, ManualPageBreaks, PageBreakChange, PrintHeaderFooter};
+pub use print_titles::PrintTitles;
 pub use structure::SheetVisibility;
 pub use tables::SheetTable;
+pub use text_queries::TextQuerySource;
+pub use validation::ValidationRule;
+pub use workbook_settings::WorksheetNameLabels;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CellEdit<'a> {
@@ -49,7 +112,7 @@ pub enum CellState {
 }
 
 /// The shape and alignment of cells created by a merge command.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MergeMode {
     /// Merge the rectangle and center its upper-left cell.
     Center,
@@ -112,6 +175,14 @@ struct Model {
     layouts: Vec<Option<SheetLayout>>,
     hyperlinks: Vec<hyperlinks::SheetHyperlinks>,
     tables: Vec<Vec<SheetTable>>,
+    charts: Vec<Vec<WorksheetChart>>,
+    pictures: Vec<Vec<WorksheetPicture>>,
+    backgrounds: Vec<Option<WorksheetBackground>>,
+    shapes: Vec<Vec<WorksheetShape>>,
+    equations: Vec<Vec<WorksheetEquation>>,
+    sparklines: Vec<Vec<WorksheetSparkline>>,
+    filters: Vec<Vec<auto_filter::FilterRange>>,
+    pivot_reports: PivotReports,
     people: Option<People>,
     cell_styles: BTreeMap<Address, u32>,
     column_styles: BTreeMap<(usize, u32), u32>,
@@ -121,7 +192,12 @@ struct Model {
     initial: BTreeMap<Address, Scalar>,
     dynamic: Vec<Address>,
     untracked: Vec<Address>,
-    hidden_rows: HashSet<(usize, u32)>,
+    validations: Vec<Vec<validation::ValidationRegion>>,
+    icon_formats: Vec<Vec<auto_filter::IconFormatting>>,
+    arrays: BTreeMap<Address, ArrayRange>,
+    array_owners: BTreeMap<Address, Address>,
+    editable_arrays: HashSet<Address>,
+    replaceable_legacy: HashSet<Address>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -129,18 +205,27 @@ struct Changes {
     edits: BTreeMap<Address, StoredValue>,
     styles: BTreeMap<Address, CellStyle>,
     column_styles: BTreeMap<(usize, u32), CellStyle>,
+    clipboard_columns: BTreeMap<usize, BTreeMap<u32, u32>>,
     layouts: BTreeMap<usize, Arc<SheetLayout>>,
     comments: BTreeMap<Address, Arc<CellComment>>,
+    removed_comments: HashSet<Address>,
     comment_parts: comments::PartEdits,
     tables: BTreeMap<(usize, usize), tables::TableEdit>,
+    filters: auto_filter::FilterEdits,
+    validation_edits: validation::ValidationEdits,
     tab_colors: BTreeMap<usize, Option<u32>>,
     visibility: BTreeMap<usize, SheetVisibility>,
     programs: BTreeMap<Address, Arc<Program>>,
     dependents: BTreeMap<Address, Vec<Address>>,
     results: BTreeMap<Address, Scalar>,
+    spill_ranges: BTreeMap<Address, RangeRef>,
+    spill_values: BTreeMap<Address, (Address, Scalar)>,
+    legacy_arrays: BTreeMap<Address, ArrayRange>,
+    spill_bytes: usize,
     all_names: Vec<String>,
     text_bytes: usize,
     result_bytes: usize,
+    refresh_calculation: bool,
 }
 
 /// Cloning takes a snapshot. Edits copy only staged changes and recalculated
@@ -189,6 +274,8 @@ impl WorkbookSession {
         let mut strings = None;
         let initial_names = workbook.names.clone();
         let people = People::load(&mut package, &parts.main);
+        let dynamic_ids = spill_xml::dynamic_metadata(&mut package, &parts.main)?;
+        let pivot_reports = PivotReports::read(&bytes, parts.has_pivot_caches, &initial_names);
         let mut model = Model {
             bytes: bytes.clone(),
             names: workbook.names,
@@ -198,6 +285,14 @@ impl WorkbookSession {
             layouts: Vec::new(),
             hyperlinks: Vec::new(),
             tables: Vec::new(),
+            charts: Vec::new(),
+            pictures: Vec::new(),
+            backgrounds: Vec::new(),
+            shapes: Vec::new(),
+            equations: Vec::new(),
+            sparklines: Vec::new(),
+            filters: Vec::new(),
+            pivot_reports,
             people,
             cell_styles: BTreeMap::new(),
             column_styles: BTreeMap::new(),
@@ -207,21 +302,52 @@ impl WorkbookSession {
             initial: BTreeMap::new(),
             dynamic: Vec::new(),
             untracked: Vec::new(),
-            hidden_rows: HashSet::new(),
+            validations: Vec::new(),
+            icon_formats: Vec::new(),
+            arrays: BTreeMap::new(),
+            array_owners: BTreeMap::new(),
+            editable_arrays: HashSet::new(),
+            replaceable_legacy: HashSet::new(),
         };
         let mut budget = 2_000_000;
         let mut remaining = 256usize << 20;
+        let mut picture_package = LazyPackage::open(&bytes, &PACKAGE_LIMITS)?;
+        let mut picture_budget = pictures::PictureBudget::default();
         for (sheet, part) in model.parts.sheets.iter().enumerate() {
             let Some(part) = part else {
                 model.rules.push(None);
                 model.layouts.push(None);
                 model.hyperlinks.push(hyperlinks::SheetHyperlinks::default());
                 model.tables.push(Vec::new());
+                model.charts.push(Vec::new());
+                model.pictures.push(Vec::new());
+                model.backgrounds.push(None);
+                model.shapes.push(Vec::new());
+                model.equations.push(Vec::new());
+                model.sparklines.push(Vec::new());
+                model.filters.push(Vec::new());
+                model.validations.push(Vec::new());
+                model.icon_formats.push(Vec::new());
                 continue;
             };
             let tree = load_sheet(&mut package, part)?;
+            model.charts.push(charts::read_worksheet_charts(&tree, &mut package, part, &model.names[sheet]));
+            model.pictures.push(pictures::read_worksheet_pictures(&tree, &mut picture_package, part, &model.names[sheet], &mut picture_budget));
+            model.backgrounds.push(background::read_background(&tree, &mut picture_package, part, &mut picture_budget));
+            model.shapes.push(shapes::read_worksheet_shapes(&tree, &mut picture_package, part));
+            model.equations.push(equations::read_worksheet_equations(&tree, &mut picture_package, part));
+            model.sparklines.push(sparklines::read_sparklines(&tree));
+            model.validations.push(validation::read_validations(&tree));
+            model.icon_formats.push(auto_filter::read_icons(&tree));
             model.hyperlinks.push(hyperlinks::SheetHyperlinks::read(&tree, &mut package, part));
-            model.tables.push(tables::read(&tree, &mut package, part));
+            let tables = tables::read(&tree, &mut package, part);
+            let colors = &model.styles.differential_colors;
+            let filters = auto_filter::read_filter(&tree, None, colors).into_iter().chain(tables.iter().filter_map(|table| {
+                let (_, canonical) = super::trees(&mut package, &table.part).ok()?;
+                auto_filter::read_filter(&canonical, Some(table.part.clone()), colors)
+            })).collect();
+            model.tables.push(tables);
+            model.filters.push(filters);
             model.column_styles.extend(
                 grid::column_style_ids(&tree).map(|(column, id)| ((sheet, column), id)),
             );
@@ -231,10 +357,7 @@ impl WorkbookSession {
             model.rules.push(Some(rules));
             model.layouts.push(Some(layout));
             let mut shared = BTreeMap::new();
-            grid::visit_region(&tree, 0..1_048_576, 0..16_384, |r, c, cell, hidden| {
-                if hidden {
-                    model.hidden_rows.insert((sheet, r));
-                }
+            grid::visit_region(&tree, 0..1_048_576, 0..16_384, |r, c, cell, _| {
                 let key = (sheet, r, c);
                 if let Some(style_id) = cell.attr("s").and_then(|s| s.parse::<u32>().ok()) {
                     model.cell_styles.insert(key, style_id);
@@ -249,9 +372,25 @@ impl WorkbookSession {
                     .read_value(cell, &mut package, &mut strings)?
                     .filter(|s| kind != CellKind::Number || !s.is_empty())
                     .map(|text| GridCell { text, kind });
-                let read_only = grid::check_cell(cell).is_err();
+                let array = spill_xml::array_range(cell, r, c, &dynamic_ids);
+                if let Some(array) = array {
+                    let range = RangeRef::new(CellRef::new(r, c), CellRef::new(array.last_row, array.last_col));
+                    if range.count() <= super::formula::MAX_CELLS as u64
+                        && model.array_owners.len() as u64 + range.count() <= 500_000
+                    {
+                        model.arrays.insert(key, array);
+                        model.array_owners.extend(range.iter().skip(1).map(|at| ((sheet, at.row, at.col), key)));
+                        if array.dynamic && !cell.has_attr("vm") {
+                            model.editable_arrays.insert(key);
+                        }
+                        if !array.dynamic && !cell.has_attr("vm") && !cell.has_attr("cm") {
+                            model.replaceable_legacy.insert(key);
+                        }
+                    }
+                }
+                let read_only = grid::check_cell(cell).is_err() && !model.editable_arrays.contains(&key);
                 let formula = cell.child("x:f").map(|f| {
-                    let source = cell.child_text("x:f").unwrap_or_default().into_owned();
+                    let source = super::formula_file::from_file(&cell.child_text("x:f").unwrap_or_default());
                     if f.attr("t") == Some("shared")
                         && let Some(id) = f.attr("si").and_then(|s| s.parse::<u32>().ok())
                     {
@@ -289,17 +428,11 @@ impl WorkbookSession {
                     )
                     .ok_or(Error::TooLarge)?;
                 if let Some(text) = &formula
-                    && matches!(
-                        cell.child("x:f").and_then(|f| f.attr("t")),
-                        None | Some("normal" | "shared")
-                    )
-                    && let Some(program) = Program::compile_with_names(
-                        text,
-                        sheet,
-                        &model.names,
-                        &model.parts.named_ranges,
-                        &mut budget,
-                    )
+                    && let Some(program) = if model.arrays.contains_key(&key) {
+                        Program::compile_array(text, sheet, &model.parts.formula_names, &mut budget)
+                    } else if matches!(cell.child("x:f").and_then(|f| f.attr("t")), None | Some("normal" | "shared")) {
+                        Program::compile_with_metadata(text, sheet, &model.names, &model.parts.named_ranges, &model.parts.formula_names, &mut budget)
+                    } else { None }
                 {
                     for &dep in &program.dependencies {
                         model.dependents.entry(dep).or_default().push(key);
@@ -327,19 +460,34 @@ impl WorkbookSession {
             all_names: initial_names.clone(),
             ..Changes::default()
         };
-        model.calculate(
-            &mut initial,
-            model
-                .programs
-                .keys()
-                .map(|&key| (key, FormulaPhase::Ready))
-                .collect(),
-        );
+        for (&(sheet, row, col), array) in &model.arrays {
+            let range = RangeRef::new(CellRef::new(row, col), CellRef::new(array.last_row, array.last_col));
+            initial.spill_ranges.insert((sheet, row, col), range);
+        }
+        for (&key, &owner) in &model.array_owners {
+            let value = model.source.get(&key).map_or(Scalar::Blank, source_scalar);
+            initial.spill_bytes += value.text_len();
+            initial.spill_values.insert(key, (owner, value));
+        }
+        if model.parts.calculation_options.mode != CalculationMode::Manual {
+            model.calculate(
+                &mut initial,
+                model
+                    .programs
+                    .keys()
+                    .map(|&key| (key, FormulaPhase::Ready))
+                    .collect(),
+                None,
+            );
+        }
         model.initial = initial.results;
         Ok(Self {
             model: Arc::new(model),
             changes: Arc::new(Changes {
                 all_names: initial_names,
+                spill_ranges: initial.spill_ranges,
+                spill_values: initial.spill_values,
+                spill_bytes: initial.spill_bytes,
                 ..Changes::default()
             }),
             order: None,
@@ -403,6 +551,17 @@ impl WorkbookSession {
         !self.model.parts.structure_locked
     }
 
+    /// Whether two sessions share the workbook, staged changes, and calculation caches.
+    pub fn shares_content_snapshot(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.model, &other.model)
+            && Arc::ptr_eq(&self.changes, &other.changes)
+            && match (&self.order, &other.order) {
+                (Some(left), Some(right)) => Arc::ptr_eq(left, right),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+
     pub fn same_sheet_order(&self, other: &Self) -> bool {
         self.sheet_names().len() == other.sheet_names().len()
             && match (&self.order, &other.order) {
@@ -448,6 +607,7 @@ impl WorkbookSession {
         if let Some(order) = &self.order {
             self.set_sheet_order(order.by_position.clone());
         }
+        self.recalculate_if_automatic();
         Ok(true)
     }
 
@@ -475,6 +635,7 @@ impl WorkbookSession {
         let sheet = order.remove(from);
         order.insert(to, sheet);
         self.set_sheet_order(order);
+        self.recalculate_if_automatic();
         Ok(true)
     }
     pub fn extension(&self) -> &'static str {
@@ -576,6 +737,7 @@ impl WorkbookSession {
     /// Return the author, body, and replies attached to a cell.
     pub fn cell_comment_thread(&self, sheet: usize, row: u32, column: u32) -> Option<&CellComment> {
         let sheet = self.sheet_at(sheet);
+        if self.changes.removed_comments.contains(&(sheet, row, column)) { return None; }
         self.changes.comments.get(&(sheet, row, column)).map(Arc::as_ref)
             .or_else(|| self.layout_for_sheet(sheet)?.comments.get(&(row, column)))
     }
@@ -605,18 +767,49 @@ impl WorkbookSession {
         self.change_comment(sheet, row, column, text, true)
     }
 
+    /// Attach a new Excel note to an uncommented cell.
+    pub fn create_cell_note(&mut self, sheet: usize, row: u32, column: u32, text: &str) -> Result<bool, Error> {
+        self.create_comment(sheet, row, column, text, false)
+    }
+
+    /// Start an Excel threaded comment on an uncommented cell.
+    pub fn create_threaded_comment(&mut self, sheet: usize, row: u32, column: u32, text: &str) -> Result<bool, Error> {
+        self.create_comment(sheet, row, column, text, true)
+    }
+
+    fn create_comment(&mut self, sheet: usize, row: u32, column: u32, text: &str, threaded: bool) -> Result<bool, Error> {
+        let index = self.sheet_at(sheet);
+        self.check_layout_target(index, row, column)?;
+        let text = note_body(text)?;
+        if self.cell_comment_thread(sheet, row, column).is_some() {
+            return Err(Error::Edit("This cell already has a note or comment."));
+        }
+        let Some(worksheet) = self.model.parts.sheets.get(index).and_then(Option::as_deref) else {
+            let mut next = Self::open(self.save_bytes()?.into())?;
+            next.base = WorkbookBase::Rebased;
+            let added = next.create_comment(sheet, row, column, text, threaded)?;
+            *self = next;
+            return Ok(added);
+        };
+        let (note, parts) = if threaded {
+            comments::create_thread((row, column), text, &self.model.parts.main, worksheet, &self.model.bytes, &self.changes.comment_parts)?
+        } else {
+            comments::create_note((row, column), text, worksheet, &self.model.bytes, &self.changes.comment_parts)?
+        };
+        let changes = Arc::make_mut(&mut self.changes);
+        changes.removed_comments.remove(&(index, row, column));
+        changes.comments.insert((index, row, column), Arc::new(note));
+        changes.comment_parts.extend(parts);
+        Ok(true)
+    }
+
     fn change_comment(
         &mut self, sheet: usize, row: u32, column: u32, text: &str, reply: bool,
     ) -> Result<bool, Error> {
         if self.sheet_protected(sheet) {
             return Err(Error::Edit("The worksheet is protected."));
         }
-        let text = text.trim();
-        if text.is_empty() || text.encode_utf16().count() > formats::sheet::MAX_CELL_CHARS
-            || !text.chars().all(xml_tree::is_xml_char)
-        {
-            return Err(Error::Edit("Enter between 1 and 32,767 valid characters."));
-        }
+        let text = note_body(text)?;
         let mut comment = self.cell_comment_thread(sheet, row, column).cloned()
             .ok_or(Error::Edit("This cell has no comment."))?;
         let bytes = &self.model.bytes;
@@ -633,7 +826,9 @@ impl WorkbookSession {
             if comment.root.text == text {
                 return Ok(false);
             }
-            comments::edit(&mut comment, (row, column), text, bytes, edits)?
+            let sheet_part = self.model.parts.sheets.get(sheet_index).and_then(Option::as_deref)
+                .ok_or(Error::Edit("The worksheet is missing."))?;
+            comments::edit(&mut comment, (row, column), text, sheet_part, bytes, edits)?
         };
         let changes = Arc::make_mut(&mut self.changes);
         changes.comments.insert((sheet_index, row, column), Arc::new(comment));
@@ -733,6 +928,12 @@ impl WorkbookSession {
     }
 
     fn check_value_metadata(&self, address: Address) -> Result<(), Error> {
+        if self.changes.spill_values.contains_key(&address)
+            || self.model.array_owners.get(&address).is_some_and(|key| !self.model.arrays[key].dynamic)
+            || self.staged_legacy_owner(address).is_some()
+        {
+            return Err(Error::Edit("Edit the formula at the start of the spill range."));
+        }
         if self
             .model
             .source
@@ -1158,9 +1359,12 @@ impl WorkbookSession {
             || !self.changes.visibility.is_empty()
             || !self.changes.styles.is_empty()
             || !self.changes.column_styles.is_empty()
+            || !self.changes.clipboard_columns.is_empty()
+            || !self.changes.validation_edits.is_empty()
             || !self.changes.layouts.is_empty()
             || !self.changes.comment_parts.is_empty()
             || !self.changes.tables.is_empty()
+            || !self.changes.legacy_arrays.is_empty()
             || !self.changes.tab_colors.is_empty()
             || self.changes.all_names != self.model.names
             || self.order.is_some()
@@ -1206,6 +1410,10 @@ impl WorkbookSession {
     }
 
     fn commit(&mut self, edits: &[CellEdit<'_>], replace_formulas: bool) -> Result<(), Error> {
+        self.commit_values(edits, replace_formulas, None)
+    }
+
+    fn commit_values(&mut self, edits: &[CellEdit<'_>], replace_formulas: bool, legacy: Option<(Address, ArrayRange)>) -> Result<(), Error> {
         if edits.len() > MAX_EDITS {
             return Err(Error::Edit("Too many workbook changes are staged."));
         }
@@ -1216,7 +1424,9 @@ impl WorkbookSession {
         let mut budget = 2_000_000;
         for edit in edits {
             let key = (self.sheet_at(edit.sheet), edit.row, edit.column);
-            self.check_edit_target(key)?;
+            if legacy.is_none() {
+                self.check_edit_target(key)?;
+            }
             if !replace_formulas
                 && !matches!(edit.value, CellValue::Formula(_))
                 && self
@@ -1239,16 +1449,20 @@ impl WorkbookSession {
             }
             let value = StoredValue::new(edit.value)?;
             if let StoredValue::Formula(source) = &value {
-                let program = Program::compile_with_names(
+                let legacy_anchor = legacy.is_some_and(|(anchor, _)| anchor == key);
+                let program = if legacy_anchor {
+                    Program::compile_array(source, key.0, &self.model.parts.formula_names, &mut budget)
+                } else { Program::compile_with_metadata(
                     source,
                     key.0,
                     &self.changes.all_names,
                     &self.model.parts.named_ranges,
+                    &self.model.parts.formula_names,
                     &mut budget,
-                );
+                ) };
                 if let Some(program) = program {
                     programs.insert(key, Arc::new(program));
-                } else if !tables::valid_structured_formula(source) {
+                } else if legacy_anchor || !tables::valid_structured_formula(source) {
                     return Err(Error::Edit(
                         "This formula is incomplete or uses unsupported syntax.",
                     ));
@@ -1276,6 +1490,9 @@ impl WorkbookSession {
                 .iter()
                 .any(|key| self.changes.programs.contains_key(key));
         let changes = Arc::make_mut(&mut self.changes);
+        if let Some((anchor, range)) = legacy {
+            changes.legacy_arrays.insert(anchor, range);
+        }
         for key in &changed {
             if let Some(old) = changes.results.remove(key) {
                 changes.result_bytes -= old.text_len();
@@ -1296,13 +1513,16 @@ impl WorkbookSession {
         // Preserve valid table formulas that need Excel's calculation engine.
         // Any cache from the value being replaced no longer belongs to this formula.
         for (&key, value) in &pending {
-            if matches!(value, StoredValue::Formula(_)) && !changes.programs.contains_key(&key) {
+            if matches!(value, StoredValue::Formula(_))
+                && (self.model.parts.calculation_options.mode == CalculationMode::Manual
+                    || !changes.programs.contains_key(&key))
+            {
                 changes.results.insert(key, Scalar::Unknown);
             }
         }
         changes.edits.extend(pending);
         changes.text_bytes = bytes;
-        self.recalculated = self.model.recalculate(changes, changed);
+        self.recalculated = self.model.recalculate_with_order(changes, changed, self.order.as_deref());
         Ok(())
     }
     /// Conservative size estimate for an undo entry, excluding the shared source.
@@ -1327,6 +1547,8 @@ impl WorkbookSession {
             }
             + self.changes.text_bytes
             + self.changes.result_bytes
+            + self.changes.spill_bytes
+            + self.changes.spill_values.len() * 128
             + self.changes.edits.len() * 144
             + self.changes.styles.len() * 480
             + self.changes.column_styles.len() * 480
@@ -1492,10 +1714,29 @@ impl WorkbookSession {
     pub fn recalculated_cells(&self) -> usize {
         self.recalculated
     }
+
+    /// Refresh every indexed formula using the current workbook and clock.
+    pub fn recalculate_all(&mut self) -> usize {
+        let changes = Arc::make_mut(&mut self.changes);
+        let dirty = self.model.programs.keys().filter(|key| !changes.edits.contains_key(key))
+            .chain(changes.programs.keys())
+            .map(|&key| (key, FormulaPhase::Ready))
+            .collect();
+        self.recalculated = self.model.calculate(changes, dirty, self.order.as_deref());
+        changes.refresh_calculation |= self.recalculated > 0;
+        self.recalculated
+    }
+
+    /// Return the local date and time as separate Excel serial values.
+    pub fn current_date_time(&self) -> (f64, f64) {
+        let serial = current_serial() - if self.model.parts.date_1904 { 1462. } else { 0. };
+        (serial.floor(), serial.rem_euclid(1.))
+    }
     pub fn draft_cells(&self) -> impl Iterator<Item = CellEdit<'_>> {
         self.changes
             .edits
             .iter()
+            .filter(|(key, _)| self.staged_legacy_owner(**key).is_none())
             .map(|(&(sheet, row, column), v)| CellEdit {
                 sheet: self.position_of(sheet),
                 row,
@@ -1532,7 +1773,10 @@ impl WorkbookSession {
                 }
             }),
         };
-        let (value, state) = if let Some(v) = edit.filter(|v| !matches!(v, StoredValue::Formula(_)))
+        let (value, state) = if let Some((_, spilled)) = self.changes.spill_values.get(&key) {
+            let state = if matches!(spilled, Scalar::Error(_)) { CellState::Error } else { CellState::Calculated };
+            (scalar_grid_value(spilled), state)
+        } else if let Some(v) = edit.filter(|v| !matches!(v, StoredValue::Formula(_)))
         {
             let kind = match v {
                 StoredValue::Number(_) => CellKind::Number,
@@ -1581,19 +1825,21 @@ impl WorkbookSession {
                     }),
                     CellState::Error,
                 ),
+                Some(Scalar::Blank) => (None, CellState::Calculated),
                 _ if saved.is_none() => (None, CellState::Unavailable),
                 _ if self.changes.results.contains_key(&key) => (None, CellState::Stale),
                 _ => (saved.clone(), CellState::Cached),
             }
         } else {
-            let state = if original.is_some_and(|o| o.error) {
+            let value = saved.clone().filter(|_| !self.model.array_owners.contains_key(&key));
+            let state = if value.is_some() && original.is_some_and(|o| o.error) {
                 CellState::Error
-            } else if saved.is_some() {
+            } else if value.is_some() {
                 CellState::Literal
             } else {
                 CellState::Blank
             };
-            (saved.clone(), state)
+            (value, state)
         };
         Ok(CellInfo {
             value,
@@ -1610,16 +1856,21 @@ impl WorkbookSession {
         let range = (sheet, 0, 0)..(sheet + 1, 0, 0);
         for (&(s, r, c), cell) in self.model.source.range(range.clone()) {
             if !self.changes.edits.contains_key(&(s, r, c))
+                && !self.model.array_owners.contains_key(&(s, r, c))
                 && (cell.value.is_some() || cell.formula.is_some())
             {
                 rows.insert(r, c);
             }
         }
-        for (&(_, r, c), value) in self.changes.edits.range(range) {
+        for (&(_, r, c), value) in self.changes.edits.range(range.clone()) {
             if !matches!(value, StoredValue::Blank) {
                 let last = rows.entry(r).or_default();
                 *last = (*last).max(c);
             }
+        }
+        for (&(_, row, col), _) in self.changes.spill_values.range(range) {
+            let last = rows.entry(row).or_default();
+            *last = (*last).max(col);
         }
         Ok(rows)
     }
@@ -1640,15 +1891,32 @@ impl WorkbookSession {
             .range(range.clone())
             .filter_map(|(key, cell)| {
                 ((cell.value.is_some() || cell.formula.is_some())
+                    && !self.model.array_owners.contains_key(key)
                     && !self.changes.edits.contains_key(key))
                 .then_some(key.2)
             });
         let edited = self
             .changes
             .edits
-            .range(range)
+            .range(range.clone())
             .filter_map(|(key, value)| (!matches!(value, StoredValue::Blank)).then_some(key.2));
-        Ok(original.chain(edited))
+        let spilled = self.changes.spill_values.range(range).map(|(key, _)| key.2);
+        Ok(original.chain(edited).chain(spilled))
+    }
+
+    /// Whether a worksheet cell has a stored value, formula, or spilled value.
+    pub fn cell_is_occupied(&self, sheet: usize, row: u32, column: u32) -> bool {
+        let address = (self.sheet_at(sheet), row, column);
+        if self.changes.spill_values.contains_key(&address) {
+            return true;
+        }
+        match self.changes.edits.get(&address) {
+            Some(value) => !matches!(value, StoredValue::Blank),
+            None => self.model.source.get(&address).is_some_and(|cell| {
+                (cell.value.is_some() || cell.formula.is_some() || cell.error)
+                    && !self.model.array_owners.contains_key(&address)
+            }),
+        }
     }
 
     /// Coordinates with stored values or formulas in the requested rows.
@@ -1662,12 +1930,14 @@ impl WorkbookSession {
         let range = (sheet, first_row, 0)..=(sheet, last_row, u32::MAX);
         let original = self.model.source.range(range.clone()).filter_map(|(key, cell)| {
             ((cell.value.is_some() || cell.formula.is_some() || cell.error)
+                && !self.model.array_owners.contains_key(key)
                 && !self.changes.edits.contains_key(key)).then_some((key.1, key.2))
         });
-        let staged = self.changes.edits.range(range).filter_map(|(key, value)| {
+        let staged = self.changes.edits.range(range.clone()).filter_map(|(key, value)| {
             (!matches!(value, StoredValue::Blank)).then_some((key.1, key.2))
         });
-        original.chain(staged)
+        let spilled = self.changes.spill_values.range(range).map(|(key, _)| (key.1, key.2));
+        original.chain(staged).chain(spilled)
     }
 
     pub fn read_grid(
@@ -1722,7 +1992,8 @@ impl WorkbookSession {
 
     fn encode(&self, output: PackageOutput) -> Result<Vec<u8>, Error> {
         let added = &self.changes.all_names[self.model.names.len()..];
-        let include_values = output == PackageOutput::Workbook && (!self.changes.edits.is_empty() || !added.is_empty());
+        let include_values = output == PackageOutput::Workbook
+            && (!self.changes.edits.is_empty() || !added.is_empty() || self.changes.refresh_calculation);
         if !include_values && !self.has_layout_edits() {
             return Ok(self.model.bytes.to_vec());
         }
@@ -1734,14 +2005,50 @@ impl WorkbookSession {
         for (&(sheet, r, c), v) in &self.changes.edits {
             // A clear inside a new merge must travel with the layout. Recovery
             // cannot replay it after the covered cell is no longer editable.
-            if include_values || self.is_merge_follower_on_sheet(sheet, r, c) {
+            if include_values || self.staged_legacy_owner((sheet, r, c)).is_some() || self.is_merge_follower_on_sheet(sheet, r, c) {
                 let edit = edits.entry(sheet).or_default().entry((r, c)).or_default();
-                edit.value = Some(v.clone());
+                edit.value = Some(match v {
+                    StoredValue::Formula(source) => StoredValue::Formula(self.model.parts.external_links.file_spelling(source).into_owned()),
+                    other => other.clone(),
+                });
+                edit.replace_dynamic = self.model.editable_arrays.contains(&(sheet, r, c))
+                    || self.changes.legacy_arrays.contains_key(&(sheet, r, c));
                 if !matches!(v, StoredValue::Blank)
                     && !self.changes.column_styles.contains_key(&(sheet, c))
                     && inherits_column((sheet, r, c))
                 {
                     edit.style = self.model.column_styles.get(&(sheet, c)).copied();
+                }
+            }
+        }
+        let mut anchors = BTreeMap::new();
+        for (&(sheet, row, col), &array) in &self.changes.legacy_arrays {
+            anchors.insert((self.position_of(sheet), row, col), array);
+        }
+        for (&(sheet, row, col), (owner, value)) in &self.changes.spill_values {
+            if include_values || self.changes.legacy_arrays.contains_key(owner) {
+                edits.entry(sheet).or_default().entry((row, col)).or_default().spill_cache = Some(value.clone());
+            }
+        }
+        if include_values {
+            for &(sheet, row, col) in self.model.array_owners.keys() {
+                let key = (sheet, row, col);
+                if !self.changes.spill_values.contains_key(&key) && !self.changes.edits.contains_key(&key) {
+                    edits.entry(sheet).or_default().entry((row, col)).or_default().spill_cache = Some(Scalar::Blank);
+                }
+            }
+            for (&(sheet, row, col), range) in &self.changes.spill_ranges {
+                let original = self.model.arrays.get(&(sheet, row, col));
+                anchors.entry((self.position_of(sheet), row, col)).or_insert(ArrayRange {
+                    last_row: range.end.row,
+                    last_col: range.end.col,
+                    dynamic: original.is_none_or(|array| array.dynamic),
+                });
+            }
+            for (&(sheet, row, col), value) in &self.changes.results {
+                let key = (sheet, row, col);
+                if self.formula_is_dynamic(key, value) {
+                    anchors.entry((self.position_of(sheet), row, col)).or_insert(ArrayRange { last_row: row, last_col: col, dynamic: true });
                 }
             }
         }
@@ -1753,11 +2060,32 @@ impl WorkbookSession {
             let id = self.model.column_styles.get(&(sheet, column)).copied().unwrap_or(0);
             (super::StyleTarget::Column(sheet, column), id, self.model.styles.get(id), style)
         });
-        self.model.parts.save(
+        let (color_ids, new_colors) = auto_filter::filter_colors(&self.model.styles.differential_colors, &self.changes.filters);
+        let mut table_parts: BTreeMap<_, _> = self.changes.tables.values().map(|edit| {
+            (opc::normalize(&edit.table.part), edit.bytes.as_ref().clone())
+        }).collect();
+        if !self.changes.filters.columns.is_empty() {
+            let mut package = LazyPackage::open(&self.model.bytes, &PACKAGE_LIMITS)?;
+            for (sheet, filters) in self.model.filters.iter().enumerate() {
+                for (part, col, values) in auto_filter::table_filter_edits(sheet, filters, &self.changes.filters) {
+                    let part = opc::normalize(part);
+                    let mut table = if let Some(bytes) = table_parts.get(&part) {
+                        xml_tree::parse(bytes).map_err(|_| Error::Edit("The edited table XML is invalid."))?
+                    } else {
+                        super::trees(&mut package, &part)?.0
+                    };
+                    auto_filter::write_column(&mut table, col, values, &color_ids);
+                    table_parts.insert(part, opc::encode_xml(&table));
+                }
+            }
+        }
+        let bytes = self.model.parts.save(
             &self.model.bytes,
             edits,
             styles.chain(column_styles),
             &self.changes.layouts,
+            &self.changes.clipboard_columns,
+            &new_colors,
             &self.changes.tab_colors,
             &self.changes.visibility,
             added,
@@ -1765,7 +2093,12 @@ impl WorkbookSession {
             self.order.as_deref(),
             include_values,
             &self.changes.comment_parts,
-            self.changes.tables.values().map(|edit| (opc::normalize(&edit.table.part), edit.bytes.as_ref().clone())),
+            table_parts.into_iter(),
+            |sheet| self.changes.validation_edits.range((sheet, 0, 0)..=(sheet, u32::MAX, u32::MAX)).next().is_some(),
+            |root, sheet| {
+                let filter = auto_filter::write_sheet_filter(root, sheet, self.model.filters.get(sheet).map_or(&[], Vec::as_slice), &self.changes.filters, &color_ids);
+                validation::write_validations(root, sheet, &self.changes.validation_edits) || filter
+            },
             inherits_column,
             |key| {
                 self.changes
@@ -1786,7 +2119,13 @@ impl WorkbookSession {
                             .filter(|value| **value != Scalar::Unknown)
                     })
                     .cloned()
-            })
+            })?;
+        spill_xml::finish(bytes, &anchors)
+    }
+
+    fn formula_is_dynamic(&self, key: Address, value: &Scalar) -> bool {
+        matches!(value, Scalar::Error("#SPILL!"))
+            || (self.model.arrays.get(&key).is_some_and(|array| array.dynamic) && !self.changes.edits.contains_key(&key))
     }
 }
 
@@ -1800,16 +2139,104 @@ struct CalculationSchedule {
     pending: HashMap<Address, FormulaPhase>,
     ready: VecDeque<Address>,
     waiting_on: BTreeMap<Address, Vec<Address>>,
+    range_reads: BTreeMap<Address, Vec<(usize, RangeRef)>>,
+    worksheet: Option<usize>,
+}
+
+fn current_serial() -> f64 {
+    let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
+    gridcraft_engine::calc::now_serial() + f64::from(offset.whole_seconds()) / 86_400.
+}
+
+fn note_body(text: &str) -> Result<&str, Error> {
+    let text = text.trim();
+    if text.is_empty() || text.encode_utf16().count() > formats::sheet::MAX_CELL_CHARS
+        || !text.chars().all(xml_tree::is_xml_char)
+    {
+        return Err(Error::Edit("Enter between 1 and 32,767 valid characters."));
+    }
+    Ok(text)
+}
+
+fn sheet_position(order: Option<&SheetOrder>, sheet: usize) -> usize {
+    order.and_then(|order| order.by_sheet.get(sheet)).copied().unwrap_or(sheet)
+}
+
+fn scalar_grid_value(value: &Scalar) -> Option<GridCell> {
+    let (text, kind) = match value {
+        Scalar::Number(n) => (n.to_string(), CellKind::Number),
+        Scalar::Boolean(b) => (if *b { "TRUE" } else { "FALSE" }.into(), CellKind::Boolean),
+        Scalar::Text(text) => (text.clone(), CellKind::Text),
+        Scalar::Error(error) => ((*error).into(), CellKind::Text),
+        Scalar::Blank | Scalar::Unknown => return None,
+    };
+    Some(GridCell { text, kind })
+}
+
+fn source_scalar(cell: &Source) -> Scalar {
+    if cell.error {
+        return cell.value.as_ref().map_or(Scalar::Unknown, |v| Scalar::error(&v.text));
+    }
+    let Some(value) = &cell.value else { return Scalar::Blank; };
+    match value.kind {
+        CellKind::Number => value.text.parse::<f64>().ok().filter(|n| n.is_finite()).map_or(Scalar::Unknown, Scalar::Number),
+        CellKind::Boolean => Scalar::Boolean(value.text == "TRUE"),
+        CellKind::Text => Scalar::Text(value.text.clone()),
+    }
+}
+
+fn legacy_array_result(result: gridcraft::FormulaResult, rows: usize, columns: usize) -> gridcraft::FormulaResult {
+    use gridcraft::FormulaResult::{Array, Scalar as Single};
+    let values = match result {
+        Single(Scalar::Unknown) => return Single(Scalar::Unknown),
+        Single(ref value) if value.text_len() * rows * columns > 8 << 20 => return Single(Scalar::Unknown),
+        Single(value) => vec![value; rows * columns],
+        Array { rows: height, columns: width, values } => {
+            let text_bytes: usize = values.iter().map(Scalar::text_len).sum();
+            let repeats = if height == 1 { rows } else { 1 } * if width == 1 { columns } else { 1 };
+            if text_bytes.saturating_mul(repeats) > 8 << 20 {
+                return Single(Scalar::Unknown);
+            }
+            (0..rows).flat_map(|row| {
+                let data = &values;
+                (0..columns).map(move |col| {
+                    let source_row = if height == 1 { 0 } else { row };
+                    let source_col = if width == 1 { 0 } else { col };
+                    if source_row < height && source_col < width {
+                        data[source_row * width + source_col].clone()
+                    } else {
+                        Scalar::Error("#N/A")
+                    }
+                })
+            }).collect()
+        }
+    };
+    Array { rows, columns, values }
+}
+
+fn clear_spill(changes: &mut Changes, key: Address) -> BTreeMap<Address, Scalar> {
+    let Some(range) = changes.spill_ranges.remove(&key) else { return BTreeMap::new(); };
+    range.iter().filter_map(|cell| {
+        let address = (key.0, cell.row, cell.col);
+        if address == key {
+            return None;
+        }
+        let (_, value) = changes.spill_values.remove(&address)?;
+        changes.spill_bytes -= value.text_len();
+        Some((address, value))
+    }).collect()
 }
 
 impl CalculationSchedule {
-    fn new(pending: HashMap<Address, FormulaPhase>) -> Self {
+    fn new(pending: HashMap<Address, FormulaPhase>, worksheet: Option<usize>) -> Self {
         let mut ready = VecDeque::from_iter(pending.keys().copied());
         ready.make_contiguous().sort_unstable();
         Self {
             pending,
             ready,
             waiting_on: BTreeMap::new(),
+            range_reads: BTreeMap::new(),
+            worksheet,
         }
     }
 
@@ -1836,9 +2263,200 @@ impl CalculationSchedule {
             }
         }
     }
+
+    fn invalidate(&mut self, results: &mut BTreeMap<Address, Scalar>, result_bytes: &mut usize, key: Address, anchor: Address) -> bool {
+        if key == anchor
+            || self.worksheet.is_some_and(|sheet| sheet != key.0)
+            || self.pending.contains_key(&key)
+        {
+            return false;
+        }
+        if let Some(value) = results.remove(&key) {
+            *result_bytes -= value.text_len();
+        }
+        self.range_reads.remove(&key);
+        self.pending.insert(key, FormulaPhase::Ready);
+        self.ready.push_back(key);
+        true
+    }
 }
 
 impl Model {
+    fn formula_source<'a>(&'a self, changes: &'a Changes, key: Address) -> Option<&'a str> {
+        match changes.edits.get(&key) {
+            Some(StoredValue::Formula(source)) => Some(source),
+            Some(_) => None,
+            None => self.source.get(&key)?.formula.as_deref(),
+        }
+    }
+
+    fn rewrite_calculation_formula(&self, changes: &Changes, source: &str) -> Option<String> {
+        if !source.contains('!') || self.names.as_slice() == &changes.all_names[..self.names.len()] {
+            return None;
+        }
+        let renames: Vec<_> = self.names.iter().zip(&changes.all_names)
+            .filter(|(old, new)| old != new)
+            .map(|(old, new)| (old.as_str(), new.as_str()))
+            .collect();
+        super::sheet_names::rewrite_reference(source, &renames)
+    }
+
+    fn calculation_book(&self, changes: &Changes, order: Option<&SheetOrder>) -> CalculationBook {
+        let names = order.map_or(changes.all_names.as_slice(), |order| &order.names);
+        let mut defined = self.parts.formula_names.clone();
+        for name in &mut defined {
+            name.scope = name.scope.map(|sheet| sheet_position(order, sheet));
+            if let Some(source) = self.rewrite_calculation_formula(changes, &name.formula) {
+                name.formula = source;
+            }
+        }
+        let tables = self.tables.iter().enumerate().flat_map(|(sheet, tables)| {
+            tables.iter().enumerate().map(move |(index, table)| {
+                (sheet_position(order, sheet), changes.tables.get(&(sheet, index)).map_or(table, |edit| &edit.table))
+            })
+        });
+        let mut book = formula_metadata::workbook(names, self.parts.date_1904, &defined, tables);
+        for sheet in 0..names.len() {
+            let Some(target) = book.sheet_mut(sheet_position(order, sheet)) else { continue; };
+            let layout = changes.layouts.get(&sheet).map(AsRef::as_ref)
+                .or_else(|| self.layouts.get(sheet).and_then(Option::as_ref));
+            if let Some(layout) = layout {
+                for &row in &layout.hidden_rows {
+                    target.rows.entry(row).or_default().hidden = true;
+                }
+            }
+            for (id, filter) in self.filters.get(sheet).into_iter().flatten().enumerate() {
+                filter.project(sheet, id, &changes.filters, target);
+            }
+        }
+        let source_keys = self.source.iter()
+            .filter(|(key, cell)| !changes.edits.contains_key(key) && !self.array_owners.contains_key(key) && (cell.value.is_some() || cell.formula.is_some()))
+            .map(|(&key, _)| key);
+        let edits = changes.edits.iter().filter_map(|(&key, value)| (!matches!(value, StoredValue::Blank)).then_some(key));
+        for key @ (sheet, row, col) in source_keys.chain(edits) {
+            let cell = if let Some(source) = self.formula_source(changes, key) {
+                Cell::formula(Formula {
+                    text: if changes.edits.contains_key(&key) {
+                        source.to_owned()
+                    } else {
+                        self.rewrite_calculation_formula(changes, source).unwrap_or_else(|| source.to_owned())
+                    },
+                    expr: None,
+                    array: None,
+                    dynamic: false,
+                })
+            } else {
+                // The host reads live values. A placeholder keeps the sparse index occupied.
+                Cell::value(Value::Bool(false))
+            };
+            if let Some(sheet) = book.sheet_mut(sheet_position(order, sheet)) {
+                sheet.cells.set(CellRef::new(row, col), cell);
+            }
+        }
+        for &(sheet, row, col) in changes.spill_values.keys() {
+            if let Some(sheet) = book.sheet_mut(sheet_position(order, sheet)) {
+                sheet.spill.insert(CellRef::new(row, col), Value::Empty);
+            }
+        }
+        for (&(sheet, row, col), &range) in &changes.spill_ranges {
+            if let Some(sheet) = book.sheet_mut(sheet_position(order, sheet)) {
+                sheet.spill_ranges.insert(CellRef::new(row, col), range);
+            }
+        }
+        self.parts.external_links.append_to(&mut book);
+        self.pivot_reports.project(&mut book, |sheet| sheet_position(order, sheet), |key| self.lookup(changes, key));
+        book
+    }
+
+    fn publish_array_result(
+        &self,
+        changes: &mut Changes,
+        key @ (sheet, row, col): Address,
+        result: gridcraft::FormulaResult,
+        projection: Option<&mut CalculationBook>,
+        order: Option<&SheetOrder>,
+    ) -> (Scalar, Vec<Address>) {
+        let mut affected = clear_spill(changes, key);
+        let mut projected = projection.and_then(|book| book.sheet_mut(sheet_position(order, sheet)));
+        let anchor = CellRef::new(row, col);
+        if let Some(target) = &mut projected
+            && let Some(previous) = target.spill_ranges.remove(&anchor)
+        {
+            target.clear_spill(previous);
+        }
+        let result = match result {
+            gridcraft::FormulaResult::Scalar(value) => value,
+            gridcraft::FormulaResult::Array { rows, columns, values } => {
+                let end = CellRef::new(row + rows as u32 - 1, col + columns as u32 - 1);
+                let range = RangeRef::new(anchor, end);
+                let layout = changes.layouts.get(&sheet).map(AsRef::as_ref)
+                    .or_else(|| self.layouts.get(sheet).and_then(Option::as_ref));
+                let blocked = !end.is_valid()
+                    || layout.is_some_and(|layout| layout.merges.iter().any(|merge| {
+                        range.intersects(&RangeRef::new(CellRef::new(merge.first_row, merge.first_col), CellRef::new(merge.last_row, merge.last_col)))
+                    }))
+                    || projected.as_ref().is_some_and(|sheet| {
+                        sheet.tables.iter().any(|table| table.range.intersects(&range))
+                            || sheet.cells.iter_range(range).any(|(cell, _)| cell != anchor)
+                    })
+                    || range.iter().any(|cell| changes.spill_values.contains_key(&(sheet, cell.row, cell.col)));
+                let text_bytes = values.iter().map(Scalar::text_len).sum::<usize>();
+                if blocked {
+                    Scalar::Error("#SPILL!")
+                } else if changes.spill_values.len() + values.len() > 500_000 || changes.spill_bytes + text_bytes > 64 << 20 {
+                    Scalar::Unknown
+                } else {
+                    changes.spill_ranges.insert(key, range);
+                    if let Some(target) = &mut projected {
+                        target.spill_ranges.insert(anchor, range);
+                    }
+                    let mut data = values.into_iter();
+                    let value = data.next().unwrap_or(Scalar::Blank);
+                    for (cell, scalar) in range.iter().skip(1).zip(data) {
+                        let address = (sheet, cell.row, cell.col);
+                        if affected.get(&address) == Some(&scalar) {
+                            affected.remove(&address);
+                        } else {
+                            affected.insert(address, Scalar::Blank);
+                        }
+                        changes.spill_bytes += scalar.text_len();
+                        changes.spill_values.insert(address, (key, scalar));
+                        if let Some(target) = &mut projected {
+                            target.spill.insert(cell, Value::Empty);
+                        }
+                    }
+                    value
+                }
+            }
+        };
+        (result, affected.into_keys().collect())
+    }
+
+    fn invalidate_spill_dependents(&self, changes: &mut Changes, schedule: &mut CalculationSchedule, anchor: Address, affected: Vec<Address>) {
+        let cells: BTreeSet<_> = affected.iter().copied().collect();
+        let range_readers: Vec<_> = schedule.range_reads.iter().filter_map(|(&key, reads)| {
+            reads.iter().any(|&(sheet, span)| cells.range(
+                (sheet, span.start.row, 0)..=(sheet, span.end.row, u32::MAX)
+            ).any(|&(_, _, col)| (span.start.col..=span.end.col).contains(&col))).then_some(key)
+        }).collect();
+        let mut queue = VecDeque::from(affected);
+        for key in range_readers {
+            if schedule.invalidate(&mut changes.results, &mut changes.result_bytes, key, anchor) {
+                queue.push_back(key);
+            }
+        }
+        while let Some(input) = queue.pop_front() {
+            for &key in self.dependents.get(&input).into_iter().flatten()
+                .filter(|key| !changes.edits.contains_key(key))
+                .chain(changes.dependents.get(&input).into_iter().flatten())
+            {
+                if schedule.invalidate(&mut changes.results, &mut changes.result_bytes, key, anchor) {
+                    queue.push_back(key);
+                }
+            }
+        }
+    }
+
     fn program<'a>(&'a self, changes: &'a Changes, key: &Address) -> Option<&'a Program> {
         changes.programs.get(key).map(Arc::as_ref).or_else(|| {
             (!changes.edits.contains_key(key))
@@ -1847,11 +2465,26 @@ impl Model {
         })
     }
 
-    fn recalculate(&self, changes: &mut Changes, changed: Vec<Address>) -> usize {
+    fn recalculate_with_order(&self, changes: &mut Changes, mut changed: Vec<Address>, order: Option<&SheetOrder>) -> usize {
+        if self.parts.calculation_options.mode == CalculationMode::Manual {
+            for key in changed {
+                clear_spill(changes, key);
+            }
+            return 0;
+        }
         if changed.is_empty() {
             return 0;
         }
+        let affected_spills: Vec<_> = changed.iter().copied()
+            .filter(|key| changes.spill_ranges.contains_key(key))
+            .collect();
+        for anchor in affected_spills {
+            if self.program(changes, &anchor).is_none_or(|p| p.extended.is_none()) {
+                changed.extend(clear_spill(changes, anchor).into_keys());
+            }
+        }
         let original_sheet_changed = changed.iter().any(|key| key.0 < self.names.len());
+        let changed_sheets: HashSet<_> = changed.iter().map(|key| key.0).collect();
         let mut dirty = HashMap::new();
         let mut queue = VecDeque::new();
         for &key in &changed {
@@ -1872,6 +2505,27 @@ impl Model {
                     .filter_map(|(&key, p)| p.dynamic.then_some(key)),
             )
         {
+            if !original_sheet_changed && key.0 < self.names.len()
+                && let Some(expr) = self.program(changes, &key).and_then(|p| p.extended.as_ref())
+            {
+                use gridcraft_engine::formula::{Expr, SheetSel};
+                let mut relevant = false;
+                expr.walk(&mut |node| {
+                    relevant |= match node {
+                        Expr::Call(name, _) => matches!(name.as_str(), "INDIRECT" | "OFFSET" | "SHEETS" | "LET" | "LAMBDA"),
+                        Expr::Ref(reference) => match &reference.sheet {
+                            SheetSel::Named(name) => changed_sheets.iter().any(|&sheet| changes.all_names[sheet].eq_ignore_ascii_case(name)),
+                            SheetSel::Span(..) => true,
+                            SheetSel::Current => false,
+                        },
+                        Expr::Name(_) | Expr::Invoke(..) => true,
+                        _ => false,
+                    };
+                });
+                if !relevant {
+                    continue;
+                }
+            }
             if let Entry::Vacant(slot) = dirty.entry(key) {
                 slot.insert(FormulaPhase::Ready);
                 queue.push_back(key);
@@ -1910,55 +2564,102 @@ impl Model {
                 }
             }
         }
-        self.calculate(changes, dirty)
+        self.calculate(changes, dirty, order)
     }
 
     // Track actual reads, including dynamic references, without recursing down
     // long chains. A formula waits for all unfinished inputs it used. Cycles
     // stay pending and never fall back to an old result.
-    fn calculate(&self, changes: &mut Changes, dirty: HashMap<Address, FormulaPhase>) -> usize {
-        let mut schedule = CalculationSchedule::new(dirty);
+    fn calculate(&self, changes: &mut Changes, dirty: HashMap<Address, FormulaPhase>, order: Option<&SheetOrder>) -> usize {
+        self.calculate_scope(changes, dirty, order, None)
+    }
+
+    fn calculate_scope(
+        &self,
+        changes: &mut Changes,
+        dirty: HashMap<Address, FormulaPhase>,
+        order: Option<&SheetOrder>,
+        worksheet: Option<usize>,
+    ) -> usize {
+        let mut schedule = CalculationSchedule::new(dirty, worksheet);
         let mut calculated = 0;
         let mut reads = 8_000_000usize;
+        let mut attempts = 500_000usize;
+        let now = current_serial();
+        let mut projection = None;
         for key in schedule.pending.keys() {
             if let Some(old) = changes.results.remove(key) {
                 changes.result_bytes -= old.text_len();
             }
         }
         while let Some(key) = schedule.ready.pop_front() {
-            if reads == 0 {
+            if reads == 0 || attempts == 0 {
                 break;
             }
+            attempts -= 1;
             let mut blocked = HashSet::new();
             let Some(program) = self.program(changes, &key) else {
                 schedule.pending.insert(key, FormulaPhase::Unavailable);
                 continue;
             };
-            let mut result = program.evaluate(
-                key,
-                &changes.all_names,
-                self.parts.date_1904,
-                |dep, mode| {
+            let mut range_reads = Vec::new();
+            let mut empty_reads = Vec::new();
+            let mut read = |dep, mode| {
+                    let owner = changes.spill_values.get(&dep).map_or(dep, |value| value.0);
                     if mode != ReadMode::Normal
                         && (self.program(changes, &dep).is_some_and(|p| p.subtotal)
-                            || (mode == ReadMode::VisibleSubtotal
-                                && self.hidden_rows.contains(&(dep.0, dep.1))))
+                            || (self.row_hidden(changes, dep.0, dep.1)
+                                && (mode == ReadMode::VisibleSubtotal || self.row_filtered(changes, dep.0, dep.1))))
                     {
                         return Scalar::Blank;
                     }
                     reads = reads.saturating_sub(1);
-                    if schedule.pending.contains_key(&dep) {
-                        blocked.insert(dep);
+                    if schedule.pending.contains_key(&owner) {
+                        blocked.insert(owner);
                         Scalar::Unknown
                     } else {
-                        self.lookup(changes, dep)
+                        let result = self.lookup(changes, dep);
+                        if program.extended.is_some() && result == Scalar::Blank && empty_reads.len() < 512 {
+                            let address = CellRef::new(dep.1, dep.2);
+                            empty_reads.push((dep.0, RangeRef::cell(address)));
+                        }
+                        result
                     }
-                },
-            );
+                };
+            let result = if let Some(expr) = &program.extended {
+                let book = projection.get_or_insert_with(|| self.calculation_book(changes, order));
+                let rewritten = self.formula_source(changes, key).and_then(|source| {
+                    if changes.edits.contains_key(&key) && source.contains('!') {
+                        gridcraft::parse(source)
+                    } else {
+                        self.rewrite_calculation_formula(changes, source).and_then(|rewritten| gridcraft::parse(&rewritten))
+                    }
+                });
+                let origin = (sheet_position(order, key.0), key.1, key.2);
+                gridcraft::evaluate_tracking_ranges(
+                    rewritten.as_ref().unwrap_or(expr), origin, book, &self.parts.external_links, now,
+                    &mut |(sheet, row, col), mode| {
+                        read((order.map_or(sheet, |order| order.by_position[sheet]), row, col), mode)
+                    },
+                    &mut |sheet, range| {
+                        if range_reads.len() < 512 {
+                            range_reads.push((order.map_or(sheet, |order| order.by_position[sheet]), range));
+                        }
+                    },
+                )
+            } else {
+                gridcraft::FormulaResult::Scalar(program.evaluate(
+                    key, &changes.all_names, self.parts.date_1904, read,
+                ))
+            };
             if let Some(remaining) = NonZeroUsize::new(blocked.len()) {
                 schedule.wait(key, blocked, remaining);
                 continue;
             }
+            let result = if let Some(array) = changes.legacy_arrays.get(&key).or_else(|| self.arrays.get(&key)).filter(|array| !array.dynamic) {
+                legacy_array_result(result, (array.last_row - key.1 + 1) as usize, (array.last_col - key.2 + 1) as usize)
+            } else { result };
+            let (mut result, affected) = self.publish_array_result(changes, key, result, projection.as_mut(), order);
             if changes.result_bytes + result.text_len() > 64 << 20 {
                 result = Scalar::Unknown;
             }
@@ -1966,13 +2667,40 @@ impl Model {
             calculated += usize::from(result != Scalar::Unknown);
             changes.results.insert(key, result);
             schedule.complete(key);
+            if !range_reads.is_empty() || !empty_reads.is_empty() {
+                range_reads.extend(empty_reads);
+                schedule.range_reads.insert(key, range_reads);
+            }
+            if !affected.is_empty() {
+                self.invalidate_spill_dependents(changes, &mut schedule, key, affected);
+            }
         }
+        calculated += self.recalculate_iterative(changes, &mut schedule, order);
         for (key, _) in schedule.pending {
+            clear_spill(changes, key);
             changes.results.insert(key, Scalar::Unknown);
         }
         calculated
     }
+    fn row_hidden(&self, changes: &Changes, sheet: usize, row: u32) -> bool {
+        changes.layouts.get(&sheet).map_or_else(
+            || self.layouts.get(sheet).and_then(Option::as_ref).is_some_and(|layout| layout.hidden_rows.contains(&row)),
+            |layout| layout.hidden_rows.contains(&row),
+        )
+    }
+
+    fn row_filtered(&self, changes: &Changes, sheet: usize, row: u32) -> bool {
+        let layout = changes.layouts.get(&sheet).map(AsRef::as_ref)
+            .or_else(|| self.layouts.get(sheet).and_then(Option::as_ref));
+        layout.and_then(|layout| layout.advanced_filtered_rows.as_ref()).is_some_and(|rows| rows.contains(&row))
+        || self.filters.get(sheet).is_some_and(|filters| filters.iter().enumerate().any(|(id, filter)| {
+            filter.applies_to_row(sheet, id, row, &changes.filters)
+        }))
+    }
     fn lookup(&self, changes: &Changes, key: Address) -> Scalar {
+        if let Some((_, value)) = changes.spill_values.get(&key) {
+            return value.clone();
+        }
         if let Some(v) = changes.edits.get(&key) {
             return match v {
                 StoredValue::Boolean(b) => Scalar::Boolean(*b),
@@ -1985,6 +2713,9 @@ impl Model {
                     .cloned()
                     .unwrap_or(Scalar::Unknown),
             };
+        }
+        if self.array_owners.contains_key(&key) {
+            return Scalar::Blank;
         }
         let Some(cell) = self.source.get(&key) else {
             return Scalar::Blank;
@@ -2004,24 +2735,6 @@ impl Model {
                 return Scalar::Unknown;
             }
         }
-        if cell.error {
-            return cell
-                .value
-                .as_ref()
-                .map_or(Scalar::Unknown, |v| Scalar::error(&v.text));
-        }
-        let Some(value) = &cell.value else {
-            return Scalar::Blank;
-        };
-        match value.kind {
-            CellKind::Number => value
-                .text
-                .parse::<f64>()
-                .ok()
-                .filter(|n| n.is_finite())
-                .map_or(Scalar::Unknown, Scalar::Number),
-            CellKind::Boolean => Scalar::Boolean(value.text == "TRUE"),
-            CellKind::Text => Scalar::Text(value.text.clone()),
-        }
+        source_scalar(cell)
     }
 }

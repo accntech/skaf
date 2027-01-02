@@ -100,7 +100,7 @@ fn editable_book(formula_type: &str) -> Vec<u8> {
                 <definedName name="Dynamic">OFFSET(Income!$A$1,0,0)</definedName>
                 <definedName name="Hidden" hidden="1">Income!$A$1</definedName>
             </definedNames>
-            <calcPr calcId="191029" calcMode="manual" fullCalcOnLoad="0" />
+            <calcPr calcId="191029" calcMode="auto" fullCalcOnLoad="0" />
             </workbook>"#,
         ),
         (
@@ -244,7 +244,7 @@ fn saves_literal_edits_and_recalculates_formulas_across_sheets() {
     assert!(formula.contains("<f>Income!A1*2</f>"));
     assert!(formula.contains("<v>11</v>"));
     let main = text(&mut saved_parts, "xl/workbook.xml");
-    assert!(main.contains(r#"calcMode="manual""#));
+    assert!(main.contains(r#"calcMode="auto""#));
     assert!(main.contains(r#"fullCalcOnLoad="1""#));
     assert!(main.contains(r#"calcCompleted="0""#));
     let strings = text(&mut saved_parts, "xl/sharedStrings.xml");
@@ -253,16 +253,14 @@ fn saves_literal_edits_and_recalculates_formulas_across_sheets() {
 }
 
 #[test]
-fn declines_array_formula_saves_without_touching_original_bytes() {
+fn saves_fixed_array_results_without_touching_original_bytes() {
     let original = editable_book(r#" t="array" ref="A1:B2""#);
     let mut workbook = WorkbookEditor::open(&original).unwrap();
     workbook.set_cell(0, 0, 0, CellValue::Number(9.0)).unwrap();
-    assert!(matches!(
-        workbook.save_bytes(),
-        Err(Error::Edit(
-            "Array formulas and data tables require a spreadsheet application."
-        ))
-    ));
+    let saved = workbook.save_bytes().unwrap();
+    let copy = WorkbookSession::open(saved.into()).unwrap();
+    assert_eq!(copy.cell(1, 0, 0).unwrap().value.unwrap().text, "18");
+    assert_eq!(copy.cell(1, 1, 1).unwrap().value.unwrap().text, "18");
     assert_eq!(workbook.workbook().read_sheet(1).unwrap().rows, [["4"]]);
 }
 
@@ -573,6 +571,269 @@ fn recalculates_dynamic_references_and_preserves_typed_results() {
         assert_eq!(info.value, book.cell(1, 0, c).unwrap().value);
     }
     assert_eq!(copy.cell(1, 0, 7).unwrap().state, CellState::Error);
+}
+
+#[test]
+fn extended_functions_recalculate_in_workbooks_and_save_typed_results() {
+    let bytes = formula_book(
+        r#"<row r="1"><c r="A1"><v>3</v></c><c r="B1"><v>5</v></c></row>
+        <row r="2"><c r="A2"><v>7</v></c><c r="B2"><v>8</v></c></row>"#,
+    );
+    let mut book = WorkbookSession::open(bytes.into()).unwrap();
+    for (column, formula, expected) in [
+        (2, "XLOOKUP(7,A1:A2,B1:B2)", "8"),
+        (3, "SUMIFS(B1:B2,A1:A2,\">4\")", "8"),
+        (4, "SUM(A:A)", "10"),
+        (5, "SUM(A1:A2*B1:B2)", "71"),
+        (6, "IFERROR(1/0,INDIRECT(\"R1C2\",FALSE))", "5"),
+        (7, "SUM(Income:Sheet2!A1)", "5"),
+        (8, "SUM((A1:A2 B2:A2))", "7"),
+        (9, "IFERROR(50,J1)", "50"),
+    ] {
+        let formula = formula.replace("Income:Sheet2", &format!("Income:{}", book.sheet_names()[1]));
+        book.edit_cell(1, 0, column, CellValue::Formula(&formula)).unwrap();
+        assert_eq!(book.cell(1, 0, column).unwrap().value.unwrap().text, expected, "{formula}");
+    }
+    book.edit_cell(1, 1, 1, CellValue::Number(20.)).unwrap();
+    let copy = WorkbookSession::open(book.save_bytes().unwrap().into()).unwrap();
+    for (column, expected) in [(2, "20"), (3, "20"), (4, "10"), (5, "155")] {
+        let info = copy.cell(1, 0, column).unwrap();
+        assert_eq!(info.value.unwrap().text, expected);
+        assert_eq!(info.saved.unwrap().text, expected);
+    }
+}
+
+#[test]
+fn sparse_spills_update_dependents_clear_children_and_report_obstruction() {
+    let bytes = formula_book(r#"<row r="1"><c r="F1"><v>3</v></c></row>"#);
+    let mut book = WorkbookSession::open(bytes.into()).unwrap();
+    book.edit_cell(1, 0, 0, CellValue::Formula("D2+1")).unwrap();
+    book.edit_cell(1, 0, 1, CellValue::Formula("ROWS(D1#)")).unwrap();
+    book.edit_cell(1, 0, 3, CellValue::Formula("SEQUENCE(F1,1,10)")).unwrap();
+    assert_eq!(book.cell(1, 0, 0).unwrap().value.unwrap().text, "12");
+    assert_eq!(book.cell(1, 0, 1).unwrap().value.unwrap().text, "3");
+    assert_eq!(book.cell(1, 2, 3).unwrap().value.unwrap().text, "12");
+    assert!(!book.can_edit_cell(1, 2, 3));
+    book.edit_cell(1, 0, 5, CellValue::Number(1.)).unwrap();
+    assert_eq!(book.cell(1, 0, 0).unwrap().value.unwrap().text, "1");
+    assert_eq!(book.cell(1, 0, 1).unwrap().value.unwrap().text, "1");
+    assert_eq!(book.cell(1, 2, 3).unwrap().state, CellState::Blank);
+    book.edit_cell(1, 2, 3, CellValue::Text("obstacle")).unwrap();
+    book.edit_cell(1, 0, 5, CellValue::Number(3.)).unwrap();
+    assert_eq!(book.cell(1, 0, 3).unwrap().value.unwrap().text, "#SPILL!");
+    book.edit_cell(1, 2, 3, CellValue::Blank).unwrap();
+    assert_eq!(book.cell(1, 2, 3).unwrap().value.unwrap().text, "12");
+}
+
+#[test]
+fn sparse_aggregate_retries_when_an_array_fills_a_previously_empty_column() {
+    let original = formula_book("");
+    let mut book = WorkbookSession::open(original.clone().into()).unwrap();
+    book.edit_cell(1, 0, 0, CellValue::Formula("SUM(E:E)")).unwrap();
+    book.edit_cell(1, 0, 3, CellValue::Formula("SEQUENCE(2,2)")).unwrap();
+    assert_eq!(book.cell(1, 0, 0).unwrap().value.unwrap().text, "6");
+    if let Some(folder) = std::env::var_os("SKAF_SHEETS_INTEROP_CAPTURE") {
+        let folder = std::path::PathBuf::from(folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let source = folder.join("original.xlsx");
+        std::fs::write(&source, new_workbook().unwrap()).unwrap();
+        let mut copy = WorkbookSession::open(std::fs::read(&source).unwrap().into()).unwrap();
+        copy.edit_cell(0, 0, 0, CellValue::Formula("SUM(E:E)")).unwrap();
+        copy.edit_cell(0, 0, 3, CellValue::Formula("SEQUENCE(2,2)")).unwrap();
+        std::fs::write(folder.join("dynamic-array.xlsx"), copy.save_bytes().unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn array_with_empty_first_cell_reports_a_calculated_anchor() {
+    let mut book = WorkbookSession::open(new_workbook().unwrap().into()).unwrap();
+    book.edit_cell(0, 0, 1, CellValue::Number(3.)).unwrap();
+    book.edit_cell(0, 0, 3, CellValue::Formula("TRANSPOSE(A1:B1)")).unwrap();
+    assert_eq!(book.cell(0, 0, 3).unwrap().state, CellState::Calculated);
+    assert_eq!(book.cell(0, 1, 3).unwrap().value.unwrap().text, "3");
+}
+
+#[test]
+fn cell_validation_lists_use_live_range_values_and_respect_hidden_arrows() {
+    let fixture = editable_book("");
+    let bytes = opc::rewrite_parts(
+        &fixture,
+        &opc::Limits::new(100, 8 << 20, 16 << 20),
+        [(SECOND_SHEET.to_owned(), br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+          <sheetData><row r="1"><c r="A1"><v>4</v></c></row><row r="2"><c r="A2" t="b"><v>1</v></c></row></sheetData>
+          <dataValidations count="3">
+            <dataValidation type="list" sqref="C1"><formula1>$A$1:$A$2</formula1></dataValidation>
+            <dataValidation type="list" sqref="C2"><formula1>"Red,=literal"</formula1></dataValidation>
+            <dataValidation type="list" showDropDown="1" sqref="C3"><formula1>"Hidden"</formula1></dataValidation>
+          </dataValidations></worksheet>"#.to_vec())].into(),
+    ).unwrap();
+    let mut book = WorkbookSession::open(bytes.into()).unwrap();
+    assert!(book.validation_list(1, 0, 0).is_none());
+    assert_eq!(book.validation_list(1, 2, 2), Some(Vec::new()));
+    let list = book.validation_list(1, 0, 2).unwrap();
+    assert_eq!(list[0], GridCell { text: "4".into(), kind: CellKind::Number });
+    assert_eq!(list[1], GridCell { text: "TRUE".into(), kind: CellKind::Boolean });
+    assert_eq!(book.validation_list(1, 1, 2).unwrap()[1], GridCell { text: "=literal".into(), kind: CellKind::Text });
+    book.edit_cell(1, 0, 0, CellValue::Number(9.)).unwrap();
+    assert_eq!(book.validation_list(1, 0, 2).unwrap()[0].text, "9");
+}
+
+#[test]
+fn value_filter_preserves_manual_hidden_rows_updates_subtotal_and_round_trips() {
+    let fixture = editable_book("");
+    let bytes = opc::rewrite_parts(
+        &fixture,
+        &opc::Limits::new(100, 8 << 20, 16 << 20),
+        [(SECOND_SHEET.to_owned(), br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+          <sheetData>
+            <row r="1"><c r="A1" t="inlineStr"><is><t>Region</t></is></c><c r="C1"><f>SUBTOTAL(109,B2:B4)</f></c></row>
+            <row r="2"><c r="A2" t="inlineStr"><is><t>East</t></is></c><c r="B2"><v>5</v></c></row>
+            <row r="3"><c r="A3" t="inlineStr"><is><t>West</t></is></c><c r="B3"><v>7</v></c></row>
+            <row r="4" hidden="1" ht="19" customHeight="1"><c r="A4" t="inlineStr"><is><t>East</t></is></c><c r="B4"><v>2</v></c></row>
+          </sheetData><autoFilter ref="A1:B4"/></worksheet>"#.to_vec())].into(),
+    ).unwrap();
+    let mut book = WorkbookSession::open(bytes.into()).unwrap();
+    assert_eq!(book.auto_filter(1, 0, 0).unwrap().values, ["East", "West"]);
+    assert!(book.set_auto_filter(1, 0, 0, Some(&["East".into()]), false).unwrap());
+    assert_eq!(book.cell(1, 0, 2).unwrap().value.unwrap().text, "5");
+    assert!(book.sheet_layout(1).unwrap().hidden_rows.contains(&2));
+    let mut copy = WorkbookSession::open(book.save_bytes().unwrap().into()).unwrap();
+    assert_eq!(copy.auto_filter(1, 0, 0).unwrap().selected.unwrap(), ["East"]);
+    assert!(copy.set_auto_filter(1, 0, 0, None, false).unwrap());
+    assert_eq!(copy.cell(1, 0, 2).unwrap().value.unwrap().text, "12");
+    assert_eq!(copy.sheet_layout(1).unwrap().hidden_rows, [3].into());
+}
+
+#[test]
+fn paste_validation_splits_existing_ranges_and_rebases_cross_workbook_formulas() {
+    let source = opc::rewrite_parts(
+        &editable_book(""),
+        &opc::Limits::new(100, 8 << 20, 16 << 20),
+        [(SECOND_SHEET.to_owned(), br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+          <sheetData/><dataValidations count="1"><dataValidation type="whole" operator="greaterThan" sqref="A1:B2 D1" showErrorMessage="1"><formula1>C1</formula1></dataValidation></dataValidations></worksheet>"#.to_vec())].into(),
+    ).unwrap();
+    let mut book = WorkbookSession::open(source.into()).unwrap();
+    let original = book.validation_rule(1, 0, 0).unwrap();
+    let validation = serde_json::from_slice(&serde_json::to_vec(&original).unwrap()).unwrap();
+    assert!(book.paste_validation_rules(1, &[(0, 0, None)]).unwrap());
+    let updated = book.save_recovery_base().unwrap();
+    let reopened = WorkbookSession::open(updated.into()).unwrap();
+    assert!(reopened.validation_rule(1, 0, 0).is_none());
+    let remaining = serde_json::to_value(reopened.validation_rule(1, 0, 1)).unwrap();
+    assert_eq!(remaining["formulas"][0], "D1");
+    assert!(reopened.validation_rule(1, 1, 0).is_some());
+    assert!(reopened.validation_rule(1, 0, 3).is_some());
+    let mut copy = WorkbookSession::open(new_workbook().unwrap().into()).unwrap();
+    let added = copy.add_sheet().unwrap();
+    assert!(copy.paste_validation_rules(added, &[(4, 2, Some(validation))]).unwrap());
+    let saved = copy.save_bytes().unwrap();
+    if let Some(folder) = std::env::var_os("SKAF_LOCAL_PARITY_CAPTURE") {
+        let folder = std::path::PathBuf::from(folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("validation-paste.xlsx"), &saved).unwrap();
+    }
+    let copied = WorkbookSession::open(saved.into()).unwrap();
+    let target = serde_json::to_value(copied.validation_rule(added, 4, 2)).unwrap();
+    assert_eq!(target["formulas"][0], "E5");
+    assert_eq!(target["attributes"][0], serde_json::json!(["type", "whole"]));
+}
+
+#[test]
+fn paste_validation_preserves_extended_list_storage_and_other_destinations() {
+    let source = opc::rewrite_parts(&editable_book(""), &opc::Limits::new(100, 8 << 20, 16 << 20),
+        [(SECOND_SHEET.to_owned(), br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+          <sheetData/><extLst><ext uri="{CCE6A557-97BC-4B89-ADB6-D9C93CAAB3DF}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">
+          <x14:dataValidations count="1"><x14:dataValidation type="list" showErrorMessage="1"><x14:formula1><xm:f>"Red,Green"</xm:f></x14:formula1><xm:sqref>A1:A2</xm:sqref></x14:dataValidation></x14:dataValidations>
+          </ext></extLst></worksheet>"#.to_vec())].into(),
+    ).unwrap();
+    let mut book = WorkbookSession::open(source.into()).unwrap();
+    let rule = book.validation_rule(1, 0, 0).unwrap();
+    let mut dest = WorkbookSession::open(new_workbook().unwrap().into()).unwrap();
+    dest.paste_validation_rules(0, &[(7, 6, Some(rule))]).unwrap();
+    let output = dest.save_bytes().unwrap();
+    let reopened = WorkbookSession::open(output.into()).unwrap();
+    assert_eq!(reopened.validation_list(0, 7, 6).unwrap().iter().map(|cell| cell.text.as_str()).collect::<Vec<_>>(), ["Red", "Green"]);
+    book.paste_validation_rules(1, &[(0, 0, None)]).unwrap();
+    let source = WorkbookSession::open(book.save_bytes().unwrap().into()).unwrap();
+    assert!(source.validation_list(1, 0, 0).is_none());
+    assert_eq!(source.validation_list(1, 1, 0).unwrap().len(), 2);
+}
+
+#[test]
+fn advanced_filters_edit_imported_criteria_and_round_trip_colors_dates_and_icons() {
+    let fixture = editable_book("");
+    let body = br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+        <row r="1"><c r="A1" t="inlineStr"><is><t>Value</t></is></c><c r="B1" t="inlineStr"><is><t>Group</t></is></c></row>
+        <row r="2" hidden="1"><c r="A2"><v>1</v></c><c r="B2" t="inlineStr"><is><t>Keep</t></is></c></row>
+        <row r="3"><c r="A3"><v>4</v></c><c r="B3" t="inlineStr"><is><t>Keep</t></is></c></row>
+        <row r="4"><c r="A4"><v>8</v></c><c r="B4" t="inlineStr"><is><t>Other</t></is></c></row>
+        <row r="5"><c r="A5"><v>45292</v></c><c r="B5" t="inlineStr"><is><t>Other</t></is></c></row>
+      </sheetData><autoFilter ref="A1:B5"><filterColumn colId="0"><customFilters><customFilter operator="greaterThan" val="3"/></customFilters></filterColumn></autoFilter>
+      <conditionalFormatting sqref="A2:A4"><cfRule type="iconSet" priority="1"><iconSet iconSet="3Arrows"><cfvo type="percent" val="0"/><cfvo type="num" val="3"/><cfvo type="num" val="7"/></iconSet></cfRule></conditionalFormatting></worksheet>"#;
+    let source = opc::rewrite_parts(&fixture, &opc::Limits::new(100, 8 << 20, 16 << 20), [(SECOND_SHEET.to_owned(), body.to_vec())].into()).unwrap();
+    let mut book = WorkbookSession::open(source.into()).unwrap();
+    let hidden = |book: &WorkbookSession| book.sheet_layout(1).unwrap().hidden_rows.clone();
+    assert!(matches!(book.auto_filter(1, 0, 0).unwrap().rule, Some(AutoFilterRule::Compare { .. })));
+    assert!(book.auto_filter_has_rules(1, 0, 1));
+    assert_eq!(book.auto_filter_value(1, 2, 0).as_deref(), Some("4"));
+    assert_eq!(
+        book.conditional_icons(1, 0, 0..=4).collect::<Vec<_>>(),
+        [(1, "3Arrows", 0), (2, "3Arrows", 1), (3, "3Arrows", 2)]
+    );
+    assert_eq!(hidden(&book), [1].into());
+    let icon = AutoFilterRule::Icon { set: "3Arrows".into(), index: Some(1) };
+    assert!(book.set_auto_filter_rule(1, 0, 0, Some(icon.clone())).unwrap());
+    assert_eq!(hidden(&book), [1, 3, 4].into());
+    let mut book = WorkbookSession::open(book.save_bytes().unwrap().into()).unwrap();
+    assert_eq!(book.auto_filter(1, 0, 0).unwrap().rule, Some(icon));
+    let date = AutoFilterRule::Values { values: Default::default(), blanks: false, dates: vec![FilterDateGroup {
+        year: 2024, month: Some(1), day: Some(1), hour: None, minute: None, second: None,
+    }] };
+    assert!(book.set_auto_filter_rule(1, 0, 0, Some(date.clone())).unwrap());
+    assert_eq!(hidden(&book), [1, 2, 3].into());
+    let mut book = WorkbookSession::open(book.save_bytes().unwrap().into()).unwrap();
+    assert_eq!(book.auto_filter(1, 0, 0).unwrap().rule, Some(date));
+    book.format_cells(1, (2, 0), (2, 0), |style| style.fill = Some(0xffaabb)).unwrap();
+    let color = AutoFilterRule::Color { fill: true, rgb: 0xffaabb };
+    assert!(book.set_auto_filter_rule(1, 0, 0, Some(color.clone())).unwrap());
+    assert_eq!(hidden(&book), [1, 3, 4].into());
+    let mut book = WorkbookSession::open(book.save_bytes().unwrap().into()).unwrap();
+    assert_eq!(book.auto_filter(1, 0, 0).unwrap().rule, Some(color));
+    assert!(book.set_auto_filter_rule(1, 0, 0, Some(AutoFilterRule::Ranked { count: 2, bottom: true, percent: false })).unwrap());
+    assert_eq!(hidden(&book), [3, 4].into());
+    assert!(book.set_auto_filter_rule(1, 0, 0, Some(AutoFilterRule::Dynamic(FilterPeriod::AboveAverage))).unwrap());
+    assert_eq!(hidden(&book), [1, 2, 3].into());
+    assert!(book.set_auto_filter_rule(1, 0, 0, None).unwrap());
+    assert!(hidden(&book).is_empty());
+    book.set_auto_filter(1, 0, 1, Some(&["Keep".into()]), false).unwrap();
+    book.set_auto_filter_rule(1, 0, 0, Some(AutoFilterRule::Ranked { count: 1, bottom: false, percent: false })).unwrap();
+    assert_eq!(hidden(&book), [1, 3, 4].into());
+    if let Some(folder) = std::env::var_os("SKAF_LOCAL_PARITY_CAPTURE") {
+        let folder = std::path::PathBuf::from(folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut copy = WorkbookSession::open(include_bytes!("../testdata/worksheet-table-totals.xlsx").as_slice().into()).unwrap();
+        copy.set_auto_filter_rule(0, 0, 1, Some(AutoFilterRule::Compare {
+            first: FilterCondition { comparison: FilterComparison::Greater, value: "3".into() }, second: None, and: true,
+        })).unwrap();
+        std::fs::write(folder.join("advanced-filter.xlsx"), copy.save_bytes().unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn toggles_worksheet_filter_on_a_new_workbook_without_losing_pending_values() {
+    let mut book = WorkbookSession::open(new_workbook().unwrap().into()).unwrap();
+    book.edit_cell(0, 0, 0, CellValue::Text("Amount")).unwrap();
+    book.edit_cell(0, 1, 0, CellValue::Number(2.)).unwrap();
+    book.edit_cell(0, 2, 0, CellValue::Number(5.)).unwrap();
+    let range = CellMerge { first_row: 0, first_col: 0, last_row: 2, last_col: 0 };
+    book.toggle_sheet_auto_filter(0, range).unwrap();
+    assert_eq!(book.auto_filter(0, 0, 0).unwrap().values, ["2", "5"]);
+    book.set_auto_filter(0, 0, 0, Some(&["2".into()]), false).unwrap();
+    assert!(book.sheet_layout(0).unwrap().hidden_rows.contains(&2));
+    book.toggle_sheet_auto_filter(0, range).unwrap();
+    assert!(book.auto_filter(0, 0, 0).is_none());
+    assert!(book.sheet_layout(0).unwrap().hidden_rows.is_empty());
+    assert_eq!(book.cell(0, 2, 0).unwrap().value.unwrap().text, "5");
 }
 
 #[test]

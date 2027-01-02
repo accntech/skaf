@@ -51,6 +51,7 @@ pub(super) fn clone_parts(
                         | "chartStyle"
                         | "chartColorStyle"
                         | "image"
+                        | "printerSettings"
                 )
             {
                 return Err(Error::Edit(
@@ -119,7 +120,7 @@ pub(super) fn clone_parts(
                     ));
                 }
                 update_copied_ids(&mut tree, &comment_ids);
-                if part.kind == "chart" {
+                if matches!(part.kind.as_str(), "chart" | "drawing") {
                     sheet_names::rewrite_elements(&mut tree, renamed);
                 }
                 opc::encode_xml(&tree)
@@ -175,6 +176,9 @@ fn standard_content_type(kind: &str) -> Option<&'static str> {
         "chart" => Some("application/vnd.openxmlformats-officedocument.drawingml.chart+xml"),
         "chartStyle" => Some("application/vnd.ms-office.chartstyle+xml"),
         "chartColorStyle" => Some("application/vnd.ms-office.chartcolorstyle+xml"),
+        "printerSettings" => {
+            Some("application/vnd.openxmlformats-officedocument.spreadsheetml.printerSettings")
+        }
         _ => None,
     }
 }

@@ -5,7 +5,7 @@ use opc::{LazyPackage, Rels};
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 use xml_tree::{Canonical, Doctype, El, Local, Node, Options};
 
-use super::{Coord, grid, part_name, qualified};
+use super::{Coord, grid, part_name, qualified, session::clipboard_metadata::{ClipboardComment, ClipboardMessage}};
 use crate::Error;
 
 mod package;
@@ -15,6 +15,225 @@ pub(super) use package::PartEdits;
 const NAMESPACE: &str = "http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments";
 const NAMES: Canonical<'static> = Canonical::new(&[("tc", NAMESPACE)]);
 const LOCAL_AUTHOR: &str = "Skaf";
+
+pub(super) fn create_note(
+    position: Coord,
+    text: &str,
+    worksheet: &str,
+    bytes: &[u8],
+    edits: &PartEdits,
+) -> Result<(CellComment, PartEdits), Error> {
+    create_note_record(position, text, LOCAL_AUTHOR, false, worksheet, bytes, edits)
+}
+
+fn create_note_record(
+    position: Coord,
+    text: &str,
+    author: &str,
+    replace: bool,
+    worksheet: &str,
+    bytes: &[u8],
+    edits: &PartEdits,
+) -> Result<(CellComment, PartEdits), Error> {
+    grid::coordinate(position.0, position.1)?;
+    let mut package = LazyPackage::open(bytes, &super::PACKAGE_LIMITS)?;
+    let mut changes = PartEdits::default();
+    let (path, mut notes) =
+        changes.open_or_create(&mut package, edits, worksheet, CommentPart::LegacyNote)?;
+    if notes.child(Local("authors")).is_none() {
+        let authors = El::new(qualified(&notes, "authors"));
+        notes.children.insert(0, authors.into());
+    }
+    let authors = notes
+        .child_mut(Local("authors"))
+        .ok_or(Error::Edit("The note author list is missing."))?;
+    let encoded_author = grid::encode_text(author);
+    let author_id = authors
+        .children(Local("author"))
+        .position(|entry| entry.text() == encoded_author);
+    let author_id = author_id.unwrap_or_else(|| {
+        let index = authors.children(Local("author")).count();
+        authors.push(El::new(qualified(authors, "author")).with_text(encoded_author));
+        index
+    });
+    if notes.child(Local("commentList")).is_none() {
+        let list = El::new(qualified(&notes, "commentList"));
+        insert_before_extensions(&mut notes, list);
+    }
+    let list = notes
+        .child_mut(Local("commentList"))
+        .ok_or(Error::Edit("The note list is missing."))?;
+    let existing = list.children.iter().position(|node| {
+        matches!(node, Node::El(el) if el.is(Local("comment")) && location(el) == Some(position))
+    });
+    if existing.is_some() && !replace {
+        return Err(Error::Edit("This cell already has a note."));
+    }
+    let mut note = El::new(qualified(list, "comment"))
+        .with_attr("ref", grid::reference(position))
+        .with_attr("authorId", author_id);
+    note.push(note_text(&note, text));
+    if let Some(index) = existing {
+        list.children[index] = note.into();
+    } else {
+        list.push(note);
+    }
+    changes.add_note_shape(
+        &mut package,
+        edits,
+        worksheet,
+        position,
+        list.children(Local("comment")).filter_map(location),
+    )?;
+    changes.set(path.clone(), &notes)?;
+    let comment = CellComment {
+        root: CommentMessage {
+            author: Some(author.to_owned()),
+            text: text.to_owned(),
+            timestamp: None,
+        },
+        replies: Vec::new(),
+        part: path.into(),
+        thread_id: None,
+        editable: true,
+        resolved: false,
+    };
+    Ok((comment, changes))
+}
+
+/// Create the threaded record together with its drawing and fallback note.
+pub(super) fn create_thread(
+    position: Coord,
+    text: &str,
+    workbook: &str,
+    worksheet: &str,
+    bytes: &[u8],
+    edits: &PartEdits,
+) -> Result<(CellComment, PartEdits), Error> {
+    let snapshot = ClipboardComment {
+        root: ClipboardMessage {
+            author: Some(LOCAL_AUTHOR.to_owned()),
+            text: text.to_owned(),
+            timestamp: Some(OffsetDateTime::now_utc().format(&Rfc3339).map_err(|_| Error::Edit("Invalid comment date."))?),
+        },
+        replies: vec![],
+        threaded: true,
+        resolved: false,
+    };
+    paste_comment(position, &snapshot, workbook, worksheet, bytes, edits, None)
+}
+
+pub(super) fn paste_comment(
+    position: Coord,
+    snapshot: &ClipboardComment,
+    workbook: &str,
+    worksheet: &str,
+    bytes: &[u8],
+    edits: &PartEdits,
+    existing: Option<&CellComment>,
+) -> Result<(CellComment, PartEdits), Error> {
+    let validate = |message: &ClipboardMessage| {
+        let text = message.text.as_str();
+        if text.is_empty() || text.encode_utf16().count() > formats::sheet::MAX_CELL_CHARS
+            || !text.chars().all(xml_tree::is_xml_char)
+            || message.author.as_ref().is_some_and(|author| {
+                author.len() > 1024 || !author.chars().all(xml_tree::is_xml_char)
+            })
+        {
+            return Err(Error::Edit("The clipboard contains an invalid comment."));
+        }
+        Ok(())
+    };
+    validate(&snapshot.root)?;
+    for reply in &snapshot.replies {
+        validate(reply)?;
+    }
+    let author = snapshot.root.author.as_deref().unwrap_or_default();
+    let (mut comment, mut changes) =
+        create_note_record(position, &snapshot.root.text, author, existing.is_some(), worksheet, bytes, edits)?;
+    let mut package = LazyPackage::open(bytes, &super::PACKAGE_LIMITS)?;
+    let old_id = existing.and_then(|comment| comment.thread_id.as_deref());
+    let clear_old_thread = |thread: &mut El| {
+        if let Some(id) = old_id {
+            thread.children.retain(|node| {
+                !matches!(node, Node::El(el) if el.is(Local("threadedComment"))
+                    && (el.attr("id") == Some(id) || el.attr("parentId") == Some(id)))
+            });
+        }
+    };
+    if !snapshot.threaded {
+        if let Some(existing) = existing.filter(|_| old_id.is_some()) {
+            let mut thread = read_part(&mut package, &existing.part, edits)?;
+            clear_old_thread(&mut thread);
+            changes.set(existing.part.to_string(), &thread)?;
+        }
+        return Ok((comment, changes));
+    }
+    let (people_path, mut people) =
+        changes.open_or_create(&mut package, edits, workbook, CommentPart::People)?;
+    let (thread_path, mut thread) =
+        changes.open_or_create(&mut package, edits, worksheet, CommentPart::Thread)?;
+    clear_old_thread(&mut thread);
+    let id = new_guid();
+    let mut copy_message = |template: &ClipboardMessage, parent: Option<&str>| -> Result<CommentMessage, Error> {
+        let author = template.author.as_deref().unwrap_or_default();
+        let user = if author == LOCAL_AUTHOR { "local" } else { "clipboard" };
+        let timestamp = template.timestamp.as_deref()
+            .map(|date| OffsetDateTime::parse(date, &Rfc3339).map_err(|_| Error::Edit("Invalid comment date.")))
+            .transpose()?;
+        let text = El::new(qualified(&thread, "text")).with_text(grid::encode_text(&template.text));
+        let mut message = El::new(qualified(&thread, "threadedComment"))
+            .with_attr("ref", grid::reference(position))
+            .with_attr("personId", person_id(&mut people, user, author))
+            .with_attr("id", parent.map_or_else(|| id.clone(), |_| new_guid()))
+            .with_child(text);
+        if let Some(timestamp) = timestamp {
+            message.set_attr("dT", timestamp.format(&Rfc3339).map_err(|_| Error::Edit("Invalid comment date."))?);
+        }
+        if let Some(parent) = parent {
+            message.set_attr("parentId", parent);
+        } else if snapshot.resolved {
+            message.set_attr("done", 1);
+        }
+        insert_before_extensions(&mut thread, message);
+        Ok(CommentMessage { author: template.author.clone(), text: template.text.clone(), timestamp })
+    };
+    comment.root = copy_message(&snapshot.root, None)?;
+    for reply in &snapshot.replies {
+        comment.replies.push(copy_message(reply, Some(&id))?);
+    }
+    let mut notes = read_part(&mut package, &comment.part, &changes)?;
+    mark_note_placeholder(&mut notes, position, &id)?;
+    changes.set(comment.part.to_string(), &notes)?;
+    changes.set(people_path, &people)?;
+    changes.set(thread_path.clone(), &thread)?;
+    comment.thread_id = Some(id);
+    comment.part = thread_path.into();
+    comment.resolved = snapshot.resolved;
+    Ok((comment, changes))
+}
+
+pub(super) fn clear_comment(
+    position: Coord, existing: &CellComment, worksheet: &str, bytes: &[u8], edits: &PartEdits,
+) -> Result<PartEdits, Error> {
+    let mut package = LazyPackage::open(bytes, &super::PACKAGE_LIMITS)?;
+    let mut changes = PartEdits::default();
+    if let Some(id) = &existing.thread_id {
+        let mut thread = read_part(&mut package, &existing.part, edits)?;
+        thread.children.retain(|node| !matches!(node, Node::El(el) if el.is(Local("threadedComment"))
+            && (el.attr("id") == Some(id) || el.attr("parentId") == Some(id))));
+        changes.set(existing.part.to_string(), &thread)?;
+    }
+    if let Some(path) = edits.existing_note_part(&mut package, worksheet)? {
+        let mut notes = read_part(&mut package, &path, edits)?;
+        if let Some(list) = notes.child_mut(Local("commentList")) {
+            list.children.retain(|node| !matches!(node, Node::El(el) if el.is(Local("comment")) && location(el) == Some(position)));
+        }
+        changes.set(path, &notes)?;
+        changes.remove_note_shape(&mut package, edits, worksheet, position)?;
+    }
+    Ok(changes)
+}
 
 #[derive(Clone, Debug)]
 pub struct CommentMessage {
@@ -209,6 +428,7 @@ pub(super) fn edit(
     comment: &mut CellComment,
     location: Coord,
     text: &str,
+    worksheet: &str,
     bytes: &[u8],
     edits: &PartEdits,
 ) -> Result<PartEdits, Error> {
@@ -232,17 +452,45 @@ pub(super) fn edit(
                     .find(|el| el.local() == "comment" && self::location(el) == Some(location))
             })
             .ok_or(Error::Edit("The note is missing."))?;
-        let text = El::new(qualified(note, "text")).with_child(
-            El::new(qualified(note, "t"))
-                .with_attr("xml:space", "preserve")
-                .with_text(grid::encode_text(text)),
-        );
+        let text = note_text(note, text);
         replace_text(note, text);
     }
     let mut changes = PartEdits::default();
     changes.set(comment.part.to_string(), &part)?;
+    if let Some(id) = &comment.thread_id
+        && let Some(path) = edits.existing(&mut package, worksheet, CommentPart::LegacyNote)?
+    {
+        let mut notes = read_part(&mut package, &path, edits)?;
+        let marker = format!("tc={id}");
+        let marker_index = notes.child(Local("authors")).and_then(|authors|
+            authors.children(Local("author")).position(|author| author.text().eq_ignore_ascii_case(&marker))
+        );
+        if let Some(note) = notes.child_mut(Local("commentList")).and_then(|list| {
+            list.elements_mut().find(|el| self::location(el) == Some(location) && (
+                el.attr_local("uid").is_some_and(|uid| uid.eq_ignore_ascii_case(id))
+                || marker_index.is_some_and(|index| el.attr("authorId").and_then(|v| v.parse::<usize>().ok()) == Some(index))
+            ))
+        }) && let Some(fallback) = note.child(Local("text")) {
+            // Some producers include an explanatory header and replies in the fallback.
+            // Update the original root text in place without dropping that transcript.
+            let original = grid::decode_text(&fallback.deep_text());
+            if original.contains(&comment.root.text) {
+                let revised = original.replacen(&comment.root.text, text, 1);
+                replace_text(note, note_text(note, &revised));
+                changes.set(path, &notes)?;
+            }
+        }
+    }
     comment.root.text = text.to_owned();
     Ok(changes)
+}
+
+fn note_text(note: &El, text: &str) -> El {
+    El::new(qualified(note, "text")).with_child(
+        El::new(qualified(note, "t"))
+            .with_attr("xml:space", "preserve")
+            .with_text(grid::encode_text(text)),
+    )
 }
 
 pub(super) fn reply(
@@ -356,7 +604,9 @@ fn mark_note_placeholder(notes: &mut El, position: Coord, id: &str) -> Result<()
                 .find(|note| note.is(Local("comment")) && location(note) == Some(position))
         })
         .ok_or(Error::Edit("The note is missing."))?;
-    note.set_attr("uid", id);
+    note.remove_attr("uid");
+    note.set_attr("xmlns:xr", "http://schemas.microsoft.com/office/spreadsheetml/2014/revision");
+    note.set_attr("xr:uid", id);
     note.set_attr("authorId", index);
     Ok(())
 }

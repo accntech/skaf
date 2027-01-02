@@ -12,7 +12,61 @@ const MAX_PROJECT_METADATA: u64 = 64 << 10;
 const MAX_MODULE_STREAM_BYTES: u64 = 192 << 10;
 const INVALID_VBA: Error = Error::Edit("The workbook's VBA project could not be read.");
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MacroSource {
+    pub module: String,
+    pub name: String,
+    pub source: String,
+}
+
 pub(super) fn module_source(bytes: &[u8], module: &str) -> Result<Option<String>, Error> {
+    let (project, _) = open_viewable_project(bytes)?;
+    let Some(name) = project
+        .get_module_names()
+        .into_iter()
+        .find(|name| name.eq_ignore_ascii_case(module))
+    else {
+        return Ok(None);
+    };
+    let source = project.get_module(name).map_err(|_| INVALID_VBA)?;
+    Ok((!source.trim().is_empty()).then_some(source))
+}
+
+pub(super) fn visible_macros(bytes: &[u8]) -> Result<Vec<MacroSource>, Error> {
+    let (project, metadata) = open_viewable_project(bytes)?;
+    let mut macros = Vec::new();
+    let mut source_bytes = 0;
+    for name in project.get_module_names() {
+        // Procedure modules appear as Module entries. Worksheet events, classes,
+        // and form code have distinct entries in the PROJECT metadata.
+        if !metadata.split(|&byte| byte == b'\n').any(|line| {
+            line.strip_suffix(b"\r")
+                .unwrap_or(line)
+                .strip_prefix(b"Module=")
+                .is_some_and(|module| module.eq_ignore_ascii_case(name.as_bytes()))
+        }) {
+            continue;
+        }
+        let source = project.get_module(name).map_err(|_| INVALID_VBA)?;
+        for (procedure, source) in public_subs(&source) {
+            source_bytes += source.len();
+            if source_bytes > 4 << 20 || macros.len() >= 1024 {
+                return Err(Error::Edit(
+                    "This VBA project has too much source to display.",
+                ));
+            }
+            macros.push(MacroSource {
+                module: name.to_owned(),
+                name: procedure.to_owned(),
+                source: source.to_owned(),
+            });
+        }
+    }
+    macros.sort_by(|left, right| (&left.module, &left.name).cmp(&(&right.module, &right.name)));
+    Ok(macros)
+}
+
+fn open_viewable_project(bytes: &[u8]) -> Result<(VbaProject, Vec<u8>), Error> {
     let compound = CompoundFile::open_with(bytes, Limits::new(1024, MAX_PROJECT_BYTES))
         .map_err(|_| INVALID_VBA)?;
     if !compound.has_stream("VBA/dir") || compound.find("_VBA_PROJECT_CUR").is_ok() {
@@ -50,15 +104,94 @@ pub(super) fn module_source(bytes: &[u8], module: &str) -> Result<Option<String>
     let project = std::panic::catch_unwind(|| VbaProject::new(&mut Cursor::new(bytes)))
         .map_err(|_| INVALID_VBA)?
         .map_err(|_| INVALID_VBA)?;
-    let Some(name) = project
-        .get_module_names()
-        .into_iter()
-        .find(|name| name.eq_ignore_ascii_case(module))
-    else {
-        return Ok(None);
-    };
-    let source = project.get_module(name).map_err(|_| INVALID_VBA)?;
-    Ok((!source.trim().is_empty()).then_some(source))
+    Ok((project, metadata))
+}
+
+fn public_subs(source: &str) -> Vec<(&str, &str)> {
+    let mut macros = Vec::new();
+    let mut offset = 0;
+    let mut declaration = None;
+    for statement in source.split_inclusive(['\n', '\r']) {
+        let length = statement.len();
+        for (start, end) in statement_spans(statement) {
+            let clean = statement[start..end].trim();
+            let mut words = clean.split_whitespace();
+            let first = words.next().unwrap_or_default();
+            if first.eq_ignore_ascii_case("Option")
+                && words
+                    .next()
+                    .is_some_and(|word| word.eq_ignore_ascii_case("Private"))
+                && words
+                    .next()
+                    .is_some_and(|word| word.eq_ignore_ascii_case("Module"))
+            {
+                return Vec::new();
+            }
+            if let Some((name, start)) = declaration {
+                if first.eq_ignore_ascii_case("End")
+                    && words.next().is_some_and(|word| {
+                        word.split([':', '\''])
+                            .next()
+                            .unwrap_or_default()
+                            .eq_ignore_ascii_case("Sub")
+                    })
+                {
+                    macros.push((name, source[start..offset + end].trim_end()));
+                    declaration = None;
+                }
+            } else {
+                let mut keyword = first;
+                while keyword.eq_ignore_ascii_case("Public")
+                    || keyword.eq_ignore_ascii_case("Static")
+                {
+                    keyword = words.next().unwrap_or_default();
+                }
+                if keyword.eq_ignore_ascii_case("Sub")
+                    && let Some(signature) = words.next()
+                {
+                    let name = signature.split('(').next().unwrap_or_default();
+                    let mut chars = name.chars();
+                    if chars.next().is_some_and(char::is_alphabetic)
+                        && chars.all(|ch| ch.is_alphanumeric() || ch == '_')
+                    {
+                        declaration = Some((name, offset + start));
+                    }
+                }
+            }
+        }
+        offset += length;
+    }
+    macros
+}
+
+fn statement_spans(line: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut start = 0;
+    let mut in_string = false;
+    for (index, byte) in line.bytes().enumerate() {
+        match byte {
+            b'"' => in_string = !in_string,
+            b'\'' if !in_string => {
+                spans.push((start, index));
+                return spans;
+            }
+            b':' if !in_string && line.as_bytes().get(index + 1) != Some(&b'=') => {
+                if line[start..index]
+                    .trim_start()
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|word| word.eq_ignore_ascii_case("Rem"))
+                {
+                    return spans;
+                }
+                spans.push((start, index));
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    spans.push((start, line.len()));
+    spans
 }
 
 fn project_is_viewable(metadata: &[u8]) -> bool {
@@ -113,7 +246,24 @@ fn matches_project_flag(hex: &[u8], expected: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::project_is_viewable;
+    use super::{project_is_viewable, public_subs};
+
+    #[test]
+    fn public_macros_include_implicit_public_and_oneline_subs() {
+        let source = "Private Sub Hidden()\r\nEnd Sub\r\nPublic Function Answer()\r\nEnd Function\r\nSub PrintReport()\r\nRem Ignore: End Sub\r\nEnd Sub\r\nPublic Static Sub Inline(): Debug.Print \"Text: End Sub\": End Sub\r\n";
+        let expected = [
+            (
+                "PrintReport",
+                "Sub PrintReport()\r\nRem Ignore: End Sub\r\nEnd Sub",
+            ),
+            (
+                "Inline",
+                "Public Static Sub Inline(): Debug.Print \"Text: End Sub\": End Sub",
+            ),
+        ];
+        assert_eq!(public_subs(source), expected);
+        assert!(public_subs(&format!("Option Private Module\r\n{source}")).is_empty());
+    }
 
     #[test]
     fn vba_source_viewer_requires_a_visible_unprotected_project() {

@@ -13,10 +13,13 @@ use crate::editing::{
     MAX_EDITS, PACKAGE_LIMITS, qualified, style::CellMerge, translate_formula, trees,
 };
 
+mod create;
+
 #[derive(Clone, Debug)]
 pub struct SheetTable {
     pub range: CellMerge,
     pub name: String,
+    pub(crate) column_names: Vec<String>,
     pub has_header: bool,
     pub has_totals: bool,
     pub can_resize: bool,
@@ -81,6 +84,7 @@ pub(super) fn read(tree: &El, package: &mut LazyPackage<'_>, sheet_part: &str) -
                 });
             Some(SheetTable {
                 range,
+                column_names: column_names(columns),
                 name: table
                     .attr("displayName")
                     .or_else(|| table.attr("name"))?
@@ -91,6 +95,13 @@ pub(super) fn read(tree: &El, package: &mut LazyPackage<'_>, sheet_part: &str) -
                 part: rel.target.clone(),
             })
         })
+        .collect()
+}
+
+fn column_names(columns: &El) -> Vec<String> {
+    columns
+        .children(Local("tableColumn"))
+        .map(|column| column.attr("name").unwrap_or_default().to_owned())
         .collect()
 }
 
@@ -286,6 +297,27 @@ impl WorkbookSession {
             })
     }
 
+    /// Extend an existing table when a user enters a value directly below it.
+    pub fn expand_table_at_row_entry(&mut self, sheet: usize, row: u32, column: u32) -> bool {
+        if self
+            .sheet_tables(sheet)
+            .any(|(_, table)| table.range.contains(row, column))
+        {
+            return false;
+        }
+        let Some((index, last_col)) = self.sheet_tables(sheet).find_map(|(index, table)| {
+            (table.can_resize
+                && !table.has_totals
+                && table.range.last_row.checked_add(1) == Some(row)
+                && (table.range.first_col..=table.range.last_col).contains(&column))
+            .then_some((index, table.range.last_col))
+        }) else {
+            return false;
+        };
+        self.resize_table(sheet, index, row, last_col)
+            .unwrap_or(false)
+    }
+
     pub fn resize_table(
         &mut self,
         sheet: usize,
@@ -435,17 +467,25 @@ impl WorkbookSession {
             );
         }
         columns.set_attr("count", width);
+        table.column_names = column_names(columns);
         root.set_attr("ref", range_reference(table.range));
 
         // Column metadata, cells and styles publish together, so failed validation
         // leaves the workbook safe to retry or undo.
         let mut next = self.clone();
+        let header = (key.0, table.range.first_row, table.range.first_col);
+        Arc::make_mut(&mut next.changes).tables.insert(
+            key,
+            TableEdit {
+                table,
+                bytes: Arc::new(opc::encode_xml(&root)),
+            },
+        );
         if edits.is_empty() {
             let changes = Arc::make_mut(&mut next.changes);
-            next.recalculated = next.model.recalculate(
-                changes,
-                vec![(key.0, table.range.first_row, table.range.first_col)],
-            );
+            next.recalculated =
+                next.model
+                    .recalculate_with_order(changes, vec![header], next.order.as_deref());
         } else {
             next.edit_cells(
                 &edits
@@ -466,13 +506,6 @@ impl WorkbookSession {
                 .map(|((row, column), style)| (row, column, style))
                 .collect(),
         )?;
-        Arc::make_mut(&mut next.changes).tables.insert(
-            key,
-            TableEdit {
-                table,
-                bytes: Arc::new(opc::encode_xml(&root)),
-            },
-        );
         *self = next;
         Ok(true)
     }
@@ -804,13 +837,46 @@ mod tests {
           <tableColumns count="1"><tableColumn id="1" name="Item"/></tableColumns>
         </table>"#;
         let mut book = WorkbookSession::open(workbook_with_table(worksheet, table)?.into())?;
+        assert_eq!(
+            book.sheet_tables(0).next().unwrap().1.column_names,
+            ["Item"]
+        );
         assert!(book.resize_table(0, 0, 2, 1)?);
         let saved = book.save_bytes()?;
         assert_eq!(saved_table(&saved).attr("ref"), Some("A3:B3"));
         let reopened = WorkbookSession::open(saved.into())?;
         assert!(!reopened.sheet_tables(0).next().unwrap().1.has_header);
+        assert_eq!(
+            reopened.sheet_tables(0).next().unwrap().1.column_names,
+            ["Item", "Column2"]
+        );
         assert_eq!(reopened.cell(0, 2, 0)?.value.unwrap().text, "4");
         assert_eq!(reopened.cell(0, 2, 1)?.value.unwrap().text, "Data");
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn expands_only_a_table_with_a_new_adjacent_data_row() -> Result<(), Error> {
+    let mut book = WorkbookSession::open(crate::new_workbook()?.into())?;
+    book.set_cell(0, 0, 0, CellValue::Text("Amount"))?;
+    book.set_cell(0, 1, 0, CellValue::Number(1.))?;
+    book.create_table(
+        0,
+        CellMerge {
+            first_row: 0,
+            last_row: 1,
+            first_col: 0,
+            last_col: 0,
+        },
+        true,
+    )?;
+    book.set_cell(0, 2, 0, CellValue::Number(4.))?;
+    assert!(!book.expand_table_at_row_entry(0, 2, 1));
+    assert!(book.expand_table_at_row_entry(0, 2, 0));
+    let saved = WorkbookSession::open(book.save_bytes()?.into())?;
+    assert_eq!(saved.sheet_tables(0).next().unwrap().1.range.last_row, 2);
+    assert_eq!(saved.cell(0, 2, 0)?.value.unwrap().text, "4");
+    Ok(())
 }

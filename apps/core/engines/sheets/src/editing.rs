@@ -9,7 +9,12 @@ use style_writer::{STYLES_TYPE, StyleWriter, starter_styles};
 
 pub(crate) mod comments;
 mod formula;
+mod external_links;
+mod formula_file;
+mod formula_metadata;
+mod formula_pivots;
 mod formula_references;
+mod spill_xml;
 pub use formula_references::{FormulaReference, FormulaReferenceKind, FormulaReferenceSyntax, formula_reference_spans};
 mod grid;
 pub mod session;
@@ -43,6 +48,8 @@ type CellEdits = BTreeMap<Coord, SavedCell>;
 struct SavedCell {
     value: Option<StoredValue>,
     style: Option<u32>,
+    spill_cache: Option<formula::Scalar>,
+    replace_dynamic: bool,
 }
 
 enum StyleTarget {
@@ -233,7 +240,10 @@ impl<'a> WorkbookEditor<'a> {
 #[derive(Debug)]
 struct Parts {
     date_1904: bool,
+    calculate_on_save: bool,
+    calculation_options: session::CalculationOptions,
     structure_locked: bool,
+    read_only_recommended: bool,
     main: String,
     extension: &'static str,
     sheets: Vec<Option<String>>,
@@ -242,6 +252,9 @@ struct Parts {
     styles: Option<String>,
     theme: Option<String>,
     named_ranges: Vec<session::NamedRange>,
+    formula_names: Vec<gridcraft_engine::model::DefinedName>,
+    external_links: external_links::ExternalLinks,
+    has_pivot_caches: bool,
 }
 
 impl Parts {
@@ -264,6 +277,7 @@ impl Parts {
             .filter(|root| root.is("x:workbook"))
             .ok_or(Error::UnsupportedEdit)?;
         let relations = package.rels(&main)?;
+        let external_links = external_links::ExternalLinks::read(&mut package, &book, &relations)?;
         let types = package.read_limited("[Content_Types].xml", 2 << 20)?;
         let types = types.as_deref().map(opc::ContentTypes::parse);
         let main_type = types.as_ref().and_then(|types| types.of(&main));
@@ -372,9 +386,15 @@ impl Parts {
                 book.child("x:workbookPr").and_then(|e| e.attr("date1904")),
                 Some("1" | "true")
             ),
+            calculate_on_save: matches!(book.child("x:calcPr").and_then(|el| el.attr("calcOnSave")), Some("1" | "true")),
+            calculation_options: session::CalculationOptions::read(&book),
             structure_locked: matches!(
                 book.child("x:workbookProtection")
                     .and_then(|el| el.attr("lockStructure")),
+                Some("1" | "true")
+            ),
+            read_only_recommended: matches!(
+                book.child("x:fileSharing").and_then(|el| el.attr("readOnlyRecommended")),
                 Some("1" | "true")
             ),
             main,
@@ -385,6 +405,9 @@ impl Parts {
             styles,
             theme,
             named_ranges,
+            formula_names: formula_metadata::defined_names(&book),
+            external_links,
+            has_pivot_caches: book.child("x:pivotCaches").is_some(),
         })
     }
 
@@ -394,6 +417,8 @@ impl Parts {
         mut changes: BTreeMap<usize, CellEdits>,
         styles: impl Iterator<Item = (StyleTarget, u32, Option<&'a CellStyle>, &'a CellStyle)>,
         layouts: &BTreeMap<usize, std::sync::Arc<style::SheetLayout>>,
+        clipboard_columns: &BTreeMap<usize, BTreeMap<u32, u32>>,
+        filter_colors: &[(bool, u32)],
         tab_colors: &BTreeMap<usize, Option<u32>>,
         visibility: &BTreeMap<usize, session::SheetVisibility>,
         added_sheets: &[String],
@@ -402,6 +427,8 @@ impl Parts {
         refresh_formulas: bool,
         comment_parts: &comments::PartEdits,
         table_parts: impl Iterator<Item = (String, Vec<u8>)>,
+        extra_sheet_edits: impl Fn(usize) -> bool,
+        write_sheet_metadata: impl Fn(&mut El, usize) -> bool,
         inherits_column: impl Fn(formula::Address) -> bool,
         result: impl Fn(formula::Address) -> Option<formula::Scalar>,
     ) -> Result<Vec<u8>, Error> {
@@ -416,7 +443,7 @@ impl Parts {
         let mut column_styles = BTreeMap::<usize, BTreeMap<u32, u32>>::new();
         let mut new_styles = None;
         let dir = self.main.rsplit_once('/').map_or("", |(prefix, _)| prefix);
-        if styles.peek().is_some() {
+        if styles.peek().is_some() || !filter_colors.is_empty() {
             let root = if let Some(part) = &self.styles {
                 let (original, canonical) = trees(&mut package, part)?;
                 if !canonical.is("x:styleSheet") {
@@ -433,6 +460,7 @@ impl Parts {
                 starter_styles(namespace)
             };
             let mut writer = StyleWriter::new(root);
+            writer.add_filter_colors(filter_colors);
             for (target, id, base, style) in styles {
                 let style_id = writer.apply(id, base.unwrap_or(&CellStyle::default()), style);
                 match target {
@@ -477,10 +505,11 @@ impl Parts {
             };
             let layout = layouts.get(&index);
             let columns = column_styles.get(&index);
+            let widths = clipboard_columns.get(&index);
             let tab_color = tab_colors.get(&index);
             let grid_changed = refresh_formulas || changes.contains_key(&index)
                 || layout.is_some() || columns.is_some();
-            if !grid_changed && tab_color.is_none() && renamed_sheets.is_empty() {
+            if !grid_changed && widths.is_none() && tab_color.is_none() && renamed_sheets.is_empty() && !extra_sheet_edits(index) {
                 continue;
             }
             let (mut original, canonical) = trees(&mut package, part)?;
@@ -507,10 +536,15 @@ impl Parts {
             if let Some(columns) = columns {
                 grid::write_column_styles(&mut original, columns);
             }
+            if let Some(widths) = widths {
+                grid::write_column_widths(&mut original, widths);
+                changed = true;
+            }
             if let Some(&color) = tab_color {
                 grid::write_tab_color(&mut original, color);
                 changed = true;
             }
+            changed |= write_sheet_metadata(&mut original, index);
             if changed || layout.is_some() || columns.is_some() {
                 replacements.insert(opc::normalize(part), opc::encode_xml(&original));
             }
@@ -639,9 +673,13 @@ impl Parts {
                 if let Some(columns) = column_styles.get(&sheet_index) {
                     grid::write_column_styles(&mut sheet_xml, columns);
                 }
+                if let Some(widths) = clipboard_columns.get(&sheet_index) {
+                    grid::write_column_widths(&mut sheet_xml, widths);
+                }
                 if let Some(&color) = tab_colors.get(&sheet_index) {
                     grid::write_tab_color(&mut sheet_xml, color);
                 }
+                write_sheet_metadata(&mut sheet_xml, sheet_index);
                 additions.insert(part_path.clone(), opc::encode_xml(&sheet_xml));
                 new_parts.push((name.clone(), rel_id, part_path));
             }
@@ -718,6 +756,7 @@ impl Parts {
             let types = opc::ContentTypes::parse(&types);
             let parts = package.names().into_iter().filter(|part| matches!(types.of(part),
                 Some("application/vnd.openxmlformats-officedocument.drawingml.chart+xml"
+                    | "application/vnd.openxmlformats-officedocument.drawing+xml"
                     | "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"
                     | "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml")
             )).map(str::to_owned).collect::<Vec<_>>();

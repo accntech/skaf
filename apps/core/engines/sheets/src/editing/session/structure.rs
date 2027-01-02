@@ -6,7 +6,7 @@ use gridcraft_engine::{
 };
 use xml_tree::{El, Local, Node};
 
-use super::{Arc, Error, WorkbookSession};
+use super::{Arc, Error, WorkbookSession, pictures::rewrite_camera_links};
 use crate::editing::{
     PACKAGE_LIMITS, mark_for_recalculation, qualified, sheet_names, show_visible_sheet, trees,
 };
@@ -261,14 +261,25 @@ impl<'a> StructurePackage<'a> {
                         .as_ref()
                         .and_then(|types| types.of(name))
                         .is_some_and(|mime| {
-                            mime.ends_with(".chart+xml") || mime.ends_with(".table+xml")
+                            mime.ends_with(".chart+xml")
+                                || mime.ends_with(".table+xml")
+                                || mime == "application/vnd.openxmlformats-officedocument.drawing+xml"
                         })
             })
             .map(str::to_owned)
             .collect();
         for part in parts {
             let (mut tree, _) = trees(&mut self.package, &part)?;
-            if remove_references(&mut tree, &names[position], names)? {
+            let name = &names[position];
+            let changed = if tree.is(Local("wsDr")) {
+                rewrite_camera_links(&mut tree, "", &mut |reference| {
+                    sheet_names::rewrite_reference(reference, &[(name, name)])
+                        .map(|_| "#REF!".to_owned())
+                })
+            } else {
+                remove_references(&mut tree, name, names)?
+            };
+            if changed {
                 replacements.insert(opc::normalize(&part), opc::encode_xml(&tree));
             }
         }
@@ -823,6 +834,66 @@ mod tests {
             Some("6".into())
         );
         assert_eq!(restored.cell(0, 0, 0)?.state, CellState::Error);
+        Ok(())
+    }
+
+    #[test]
+    fn copy_preserves_page_setup_and_clones_printer_settings() -> Result<(), Error> {
+        let bytes = crate::new_workbook()?;
+        let mut fixture = StructurePackage::open(&bytes, "xl/workbook.xml")?;
+        let (sheet, _) = fixture.sheet_part(0)?;
+        let (mut worksheet, _) = trees(&mut fixture.package, &sheet)?;
+        let printer = "xl/printerSettings/printerSettings1.bin";
+        let mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.printerSettings";
+        let settings = b"\0printer settings\xff";
+        let mut relationships = opc::RelsOut::default();
+        let id = relationships.add("printerSettings", &opc::relative(&sheet, printer), false);
+        let page_setup = El::new("pageSetup")
+            .with_attr("xmlns:r", opc::RT_BASE.trim_end_matches('/'))
+            .with_attr("r:id", &id)
+            .with_attr("paperSize", "9")
+            .with_attr("scale", "95")
+            .with_attr("orientation", "portrait");
+        worksheet.children.push(page_setup.clone().into());
+        fixture.content_types.as_mut().unwrap().children.push(
+            El::new("Default")
+                .with_attr("Extension", "bin")
+                .with_attr("ContentType", mime)
+                .into(),
+        );
+        let input = fixture.finish(
+            BTreeMap::from([(opc::normalize(&sheet), opc::encode_xml(&worksheet))]),
+            BTreeMap::from([
+                (opc::rels_path(&sheet), relationships.to_xml()),
+                (printer.to_owned(), settings.to_vec()),
+            ]),
+            HashSet::new(),
+        )?;
+
+        let mut book = WorkbookSession::open(input.into())?;
+        assert_eq!(book.copy_sheet(0, 1)?, 1);
+        let saved = book.save_bytes()?;
+        let reopened = WorkbookSession::open(saved.as_slice().into())?;
+        assert_eq!(reopened.sheet_names(), ["Sheet1", "Sheet1 (2)"]);
+
+        let mut edited = StructurePackage::open(&saved, "xl/workbook.xml")?;
+        let types = opc::ContentTypes::parse(&edited.package.read("[Content_Types].xml")?.unwrap());
+        for position in 0..2 {
+            let (part, _) = edited.sheet_part(position)?;
+            let (worksheet, _) = trees(&mut edited.package, &part)?;
+            let setup = worksheet.child(Local("pageSetup")).unwrap();
+            assert_eq!(setup.attrs, page_setup.attrs);
+            let rels = edited.package.rels(&part)?;
+            let rel = rels.by_id(setup.attr("r:id").unwrap()).unwrap();
+            assert_eq!(rel.kind(), "printerSettings");
+            assert!(!rel.external);
+            assert_eq!(rel.target == printer, position == 0);
+            assert_eq!(types.of(&rel.target), Some(mime));
+            assert_eq!(
+                edited.package.read(&rel.target)?.as_deref(),
+                Some(settings.as_slice())
+            );
+        }
         Ok(())
     }
 

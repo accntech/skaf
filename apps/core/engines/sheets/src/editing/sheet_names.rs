@@ -121,6 +121,15 @@ pub(super) fn rewrite_elements(element: &mut El, names: &[(&str, &str)]) -> bool
                 changed = true;
             }
         }
+        "cameraTool" => {
+            if let Some(value) = element
+                .attr("cellRange")
+                .and_then(|value| rewrite_reference(value, names))
+            {
+                element.set_attr("cellRange", value);
+                changed = true;
+            }
+        }
         "worksheetSource" if !element.attrs.iter().any(|(key, _)| key.ends_with(":id")) => {
             if let Some((_, new)) = element
                 .attr("sheet")

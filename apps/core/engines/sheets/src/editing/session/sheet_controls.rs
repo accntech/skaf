@@ -4,6 +4,7 @@ use super::{Error, WorkbookSession};
 use crate::editing::{LazyPackage, PACKAGE_LIMITS, Parts, Workbook, qualified, trees};
 
 mod vba;
+pub use vba::MacroSource;
 
 impl WorkbookSession {
     pub fn sheet_protected(&self, position: usize) -> bool {
@@ -111,6 +112,23 @@ impl WorkbookSession {
             .ok_or(Error::Edit("The workbook's VBA project is missing."))?;
         vba::module_source(&bytes, module)
     }
+
+    /// Browse visible VBA source without running code.
+    pub fn visible_macros(&self) -> Result<Vec<MacroSource>, Error> {
+        let mut package = LazyPackage::open(&self.model.bytes, &PACKAGE_LIMITS)?;
+        let relations = package.rels(&self.model.parts.main)?;
+        let Some(project) = relations
+            .list
+            .iter()
+            .find(|rel| rel.kind() == "vbaProject" && !rel.external)
+        else {
+            return Ok(Vec::new());
+        };
+        let bytes = package
+            .read_limited(&project.target, vba::MAX_PROJECT_BYTES)?
+            .ok_or(Error::Edit("The workbook's VBA project is missing."))?;
+        vba::visible_macros(&bytes)
+    }
 }
 
 #[cfg(test)]
@@ -172,6 +190,7 @@ mod tests {
     fn a_workbook_without_vba_has_no_worksheet_code() -> Result<(), Error> {
         let book = WorkbookSession::open(crate::new_workbook()?.into())?;
         assert_eq!(book.worksheet_code(0)?, None);
+        assert!(book.visible_macros()?.is_empty());
         Ok(())
     }
 
@@ -208,24 +227,28 @@ mod tests {
         directory.extend([0; 2]); // Version minor
         record(&mut directory, 0x000c, &[]);
         record(&mut directory, 0x003c, &[]);
-        record(&mut directory, 0x000f, &1u16.to_le_bytes()); // one module
+        record(&mut directory, 0x000f, &2u16.to_le_bytes());
         record(&mut directory, 0x0013, &[0; 2]);
-        record(&mut directory, 0x0019, b"ReportsModule");
-        record(&mut directory, 0x001a, b"ReportsModule");
-        for id in [0x0032, 0x001c, 0x0048] {
-            record(&mut directory, id, &[]);
+        for (name, kind) in [(&b"ReportsModule"[..], 0x0022), (&b"Actions"[..], 0x0021)] {
+            record(&mut directory, 0x0019, name);
+            record(&mut directory, 0x001a, name);
+            for id in [0x0032, 0x001c, 0x0048] {
+                record(&mut directory, id, &[]);
+            }
+            record(&mut directory, 0x0031, &[0; 4]);
+            record(&mut directory, 0x001e, &[0; 4]);
+            record(&mut directory, 0x002c, &[0; 2]);
+            record(&mut directory, kind, &[]);
+            record(&mut directory, 0x002b, &[]);
         }
-        record(&mut directory, 0x0031, &[0; 4]);
-        record(&mut directory, 0x001e, &[0; 4]);
-        record(&mut directory, 0x002c, &[0; 2]);
-        record(&mut directory, 0x0022, &[]); // document module
-        record(&mut directory, 0x002b, &[]);
 
-        let code = b"Attribute VB_Name = \"ReportsModule\"\r\nPrivate Sub Worksheet_Activate()\r\nEnd Sub\r\n";
+        let code = b"Attribute VB_Name = \"ReportsModule\"\r\nPublic Sub DocumentProcedure()\r\nEnd Sub\r\n";
+        let actions = b"Attribute VB_Name = \"Actions\"\r\nPrivate Sub Helper()\r\nEnd Sub\r\nPublic Sub Report()\r\n    Debug.Print \"test\"\r\nEnd Sub\r\n";
         let project = compound::write_streams(compound::Version::V3, &[
-            ("PROJECT", b"Document=ReportsModule/&H00000000\r\nCMG=\"0705D8E3D8EDDBF1DBF1DBF1DBF1\"\r\nGC=\"1517CAF1D6F9D7F9D706\"\r\n"),
+            ("PROJECT", b"Document=ReportsModule/&H00000000\r\nModule=Actions\r\nCMG=\"0705D8E3D8EDDBF1DBF1DBF1DBF1\"\r\nGC=\"1517CAF1D6F9D7F9D706\"\r\n"),
             ("VBA/dir", &compressed_stream(&directory)),
             ("VBA/ReportsModule", &compressed_stream(code)),
+            ("VBA/Actions", &compressed_stream(actions)),
         ]).unwrap();
         let base = crate::new_workbook()?;
         let mut package = LazyPackage::open(&base, &PACKAGE_LIMITS)?;
@@ -252,8 +275,17 @@ mod tests {
             .into(),
             [("xl/vbaProject.bin".into(), project)].into(),
         )?;
-        let book = WorkbookSession::open(bytes.into())?;
+        let book = WorkbookSession::open(bytes.clone().into())?;
         assert_eq!(book.worksheet_code(0)?.unwrap().as_bytes(), code);
+        assert_eq!(
+            book.visible_macros()?,
+            [MacroSource {
+                module: "Actions".into(),
+                name: "Report".into(),
+                source: "Public Sub Report()\r\n    Debug.Print \"test\"\r\nEnd Sub".into(),
+            }]
+        );
+        assert_eq!(book.save_bytes()?, bytes);
         Ok(())
     }
 }

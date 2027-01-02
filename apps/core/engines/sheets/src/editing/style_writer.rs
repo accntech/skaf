@@ -394,6 +394,25 @@ impl StyleWriter {
         self.xfs.finish(&mut self.root, "cellXfs");
         opc::encode_xml(&self.root)
     }
+
+    pub(super) fn add_filter_colors(&mut self, colors: &[(bool, u32)]) {
+        let mut table = Table::new(&self.root, "dxfs", "dxf");
+        for &(fill, rgb) in colors {
+            let mut format = El::new(qualified(&self.root, "dxf"));
+            let entry = if fill {
+                El::new(qualified(&format, "fill")).with_child(
+                    El::new(qualified(&format, "patternFill")).with_attr("patternType", "solid")
+                        .with_child(El::new(qualified(&format, "fgColor")).with_attr("rgb", argb(rgb)))
+                        .with_child(El::new(qualified(&format, "bgColor")).with_attr("indexed", 64)),
+                )
+            } else {
+                El::new(qualified(&format, "font")).with_child(El::new(qualified(&format, "color")).with_attr("rgb", argb(rgb)))
+            };
+            format.push(entry);
+            table.append(format);
+        }
+        table.finish(&mut self.root, "dxfs");
+    }
 }
 
 fn argb(color: u32) -> String {

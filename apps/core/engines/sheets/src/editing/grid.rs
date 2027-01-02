@@ -38,7 +38,7 @@ pub(super) fn cell_ref(value: &str) -> Result<Coord, Error> {
     coordinate(row.checked_sub(1).ok_or_else(invalid)?, column - 1)
 }
 
-fn row_number(row: &El, next: &mut u32) -> Result<u32, Error> {
+pub(super) fn row_number(row: &El, next: &mut u32) -> Result<u32, Error> {
     let index = match row.attr("r") {
         Some(number) => number
             .parse::<u32>()
@@ -57,7 +57,7 @@ fn row_number(row: &El, next: &mut u32) -> Result<u32, Error> {
     Ok(index)
 }
 
-fn cell_column(cell: &El, row: u32, next: &mut u32) -> Result<u32, Error> {
+pub(super) fn cell_column(cell: &El, row: u32, next: &mut u32) -> Result<u32, Error> {
     let position = match cell.attr("r") {
         Some(reference) => cell_ref(reference)?,
         None => coordinate(row, *next)?,
@@ -178,7 +178,29 @@ pub(super) fn column_style_ids(sheet: &El) -> impl Iterator<Item = (u32, u32)> +
 }
 
 pub(super) fn write_column_styles(sheet: &mut El, styles: &BTreeMap<u32, u32>) {
-    if styles.is_empty() {
+    write_column_properties(sheet, styles, |col, id| col.with_attr("style", id));
+}
+
+pub(super) fn write_column_widths(sheet: &mut El, widths: &BTreeMap<u32, u32>) {
+    write_column_properties(sheet, widths, |mut col, units| {
+        col.set_attr("width", f64::from(units) / 256.);
+        col.set_attr("customWidth", 1);
+        col.remove_attr("bestFit");
+        if units == 0 {
+            col.set_attr("hidden", 1);
+        } else {
+            col.remove_attr("hidden");
+        }
+        col
+    });
+}
+
+pub(super) fn write_column_properties<T: Copy + PartialEq>(
+    sheet: &mut El,
+    settings: &BTreeMap<u32, T>,
+    apply: impl Fn(El, T) -> El,
+) {
+    if settings.is_empty() {
         return;
     }
     let mut cols = El::new(qualified(sheet, "cols"));
@@ -196,7 +218,7 @@ pub(super) fn write_column_styles(sheet: &mut El, styles: &BTreeMap<u32, u32>) {
         std::mem::swap(&mut cols, element);
         true
     });
-    let mut pending = styles.clone();
+    let mut pending = settings.clone();
     let mut output = Vec::new();
     for node in std::mem::take(&mut cols.children) {
         let Node::El(col) = &node else { output.push(node); continue };
@@ -205,13 +227,13 @@ pub(super) fn write_column_styles(sheet: &mut El, styles: &BTreeMap<u32, u32>) {
             continue;
         };
         let mut start = first;
-        for (&column, &style) in styles.range((first - 1)..last) {
+        for (&column, &value) in settings.range((first - 1)..last) {
             pending.remove(&column);
             let column = column + 1;
             if start < column {
                 output.push(column_segment(col, start, column - 1).into());
             }
-            output.push(column_segment(col, column, column).with_attr("style", style).into());
+            output.push(apply(column_segment(col, column, column), value).into());
             start = column + 1;
         }
         if start == first {
@@ -222,12 +244,14 @@ pub(super) fn write_column_styles(sheet: &mut El, styles: &BTreeMap<u32, u32>) {
     }
     let col = El::new(qualified(&cols, "col"));
     let mut gaps = pending.into_iter().peekable();
-    while let Some((first, style)) = gaps.next() {
+    while let Some((first, value)) = gaps.next() {
         let mut last = first;
-        while gaps.next_if(|&(column, id)| column == last + 1 && id == style).is_some() {
+        while last - first < 1023
+            && gaps.next_if(|&(column, next)| column == last + 1 && next == value).is_some()
+        {
             last += 1;
         }
-        output.push(column_segment(&col, first + 1, last + 1).with_attr("style", style).into());
+        output.push(apply(column_segment(&col, first + 1, last + 1), value).into());
     }
     output.sort_by_key(|node| match node {
         Node::El(col) => column_interval(col).map_or(u32::MAX, |(first, _)| first),
@@ -451,13 +475,19 @@ fn append_row(
 enum CellContentEdit<'a> {
     Keep,
     Replace(&'a StoredValue),
+    SpillCache(&'a Scalar),
     RefreshCache(&'a El),
 }
 
 impl<'a> CellContentEdit<'a> {
     fn select(source: &'a El, staged: Option<&'a SavedCell>, refresh_formulas: bool) -> Self {
-        if let Some(value) = staged.and_then(|edit| edit.value.as_ref()) {
+        if let Some(cache) = staged.filter(|edit| matches!(edit.value, Some(StoredValue::Blank)))
+            .and_then(|edit| edit.spill_cache.as_ref()) {
+            Self::SpillCache(cache)
+        } else if let Some(value) = staged.and_then(|edit| edit.value.as_ref()) {
             Self::Replace(value)
+        } else if let Some(cache) = staged.and_then(|edit| edit.spill_cache.as_ref()) {
+            Self::SpillCache(cache)
         } else if refresh_formulas && let Some(formula) = source.child("x:f") {
             Self::RefreshCache(formula)
         } else {
@@ -513,7 +543,13 @@ fn rewrite_row(
         match CellContentEdit::select(source, edit, refresh_formulas) {
             CellContentEdit::Keep => {}
             CellContentEdit::Replace(value) => {
-                check_cell(source)?;
+                if edit.is_some_and(|edit| edit.replace_dynamic) && !source.has_attr("vm")
+                    && source.child("x:f").and_then(|formula| formula.attr("t")) == Some("array")
+                {
+                    cell.remove_attr("cm");
+                } else {
+                    check_cell(source)?;
+                }
                 state.changed = true;
                 state.removed_shared_reference |= source.attr("t") == Some("s");
                 clear_value(&mut cell, source, true);
@@ -523,10 +559,20 @@ fn rewrite_row(
                 state.formula_changed |= formula_changed;
                 write_cell(&mut cell, value, || result((index, column)));
             }
+            CellContentEdit::SpillCache(cache) => {
+                check_cell(source)?;
+                state.changed = true;
+                state.removed_shared_reference |= source.attr("t") == Some("s");
+                let removed_formula = source.child("x:f").is_some();
+                clear_value(&mut cell, source, true);
+                state.formula_changed |= removed_formula;
+                state.formulas |= removed_formula;
+                write_formula_cache(&mut cell, 0, cache.clone());
+            }
             CellContentEdit::RefreshCache(formula) => {
-                if !matches!(formula.attr("t"), None | Some("normal" | "shared")) {
+                if !matches!(formula.attr("t"), None | Some("normal" | "shared" | "array")) {
                     return Err(Error::Edit(
-                        "Array formulas and data tables require a spreadsheet application.",
+                        "Data table formulas require a spreadsheet application.",
                     ));
                 }
                 state.formulas = true;
@@ -577,15 +623,21 @@ fn insert_cell(
     state: &mut Outcome,
     result: &impl Fn(Coord) -> Option<Scalar>,
 ) -> bool {
-    if edit.style.is_none() && matches!(edit.value, None | Some(StoredValue::Blank)) {
+    if edit.style.is_none() && matches!(edit.value, None | Some(StoredValue::Blank))
+        && matches!(edit.spill_cache, None | Some(Scalar::Blank | Scalar::Unknown))
+    {
         return false;
     }
     let mut cell = El::new(name).with_attr("r", reference(position));
     if let Some(style) = edit.style {
         cell.set_attr("s", style);
     }
-    if let Some(value) = &edit.value {
+    if matches!(edit.value, Some(StoredValue::Blank)) && let Some(cache) = &edit.spill_cache {
+        write_formula_cache(&mut cell, 0, cache.clone());
+    } else if let Some(value) = &edit.value {
         write_cell(&mut cell, value, || result(position));
+    } else if let Some(cache) = &edit.spill_cache {
+        write_formula_cache(&mut cell, 0, cache.clone());
     }
     output.push(cell.into());
     state.changed = true;
@@ -627,7 +679,7 @@ fn write_cell(cell: &mut El, value: &StoredValue, result: impl FnOnce() -> Optio
         }
         StoredValue::Blank => return,
         StoredValue::Formula(source) => {
-            let formula = El::new(qualified(cell, "f")).with_text(source);
+            let formula = El::new(qualified(cell, "f")).with_text(super::formula_file::to_file(source));
             cell.children.insert(0, formula.into());
             if let Some(computed) = result() {
                 write_formula_cache(cell, 1, computed);
@@ -639,7 +691,7 @@ fn write_cell(cell: &mut El, value: &StoredValue, result: impl FnOnce() -> Optio
     cell.children.insert(0, value.into());
 }
 
-fn write_formula_cache(cell: &mut El, position: usize, computed: Scalar) {
+pub(super) fn write_formula_cache(cell: &mut El, position: usize, computed: Scalar) {
     let (kind, text) = match computed {
         Scalar::Number(n) => (None, n.to_string()),
         Scalar::Boolean(b) => (Some("b"), u8::from(b).to_string()),

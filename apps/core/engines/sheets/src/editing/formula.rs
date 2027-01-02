@@ -3,6 +3,7 @@
 use super::grid;
 use std::cmp::Ordering;
 
+pub(super) mod gridcraft;
 mod lookup;
 mod math;
 mod parser;
@@ -25,7 +26,7 @@ const ERRORS: [&str; 8] = [
     "#N/A",
     "#GETTING_DATA",
 ];
-const MAX_CELLS: usize = 65_536;
+pub(super) const MAX_CELLS: usize = 65_536;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Scalar {
@@ -41,7 +42,10 @@ impl Scalar {
         ERRORS
             .iter()
             .find(|s| s.eq_ignore_ascii_case(text))
-            .map_or(Self::Unknown, |s| Self::Error(s))
+            .map_or_else(|| {
+                gridcraft_engine::core::CellError::parse(text)
+                    .map_or(Self::Unknown, |error| Self::Error(error.as_str()))
+            }, |s| Self::Error(s))
     }
     fn numeric(&self) -> Result<f64, Self> {
         match self {
@@ -149,6 +153,7 @@ pub(super) struct Program {
     pub dynamic: bool,
     pub subtotal: bool,
     code: Vec<Op>,
+    pub extended: Option<gridcraft_engine::formula::Expr>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -483,7 +488,6 @@ mod tests {
             "SUM(A1:)",
             "A1+3 garbage",
             "1/",
-            "[Book]Sheet!A1",
             "XFE1",
             "$A$0",
             "INDIRECT(A1",

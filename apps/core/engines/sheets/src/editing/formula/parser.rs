@@ -1,7 +1,31 @@
-use super::{ERRORS, MAX_CELLS, Op, Program, Scalar, grid};
+use super::{ERRORS, MAX_CELLS, Op, Program, Scalar, grid, gridcraft};
 use crate::editing::session::NamedRange;
+use gridcraft_engine::formula::{Expr, RefKind, SheetSel};
 
 impl Program {
+    pub fn compile_array(
+        source: &str,
+        sheet: usize,
+        names: &[gridcraft_engine::model::DefinedName],
+        budget: &mut usize,
+    ) -> Option<Self> {
+        if source.len() > 8192 {
+            return None;
+        }
+        let expr = gridcraft::parse(source)?;
+        if !gridcraft::calls_available(&expr, names, sheet) {
+            return None;
+        }
+        *budget = budget.checked_sub(source.len())?;
+        Some(Self {
+            dependencies: Vec::new(),
+            dynamic: true,
+            subtotal: expr.functions().contains(&"SUBTOTAL"),
+            code: Vec::new(),
+            extended: Some(expr),
+        })
+    }
+
     #[cfg(test)]
     pub fn compile(
         source: &str,
@@ -12,6 +36,7 @@ impl Program {
         Self::compile_with_names(source, sheet, sheets, &[], budget)
     }
 
+    #[cfg(test)]
     pub fn compile_with_names(
         source: &str,
         sheet: usize,
@@ -19,9 +44,81 @@ impl Program {
         names: &[NamedRange],
         budget: &mut usize,
     ) -> Option<Self> {
+        Self::compile_with_metadata(source, sheet, sheets, names, &[], budget)
+    }
+
+    pub fn compile_with_metadata(
+        source: &str,
+        sheet: usize,
+        sheets: &[String],
+        names: &[NamedRange],
+        formula_names: &[gridcraft_engine::model::DefinedName],
+        budget: &mut usize,
+    ) -> Option<Self> {
         if source.len() > 8192 {
             return None;
         }
+        let mut native_budget = *budget;
+        let native = Self::compile_native(source, sheet, sheets, names, &mut native_budget);
+        if native.as_ref().is_some_and(|p| {
+            let has_area = p.code.iter().any(|op| matches!(op, Op::Reference(_, rows, cols) if *rows > 1 || *cols > 1));
+            let need_array = has_area && (p.code.len() == 1 || p.code.iter().any(|op| matches!(op, Op::Binary(_) | Op::Unary(_))));
+            !need_array && p.code.iter().all(|op| match op {
+                Op::Function(name, _) => native_function(name),
+                _ => true,
+            })
+        }) {
+            *budget = native_budget;
+            return native;
+        }
+        if let Some(expr) = gridcraft::parse(source)
+            && gridcraft::calls_available(&expr, formula_names, sheet)
+        {
+            let mut extended = area_operand(&expr);
+            let mut subtotal = false;
+            let mut nodes = 0;
+            expr.walk(&mut |node| {
+                nodes += 1;
+                extended |= match node {
+                    Expr::Name(name) => name.contains('!') || table_or_defined_name(name) || formula_names.iter().any(|entry| {
+                        entry.name.eq_ignore_ascii_case(name)
+                    }) || names.iter().any(|entry| entry.name.eq_ignore_ascii_case(name)),
+                    Expr::Call(name, _) => !native_function(name),
+                    Expr::Ref(reference) => {
+                        matches!(reference.sheet, SheetSel::Span(..))
+                            || matches!(&reference.sheet, SheetSel::Named(name) if crate::editing::external_links::is_external(name))
+                            || matches!(reference.kind, RefKind::Rows(..) | RefKind::Cols(..))
+                            || matches!(reference.kind, RefKind::Range(a, b) if (a.row == b.row || a.col == b.col) && reference.range().count() > MAX_CELLS as u64)
+                    }
+                    Expr::Struct(_) | Expr::Array(_) | Expr::Invoke(..) => true,
+                    Expr::Unary(op, arg) => area_operand(arg) || matches!(op, gridcraft_engine::formula::UnOp::At | gridcraft_engine::formula::UnOp::Spill | gridcraft_engine::formula::UnOp::Trim(_)),
+                    Expr::Binary(op, left, right) => area_operand(left) || area_operand(right) || matches!(op, gridcraft_engine::formula::BinOp::Union | gridcraft_engine::formula::BinOp::Intersect),
+                    _ => false,
+                };
+                subtotal |= matches!(node, Expr::Call(name, _) if name == "SUBTOTAL");
+            });
+            if extended && nodes <= MAX_CELLS {
+                *budget = budget.checked_sub(nodes)?;
+                return Some(Self {
+                    dependencies: native.map_or_else(Vec::new, |p| p.dependencies),
+                    dynamic: true,
+                    subtotal,
+                    code: Vec::new(),
+                    extended: Some(expr),
+                });
+            }
+        }
+        *budget = native_budget;
+        native
+    }
+
+    fn compile_native(
+        source: &str,
+        sheet: usize,
+        sheets: &[String],
+        names: &[NamedRange],
+        budget: &mut usize,
+    ) -> Option<Self> {
         let mut p = Parser {
             rest: source.trim().strip_prefix('=').unwrap_or(source.trim()),
             sheet,
@@ -65,8 +162,46 @@ impl Program {
             code: p.code,
             dependencies,
             dynamic,
+            extended: None,
         })
     }
+}
+
+fn area_operand(mut expr: &Expr) -> bool {
+    while let Expr::Paren(inner) = expr {
+        expr = inner;
+    }
+    matches!(expr, Expr::Ref(reference) if !matches!(reference.kind, RefKind::Cell(_)))
+}
+
+fn table_or_defined_name(name: &str) -> bool {
+    let without_column = name.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+    !name.contains('$') && (without_column.is_empty() || !without_column.bytes().all(|b| b.is_ascii_digit()) || name.len() - without_column.len() > 3)
+}
+
+// Keep the spreadsheet's existing coercions, implicit intersection, and cache semantics
+// for formulas the original evaluator already handles. INDIRECT uses Gridcraft for its
+// R1C1 and whole-column forms.
+fn native_function(name: &str) -> bool {
+    matches!(name,
+        "ABS" | "ACOS" | "ACOSH" | "ADDRESS" | "AND" | "ASIN" | "ASINH" | "ATAN" | "ATAN2"
+        | "ATANH" | "AVEDEV" | "AVERAGE" | "AVERAGEA" | "CEILING" | "CHAR" | "CLEAN" | "COLUMN"
+        | "COLUMNS" | "COMBIN" | "CONCATENATE" | "COS" | "COSH" | "COUNT" | "COUNTA"
+        | "COUNTBLANK" | "COUNTIF" | "DATE" | "DAY" | "DAYS360" | "DEGREES" | "DEVSQ" | "DOLLAR"
+        | "ERROR.TYPE" | "EVEN" | "EXACT" | "EXP" | "FACT" | "FALSE" | "FIND" | "FLOOR" | "FV"
+        | "HLOOKUP" | "HOUR" | "HYPERLINK" | "INDEX" | "INT" | "IRR" | "ISBLANK" | "ISERR"
+        | "ISERROR" | "ISLOGICAL" | "ISNA" | "ISNONTEXT" | "ISNUMBER" | "ISREF" | "ISTEXT"
+        | "LARGE" | "LEFT" | "LEN" | "LN" | "LOG" | "LOG10" | "LOOKUP" | "LOWER" | "MATCH"
+        | "MAX" | "MAXA" | "MEDIAN" | "MID" | "MIN" | "MINA" | "MINUTE" | "MOD" | "MODE"
+        | "MODE.SNGL" | "MONTH" | "NA" | "NOT" | "NPER" | "NPV" | "ODD" | "OFFSET" | "OR"
+        | "PI" | "PMT" | "POISSON" | "POISSON.DIST" | "POWER" | "PRODUCT" | "PV" | "RADIANS"
+        | "RATE" | "REPLACE" | "RIGHT" | "ROUND" | "ROUNDDOWN" | "ROUNDUP" | "ROW" | "ROWS"
+        | "SEARCH" | "SECOND" | "SIGN" | "SIN" | "SINH" | "SMALL" | "SQRT" | "STDEV" | "STDEV.P"
+        | "STDEV.S" | "STDEVA" | "STDEVP" | "STDEVPA" | "SUBSTITUTE" | "SUBTOTAL" | "SUM"
+        | "SUMIF" | "SUMPRODUCT" | "SUMSQ" | "SUMX2MY2" | "SUMX2PY2" | "SUMXMY2" | "T" | "TAN"
+        | "TANH" | "TEXT" | "TIME" | "TRIM" | "TRUE" | "TRUNC" | "UPPER" | "VALUE" | "VAR"
+        | "VAR.P" | "VAR.S" | "VARA" | "VARP" | "VARPA" | "VLOOKUP" | "YEAR" | "CHOOSE" | "IF"
+    )
 }
 
 pub(super) fn indirect(source: &str, sheet: usize, sheets: &[String]) -> Option<super::Arg> {

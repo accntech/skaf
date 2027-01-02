@@ -1,6 +1,6 @@
 //! SpreadsheetML styles, theme colors, worksheet view metadata, and Excel
 //! number/date display formatting.
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use gridcraft_engine::{
     core::{DateSystem, Value},
@@ -8,9 +8,31 @@ use gridcraft_engine::{
 };
 use opc::LazyPackage;
 use serde::{Deserialize, Serialize};
-use xml_tree::{Canonical, Doctype, El, Options};
+use xml_tree::{Canonical, Doctype, El, Local, Options};
 
-use super::{CellKind, comments::CellComment};
+use super::{CellKind, comments::CellComment, session::freeze_panes};
+
+pub(super) const ADVANCED_FILTER_EXTENSION: &str = "urn:skaf:worksheet-advanced-filter";
+
+pub(super) fn advanced_filter_element(sheet: &El) -> Option<&El> {
+    sheet.child(Local("extLst"))?
+        .children(Local("ext"))
+        .find(|ext| ext.attr("uri") == Some(ADVANCED_FILTER_EXTENSION))?
+        .child(Local("filter"))
+}
+
+pub(super) fn advanced_filter_rows(filter: &El) -> BTreeSet<u32> {
+    filter.children(Local("formula"))
+        .filter(|item| item.attr("kind") == Some("row"))
+        .filter_map(|item| {
+            let text = item.deep_text();
+            let (first, last) = text.split_once(':')?;
+            let first = first.trim_start_matches('$').parse::<u32>().ok()?.checked_sub(1)?;
+            let last = last.trim_start_matches('$').parse::<u32>().ok()?.checked_sub(1)?;
+            (first == last && first < super::grid::MAX_ROWS).then_some(first)
+        })
+        .collect()
+}
 
 const THEME_NAMES: Canonical<'static> = Canonical::new(&[
     ("a", "http://schemas.openxmlformats.org/drawingml/2006/main"),
@@ -312,6 +334,7 @@ pub struct SheetLayout {
     /// Explicit row heights in logical pixels (zero-based row index).
     pub row_heights_px: BTreeMap<u32, f64>,
     pub hidden_rows: HashSet<u32>,
+    pub(super) advanced_filtered_rows: Option<BTreeSet<u32>>,
     pub merges: Vec<CellMerge>,
     /// Fast map from any cell inside a merge to the index into `merges`.
     merge_index: BTreeMap<(u32, u32), usize>,
@@ -320,6 +343,8 @@ pub struct SheetLayout {
     pub tab_color: Option<u32>,
     pub frozen_rows: u32,
     pub frozen_cols: u32,
+    /// Zero-based initial worksheet cell at the top left of the scrolling panes.
+    pub frozen_top_left: Option<(u32, u32)>,
     pub comments: BTreeMap<(u32, u32), CellComment>,
 }
 
@@ -332,6 +357,7 @@ impl Default for SheetLayout {
             hidden_cols: HashSet::new(),
             row_heights_px: BTreeMap::new(),
             hidden_rows: HashSet::new(),
+            advanced_filtered_rows: None,
             merges: Vec::new(),
             merge_index: BTreeMap::new(),
             show_gridlines: true,
@@ -339,6 +365,7 @@ impl Default for SheetLayout {
             tab_color: None,
             frozen_rows: 0,
             frozen_cols: 0,
+            frozen_top_left: None,
             comments: BTreeMap::new(),
         }
     }
@@ -414,6 +441,7 @@ pub(crate) struct StyleSheet {
     pub(crate) number_formats: BTreeMap<u32, String>,
     pub(crate) theme: [u32; 12],
     indexed: Vec<u32>,
+    pub(crate) differential_colors: Vec<(Option<u32>, Option<u32>)>,
 }
 
 /// Standard Office theme color order matching SpreadsheetML `theme` attribute 0..=11.
@@ -522,7 +550,15 @@ impl StyleSheet {
             number_formats: BTreeMap::new(),
             theme,
             indexed,
+            differential_colors: Vec::new(),
         };
+        sheet.differential_colors = root.child("x:dxfs").into_iter().flat_map(|group| group.children("x:dxf")).map(|dxf| {
+            let fill = dxf.child("x:fill").and_then(|fill| fill.child("x:patternFill"))
+                .and_then(|pattern| pattern.child("x:fgColor").or_else(|| pattern.child("x:bgColor")))
+                .and_then(|color| sheet.resolve_color(color));
+            let font = dxf.child("x:font").and_then(|font| font.child("x:color")).and_then(|color| sheet.resolve_color(color));
+            (fill, font)
+        }).collect();
 
         let mut num_fmts: BTreeMap<u32, String> = BTreeMap::new();
         if let Some(fmts) = root.child("x:numFmts") {
@@ -853,6 +889,7 @@ pub(crate) fn parse_sheet_layout(
 ) -> SheetLayout {
     let mut layout = SheetLayout {
         comments,
+        advanced_filtered_rows: advanced_filter_element(tree).map(advanced_filter_rows),
         ..SheetLayout::default()
     };
 
@@ -879,9 +916,7 @@ pub(crate) fn parse_sheet_layout(
         }
     }
 
-    if let Some(views) = tree.child("x:sheetViews")
-        && let Some(view) = views.child("x:sheetView")
-    {
+    if let Some(view) = freeze_panes::primary_view(tree) {
         if let Some(show) = view.attr("showGridLines") {
             layout.show_gridlines = !matches!(show, "0" | "false");
         }
@@ -889,18 +924,8 @@ pub(crate) fn parse_sheet_layout(
             .attr("zoomScale")
             .and_then(|value| value.parse().ok())
             .filter(|value| (10..=400).contains(value));
-        if let Some(pane) = view.child("x:pane")
-            && matches!(pane.attr("state"), Some("frozen" | "frozenSplit"))
-        {
-            layout.frozen_cols = pane
-                .attr("xSplit")
-                .and_then(|v| v.parse::<f64>().ok())
-                .map_or(0, |v| v.round().clamp(0.0, 256.0) as u32);
-            layout.frozen_rows = pane
-                .attr("ySplit")
-                .and_then(|v| v.parse::<f64>().ok())
-                .map_or(0, |v| v.round().clamp(0.0, 256.0) as u32);
-        }
+        (layout.frozen_rows, layout.frozen_cols) = freeze_panes::frozen_counts(view);
+        layout.frozen_top_left = freeze_panes::frozen_top_left(view);
     }
 
     if let Some(cols) = tree.child("x:cols") {
@@ -956,7 +981,8 @@ pub(crate) fn parse_sheet_layout(
             next_row = index.saturating_add(1);
             if matches!(row.attr("hidden"), Some("1" | "true")) {
                 layout.hidden_rows.insert(index);
-            } else if let Some(ht) = row
+            }
+            if let Some(ht) = row
                 .attr("ht")
                 .and_then(|v| v.parse::<f64>().ok())
                 .filter(|v| v.is_finite() && *v > 0.0)

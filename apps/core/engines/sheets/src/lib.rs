@@ -8,8 +8,24 @@ pub use new::new_workbook;
 mod editing;
 mod gridcraft;
 pub use editing::comments::{CellComment, CommentMessage};
-pub use editing::session::{AutofillMode, AutofillValue};
+pub use editing::session::{AutoFilterColumn, AutofillMode, AutofillValue, ClipboardComment, ExternalWorkbookLink, ValidationRule};
+pub use editing::session::{AutoFilterRule, FilterComparison, FilterCondition, FilterDateGroup, FilterPeriod};
 pub use editing::session::SheetVisibility;
+pub use editing::session::ClipboardTable;
+pub use editing::session::{TextQuerySource, WorksheetScenario};
+pub use editing::session::MAX_RECORDED_MACRO_BYTES;
+pub use editing::session::{DimensionChange, OutlineChange, WorksheetAxis};
+pub use editing::session::{ChartData, ChartKind, ChartMarker, ChartSeries, WorksheetChart};
+pub use editing::session::{DrawingMarker, DrawingObject};
+pub use editing::session::PivotChartSource;
+pub use editing::session::{CalculationMode, CalculationOptions};
+pub use editing::session::CustomWorksheetView;
+pub use editing::session::{PageMargins, PageOrientation, PageScale, PageSetup, PrintTitles};
+pub use editing::session::{MAX_WORKSHEET_PICTURE_BYTES, PictureFormat, PictureLink, WorksheetBackground, WorksheetPicture};
+pub use editing::session::{ShapePreset, WorksheetShape};
+pub use editing::session::{EquationFace, EquationItem, EquationPathCommand, WorksheetEquation};
+pub use editing::session::{SparklineKind, WorksheetSparkline};
+pub use editing::session::{HeaderFooterPage, ManualPageBreaks, PageBreakChange, PrintHeaderFooter};
 pub use editing::session::{CellEdit, CellHyperlink, CellInfo, CellState, HyperlinkDestination, MergeMode, NamedRange, SheetTable, WorkbookSession};
 pub use editing::style::{
     BorderEdge, BorderStyle, CellAlignment, CellBorders, CellMerge, CellStyle,
@@ -21,6 +37,9 @@ pub use editing::{
     WorkbookEditor, formula_reference_spans, translate_formula,
 };
 pub use gridcraft::{FunctionHelp, function_library};
+pub use editing::session::WorksheetNameLabels;
+pub use editing::session::FormulaTraceDirection;
+pub use editing::session::MacroSource;
 
 const MAX_WORKBOOK_BYTES: usize = 256 << 20;
 
