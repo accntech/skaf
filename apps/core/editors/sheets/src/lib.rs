@@ -192,12 +192,14 @@ fn open_office_window(
 }
 
 type OpenWorkbookTab = Rc<dyn Fn(PreparedOffice, &mut Window, &mut App) -> Result<()>>;
+type ActivateWorkbookTab = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub struct OfficeView {
     source: Source,
     opened: Option<Opened>,
-    history: History<Edits, render::SheetResize>,
+    history: History<Edits, render::SheetResize, render::SheetMotion>,
     recovery: recovery::Recovery,
+    recalculate_after_edit: bool,
     focus: FocusHandle,
     index: usize,
     origin: (u32, u32),
@@ -222,6 +224,7 @@ pub struct OfficeView {
     embedded: bool,
     document_strip: Option<Div>,
     open_workbook_tab: Option<OpenWorkbookTab>,
+    activate_workbook_tab: Option<ActivateWorkbookTab>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -279,6 +282,7 @@ struct SheetViewState {
     selection: Option<Target>,
     selection_end: Option<(u32, u32)>,
     gridlines: bool,
+    show_formulas: bool,
     zoom: f32,
 }
 
@@ -364,6 +368,10 @@ impl OfficeView {
         self.open_workbook_tab = Some(Rc::new(open));
     }
 
+    pub fn on_activate_workbook_tab(&mut self, activate: impl Fn(&mut Window, &mut App) + 'static) {
+        self.activate_workbook_tab = Some(Rc::new(activate));
+    }
+
     pub fn document_strip_width(&self, width: Pixels) -> Pixels {
         if self.source.kind == Kind::Presentation {
             return render::slide_document_width(
@@ -418,6 +426,11 @@ impl OfficeView {
             _ if self.source.kind == Kind::Presentation => {}
             OfficeCommand::Copy => self.copy_cells(w, cx),
             OfficeCommand::Paste => self.paste_cells(w, cx),
+            OfficeCommand::ShiftCells(insert) => {
+                if !self.focused_input(w, cx) {
+                    self.show_cell_shift(insert, w, cx);
+                }
+            }
             OfficeCommand::Focus => self.toggle_sheet_focus(w, cx),
             OfficeCommand::Zoom(factor) => self.set_sheet_zoom(self.sheets.zoom * factor, w, cx),
             OfficeCommand::ZoomTo(scale) => self.set_sheet_zoom(scale * 100., w, cx),
@@ -431,6 +444,9 @@ impl OfficeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        if source.kind == Kind::Workbook {
+            Self::bind_header_menu_shortcuts(cx);
+        }
         let input = cx.new(|cx| TextareaState::new(window, cx).submit_on_enter(true));
         cx.subscribe_in(&input, window, |view, _, event, window, cx| {
             if view.slides.inline.is_some() {
@@ -466,6 +482,7 @@ impl OfficeView {
             opened: None,
             history: History::default(),
             recovery: recovery::Recovery::default(),
+            recalculate_after_edit: false,
             focus: cx.focus_handle(),
             index: 0,
             origin: (0, 0),
@@ -490,6 +507,7 @@ impl OfficeView {
             embedded,
             document_strip: None,
             open_workbook_tab: None,
+            activate_workbook_tab: None,
         };
         if let Some(prepared) = prepared {
             view.opened(prepared, window, cx);
@@ -510,6 +528,9 @@ impl OfficeView {
             .detach();
         if !embedded {
             window.focus(&view.focus, cx);
+        }
+        if view.source.kind == Kind::Workbook {
+            view.register_open_workbook(window, cx);
         }
         view
     }
@@ -550,10 +571,14 @@ impl OfficeView {
         }
         if let Some(book) = self.workbook_session() {
             let layout = book.sheet_layout(self.index);
+            let frozen_origin = layout.and_then(|layout| layout.frozen_top_left);
             let zoom = layout.and_then(|l| l.zoom_percent).unwrap_or(100);
             self.sheets.grid.sync_sheet(self.index, layout);
             self.sheets.gridlines = layout.is_none_or(|l| l.show_gridlines);
             self.set_sheet_zoom(f32::from(zoom), window, cx);
+            if !recovered && let Some(origin) = frozen_origin {
+                self.origin = origin;
+            }
         }
         self.sheets.grid.jump(self.origin);
         if let Some(target) = first_cell {
@@ -768,6 +793,9 @@ impl OfficeView {
                 weak.update(cx, |view, cx| {
                     view.activity = Activity::Idle;
                     finished(view, outcome, window, cx);
+                    if !view.busy() && std::mem::take(&mut view.recalculate_after_edit) {
+                        view.recalculate_workbook(window, cx);
+                    }
                     cx.notify();
                 })
             });
@@ -821,6 +849,7 @@ impl OfficeView {
         }
         self.selected_shape = None;
         self.sheet_comment = None;
+        self.sheets.grid.clear_drawing_selection();
         self.selection = Some(target);
         self.sheets.grid.set_selection_end(None);
         if let Target::Cell(_, row, column) = target {
@@ -839,6 +868,7 @@ impl OfficeView {
     fn revert_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_formula_references(window, cx);
         self.sheets.grid.finish_edit();
+        self.sheets.formula_suggestion = None;
         self.draft.kind = self.draft.baseline.kind;
         self.input.update(cx, |input, cx| {
             input.set_value(self.draft.baseline.text.clone(), window, cx)
@@ -904,6 +934,9 @@ impl OfficeView {
     }
 
     fn can_edit_selected_cell(&self) -> bool {
+        if self.has_selected_drawing() {
+            return false;
+        }
         let Some(Target::Cell(sheet, row, column)) = self.selection else {
             return false;
         };
@@ -979,6 +1012,7 @@ impl OfficeView {
                 selection: self.selection,
                 selection_end: self.sheets.grid.selection_end(),
                 gridlines: self.sheets.gridlines,
+                show_formulas: self.sheets.show_formulas,
                 zoom: self.sheets.zoom,
             },
         );
@@ -993,17 +1027,25 @@ impl OfficeView {
     ) -> Option<SheetViewState> {
         let book = self.workbook_session()?;
         let layout = book.sheet_layout(tab);
-        let state = self.sheet_views.get(&tab).copied().unwrap_or(SheetViewState {
+        let frozen_origin = layout.and_then(|layout| layout.frozen_top_left);
+        let saved = self.sheet_views.get(&tab).copied();
+        let state = saved.unwrap_or(SheetViewState {
             offset: (0., 0.),
             selection: Some(Target::Cell(tab, 0, 0)),
             selection_end: None,
             gridlines: layout.is_none_or(|l| l.show_gridlines),
+            show_formulas: false,
             zoom: f32::from(layout.and_then(|l| l.zoom_percent).unwrap_or(100)),
         });
         self.sheets.grid.sync_sheet(tab, layout);
         self.sheets.gridlines = state.gridlines;
+        self.sheets.show_formulas = state.show_formulas;
         self.set_sheet_zoom(state.zoom, window, cx);
-        self.sheets.grid.restore_offset(state.offset);
+        if let (None, Some(origin)) = (saved, frozen_origin) {
+            self.sheets.grid.jump(origin);
+        } else {
+            self.sheets.grid.restore_offset(state.offset);
+        }
         if reveal {
             self.reveal_worksheet_tab(tab);
         }
@@ -1079,6 +1121,7 @@ impl OfficeView {
         self.slides.inline = None;
         self.sheet_comment = None;
         self.selection = None;
+        self.sheets.grid.clear_drawing_selection();
         self.sheets.grid.set_selection_end(None);
         self.draft.baseline = DraftGridCell::default();
         self.draft.kind = DraftCellKind::default();
@@ -1123,7 +1166,13 @@ impl OfficeView {
         };
         let text = value.to_string();
         let value = match target {
-            Target::Cell(..) if !self.can_edit_selected_cell() => return,
+            Target::Cell(..) if !self.can_edit_selected_cell() => {
+                if self.can_edit_cell_formula() {
+                    self.status = Some((true, "Use Ctrl+Shift+Enter to replace the selected array formula.".into()));
+                    cx.notify();
+                }
+                return;
+            }
             Target::Cell(..) if self.selected_cell_uses_text_format() => {
                 let text = text.strip_prefix('\'').unwrap_or(&text);
                 if text.is_empty() { DraftValue::Blank } else { DraftValue::Text(text.to_owned()) }
@@ -1146,6 +1195,17 @@ impl OfficeView {
             },
             Target::Hidden(_) | Target::Shape(..) => return,
         };
+        if let Target::Cell(_, row, column) = target
+            && let Ok(entry) = value.cell_value()
+            && let Some(book) = self.workbook_session()
+            && self.grouped_worksheet_targets().into_iter().any(|sheet| {
+                !book.accepts_validated_entry(sheet, row, column, entry)
+            })
+        {
+            self.status = Some((true, "Choose a value from the cell's validation list.".into()));
+            cx.notify();
+            return;
+        }
         self.stage_and_select(target, value, destination, window, cx);
     }
 
@@ -1189,8 +1249,16 @@ impl OfficeView {
         } else {
             Vec::new()
         };
+        let sheet_repeat = match target {
+            Target::Cell(_, row, column) => Some(render::SheetRepeat::EnterCell {
+                value: value.clone(),
+                from: (row, column),
+            }),
+            _ => None,
+        };
         let editing_on_canvas = self.slides.inline.is_some();
         let editing_in_grid = self.sheets.grid.inline_active();
+        let expand_table = !matches!(value, DraftValue::Blank) && render::sheet_auto_expand_table_rows(cx);
         let added = match target {
             Target::TextBox(slide, id) => edits.inserted_shape_id(slide, id).is_none(),
             _ => false,
@@ -1215,6 +1283,9 @@ impl OfficeView {
                     book.edit_cells(&changes)?;
                 } else {
                     edits.stage(target, value)?;
+                    if expand_table && let (Edits::Workbook(book), Target::Cell(sheet, row, col)) = (&mut edits, target) {
+                        book.expand_table_at_row_entry(sheet, row, col);
+                    }
                 }
                 let projection = edits.project(index)?;
                 Ok((edits, projection))
@@ -1224,6 +1295,9 @@ impl OfficeView {
                     let previous = std::mem::replace(&mut opened.edits, edits);
                     let weight = previous.snapshot_weight();
                     view.history.apply(previous, weight);
+                    if let Some(repeat) = sheet_repeat {
+                        view.record_sheet_repeat(repeat);
+                    }
                     view.set_projection(projection);
                     if matches!(target, Target::TextBox(..)) {
                         view.selection = Some(target);
@@ -1268,8 +1342,12 @@ impl OfficeView {
             "Change undone."
         };
         let edits = match entry {
-            Entry::Document(edits) => edits,
+            Entry::Document(edits) => {
+                self.invalidate_sheet_macro_recording();
+                edits
+            }
             Entry::View(resize) => {
+                self.sheets.grid.cancel_shift_motion();
                 let previous = self.sheets.grid.swap_resize(resize);
                 self.history.step_view(previous, redo);
                 self.status = Some((false, message.to_owned()));
@@ -1283,6 +1361,7 @@ impl OfficeView {
             }),
             Edits::Workbook(book) => self.index.min(book.sheet_names().len().saturating_sub(1)),
         };
+        let motion = self.history.peek_metadata(redo).cloned();
         self.run(
             window,
             cx,
@@ -1291,6 +1370,7 @@ impl OfficeView {
                 Ok((edits, projection))
             },
             move |view, (edits, projection), window, cx| {
+                let animation = motion.as_ref().and_then(|motion| motion.prepare_animation(view, redo, cx));
                 if let (Edits::Workbook(next), Some(current), Some(group)) =
                     (&edits, view.workbook_session(), view.sheets.worksheet_group.as_ref())
                     && (!current.same_sheet_order(next)
@@ -1337,6 +1417,9 @@ impl OfficeView {
                     }
                     view.clear_slide_notes(window, cx);
                     view.refresh_input(window, cx);
+                    if let Some(animation) = animation {
+                        animation.play(view, cx);
+                    }
                     view.refresh_sheet_results(window, cx);
                     view.sync_slide_geometry(window, cx);
                     view.refresh_slide_thumbnails(window, cx);
@@ -1541,6 +1624,7 @@ pub enum OfficeCommand {
     Find,
     Copy,
     Paste,
+    ShiftCells(bool),
     Focus,
     Zoom(f32),
     ZoomTo(f32),
@@ -1766,7 +1850,7 @@ mod tests {
         let tools = visual.debug_bounds("office-properties-panel").unwrap();
         assert!(tools.top() >= visual.debug_bounds("sheets-tab-strip").unwrap().bottom());
         click(&mut visual, "sheets-back-to-tools");
-        assert!(visual.debug_bounds("sheets-tools-format").is_some());
+        assert!(visual.debug_bounds("sheets-tools-navigate").is_some());
         click(&mut visual, "sheets-zoom-percent");
         assert!(visual.debug_bounds("sheets-zoom-input").is_some());
         click(&mut visual, "sheets-reset-zoom");
@@ -2097,7 +2181,7 @@ mod tests {
         draw(&mut view);
         assert_eq!(view.debug_bounds("sheet-inline-edit"), Some(a1));
         view.simulate_input("June");
-        view.simulate_keystrokes("shift-enter");
+        view.simulate_keystrokes("alt-enter");
         view.simulate_input("2026");
         draw(&mut view);
         let multiline = view.debug_bounds("sheet-inline-edit").unwrap();
@@ -2617,6 +2701,11 @@ mod tests {
                     } else if range {
                         view.select(Target::Cell(0, 1, 1), w, cx);
                         view.sheets.grid.set_selection_end(Some((15, 6)));
+                    } else if std::env::var_os("SKAF_SHEETS_ROW_SCREENSHOT").is_some() {
+                        view.select(Target::Cell(view.index, 26, 0), w, cx);
+                        view.sheets
+                            .grid
+                            .set_selection_end(Some((26, super::document::GRID_COLUMNS - 1)));
                     } else if dark {
                         // Select full column G so the proof screenshot verifies column border + light paper in dark mode.
                         view.select(Target::Cell(0, 0, 6), w, cx);

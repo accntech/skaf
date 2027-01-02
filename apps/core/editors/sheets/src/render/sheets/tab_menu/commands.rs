@@ -111,12 +111,13 @@ impl OfficeView {
         let Some(mut book) = self.workbook_session().cloned() else {
             return;
         };
+        let source_path = self.tab_path().map(ToOwned::to_owned);
         self.run(
             w,
             cx,
             move || {
-                let destination =
-                    PreparedOffice::unsaved_workbook(book.copy_sheet_to_new_book(sheet)?)?;
+                let bytes = book.copy_sheet_to_new_book(sheet, source_path.as_deref())?;
+                let destination = PreparedOffice::unsaved_workbook(bytes)?;
                 let source = if copy {
                     None
                 } else {
@@ -247,7 +248,7 @@ impl OfficeView {
         cx.notify();
     }
 
-    pub(super) fn change_worksheet_protection(
+    pub(in crate::render::sheets) fn change_worksheet_protection(
         &mut self,
         sheet: usize,
         protect: bool,

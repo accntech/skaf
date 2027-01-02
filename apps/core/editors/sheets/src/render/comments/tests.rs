@@ -227,6 +227,11 @@ fn worksheet_comment_card_follows_the_cell_and_saves_replies() -> anyhow::Result
         });
     })?;
     view.simulate_keystrokes("shift-f10");
+    frame(&mut cx, "20-cell-menu")?;
+    let sort = view.debug_bounds("submenu-Sort").unwrap().center();
+    view.simulate_mouse_move(sort, None, Modifiers::default());
+    frame(&mut cx, "20-sort-highlighted")?;
+    view.simulate_keystrokes("down enter"); // Show Comment follows the Sort submenu.
     frame(&mut cx, "20-note")?;
     assert!(view.debug_bounds(comment_card).is_some());
     let reply = view.debug_bounds("sheet-comment-input").unwrap().center();

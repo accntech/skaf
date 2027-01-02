@@ -3,7 +3,7 @@ use std::time::Duration;
 use desktop_shell::comment_card;
 use gpui::{prelude::*, *};
 use gpui_component::{
-    input::{InputEvent, TextareaState},
+    input::{Escape, InputEvent, TextareaState},
     menu::{DropdownMenu as _, PopupMenuItem},
 };
 use skaf_sheets_engine::{CellComment, CommentMessage};
@@ -13,6 +13,8 @@ use crate::{
     OfficeView,
     document::{Edits, Target, column_label},
 };
+
+mod review;
 
 const COMMENT_HOVER_GRACE: Duration = Duration::from_millis(180);
 
@@ -51,6 +53,14 @@ enum CommentMode {
 enum CommentEditor {
     Reply,
     Edit,
+    NewNote,
+    NewThread,
+}
+
+impl CommentEditor {
+    fn is_new(self) -> bool {
+        matches!(self, Self::NewNote | Self::NewThread)
+    }
 }
 
 #[derive(Clone)]
@@ -79,7 +89,7 @@ impl ActiveSheetComment {
     }
 
     fn is_editing(&self) -> bool {
-        matches!(self.mode, CommentMode::Pinned(CommentEditor::Edit))
+        matches!(self.mode, CommentMode::Pinned(editor) if matches!(editor, CommentEditor::Edit) || editor.is_new())
     }
 
     fn pin(&mut self) {
@@ -90,6 +100,31 @@ impl ActiveSheetComment {
 }
 
 impl OfficeView {
+    pub(super) fn new_sheet_thread(
+        &mut self,
+        target: Target,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Target::Cell(sheet, row, column) = target else { return };
+        if !self.allow_navigation(cx)
+            || !self.workbook_session().is_some_and(|book| {
+                book.can_format_cell(sheet, row, column)
+                    && book.cell_comment_thread(sheet, row, column).is_none()
+            })
+        {
+            return;
+        }
+        self.open_sheet_comment(target, w, cx);
+        if let Some(card) = &mut self.sheet_comment {
+            card.mode = CommentMode::Pinned(CommentEditor::NewThread);
+            card.data.input.update(cx, |input, cx| {
+                input.set_placeholder("Add a comment", w, cx);
+                input.focus(w, cx);
+            });
+        }
+    }
+
     pub(super) fn open_sheet_comment(
         &mut self,
         target: Target,
@@ -108,6 +143,44 @@ impl OfficeView {
             w.focus(&card.data.focus, cx);
         }
         cx.notify();
+    }
+
+    pub(super) fn open_sheet_comment_from_keyboard(
+        &mut self,
+        target: Target,
+        threaded: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Target::Cell(sheet, row, column) = target else {
+            return;
+        };
+        let Some(book) = self.workbook_session() else {
+            return;
+        };
+        let new_note = book.cell_comment_thread(sheet, row, column).is_none();
+        if new_note && threaded {
+            self.set_sheet_error(anyhow::anyhow!("There is no comment to reply to."), cx);
+            return;
+        }
+        if new_note && !book.can_format_cell(sheet, row, column) {
+            return;
+        }
+        self.open_sheet_comment(target, w, cx);
+        if !new_note && !threaded {
+            self.edit_sheet_comment(w, cx);
+        }
+        if let Some(card) = self.sheet_comment.as_mut() {
+            if new_note {
+                card.mode = CommentMode::Pinned(CommentEditor::NewNote);
+            }
+            card.data.input.update(cx, |input, cx| {
+                if new_note {
+                    input.set_placeholder("Add a note", w, cx);
+                }
+                input.focus(w, cx);
+            });
+        }
     }
 
     pub(super) fn hover_sheet_comment_cell(
@@ -277,6 +350,11 @@ impl OfficeView {
     }
 
     fn end_sheet_comment_edit(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.sheet_comment.as_ref().is_some_and(|card| matches!(card.mode, CommentMode::Pinned(editor) if editor.is_new())) {
+            self.dismiss_sheet_comment(w, cx);
+            self.sheets.grid.focus(w, cx);
+            return;
+        }
         if let Some(card) = &mut self.sheet_comment {
             card.mode = CommentMode::Pinned(CommentEditor::Reply);
             card.data.input.update(cx, |input, cx| {
@@ -308,11 +386,17 @@ impl OfficeView {
             return;
         };
         let editing = card.is_editing();
+        let new_note = matches!(card.editor, Some(CommentEditor::NewNote));
+        let new_thread = matches!(card.editor, Some(CommentEditor::NewThread));
         self.run(
             w,
             cx,
             move || {
-                let changed = if editing {
+                let changed = if new_note {
+                    book.create_cell_note(sheet, row, column, &text)?
+                } else if new_thread {
+                    book.create_threaded_comment(sheet, row, column, &text)?
+                } else if editing {
                     book.edit_cell_comment(sheet, row, column, &text)?
                 } else {
                     book.reply_to_cell_comment(sheet, row, column, &text)?
@@ -355,13 +439,13 @@ impl SheetCommentCard {
     }
 
     fn is_editing(&self) -> bool {
-        matches!(self.editor, Some(CommentEditor::Edit))
+        self.editor.is_some_and(|editor| matches!(editor, CommentEditor::Edit) || editor.is_new())
     }
 
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render(
         &self,
-        comment: &CellComment,
+        comment: Option<&CellComment>,
         cell: Bounds<Pixels>,
         viewport: Bounds<Pixels>,
         can_reply: bool,
@@ -370,6 +454,9 @@ impl SheetCommentCard {
         editor: &WeakEntity<OfficeView>,
         cx: &App,
     ) -> Option<AnyElement> {
+        if comment.is_none() && !self.editor.is_some_and(CommentEditor::is_new) {
+            return None;
+        }
         let available = viewport.intersect(&cell);
         if available.is_empty() || viewport.size.width < px(128.) || viewport.size.height < px(96.)
         {
@@ -391,7 +478,7 @@ impl SheetCommentCard {
             } else {
                 114.
             };
-            px(controls + 88. * comment.replies.len().min(3) as f32)
+            px(controls + 88. * comment.map_or(0, |comment| comment.replies.len().min(3)) as f32)
         }
         .min(px(320.))
         .min(bottom - top);
@@ -431,7 +518,7 @@ impl SheetCommentCard {
         let border = colors.comment_ink(background);
         let edit = editor.clone();
         let close = editor.clone();
-        let text = comment.root.text.clone();
+        let text = comment.map_or_else(String::new, |comment| comment.root.text.clone());
         let options = Button::new("sheet-comment-options", "Comment actions")
             .size(px(26.))
             .child(icon("ellipsis", 16.))
@@ -456,7 +543,34 @@ impl SheetCommentCard {
                             }),
                     )
             });
-        let root = &comment.root;
+        let heading = if let Some(comment) = comment {
+            let root = &comment.root;
+            comment_card::heading(
+                root.author.as_deref().unwrap_or_default(),
+                author(root),
+                address.clone(),
+                colors,
+            )
+            .when(comment.can_edit() && !self.is_editing(), |header| {
+                header.child(
+                    action_button("sheet-comment-edit", "Edit comment", move |_, w, cx| {
+                        let _ = edit.update(cx, |view, cx| view.edit_sheet_comment(w, cx));
+                    })
+                    .size(px(26.))
+                    .child(icon("pen", 15.))
+                    .tip("Edit comment")
+                    .enabled(!busy && !has_draft),
+                )
+            })
+            .child(options)
+        } else {
+            let title = if matches!(self.editor, Some(CommentEditor::NewThread)) {
+                "New comment"
+            } else {
+                "New note"
+            };
+            comment_card::heading("", div().child(title), address.clone(), colors)
+        };
         let target = self.data.target;
         let hover_editor = editor.clone();
         let pin_editor = editor.clone();
@@ -507,34 +621,22 @@ impl SheetCommentCard {
             })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_scroll(|_, _, cx| cx.stop_propagation())
-            .child(
-                comment_card::heading(
-                    root.author.as_deref().unwrap_or_default(),
-                    author(root),
-                    address,
-                    colors,
-                )
-                .when(comment.can_edit() && !self.is_editing(), |header| {
-                    header.child(
-                        action_button("sheet-comment-edit", "Edit comment", move |_, w, cx| {
-                            let _ = edit.update(cx, |view, cx| view.edit_sheet_comment(w, cx));
-                        })
-                        .size(px(26.))
-                        .child(icon("pen", 15.))
-                        .tip("Edit comment")
-                        .enabled(!busy && !has_draft),
-                    )
-                })
-                .child(options),
-            )
-            .when(comment.is_resolved(), |card| {
+            .capture_action({
+                let editor = editor.clone();
+                move |_: &Escape, w, cx| {
+                    let _ = editor.update(cx, |view, cx| view.escape_sheet_comment(w, cx));
+                    cx.stop_propagation();
+                }
+            })
+            .child(heading)
+            .when(comment.is_some_and(CellComment::is_resolved), |card| {
                 card.child(div().text_xs().text_color(colors.muted).child("Resolved"))
             });
-        if !self.is_editing() {
+        if !self.is_editing() && let Some(comment) = comment {
             card = card.child(
                 comment_card::messages("sheet-comment-messages", &self.data.messages_scroll)
                     .debug_selector(|| "sheet-comment-messages".into())
-                    .child(message(root, colors))
+                    .child(message(&comment.root, colors))
                     .children(comment.replies.iter().enumerate().map(|(index, reply)| {
                         comment_card::reply(
                             reply.author.as_deref().unwrap_or_default(),

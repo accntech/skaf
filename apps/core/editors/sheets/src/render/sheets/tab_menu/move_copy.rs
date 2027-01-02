@@ -12,6 +12,7 @@ use ui::{Checkbox, action_button, col};
 use super::OfficeView;
 
 const NEW_BOOK: &str = "(new book)";
+const DESTINATION_ROW_HEIGHT: Pixels = px(32.);
 
 struct Destinations(Vec<(usize, SharedString)>);
 
@@ -31,7 +32,8 @@ impl ListDelegate for Destinations {
         let (_, name) = self.0.get(index.row)?;
         Some(
             ListItem::new(index.row)
-                .h(px(28.))
+                .h(DESTINATION_ROW_HEIGHT)
+                .text_size(px(14.))
                 .debug_selector(move || format!("worksheet-move-copy-row-{}", index.row))
                 .child(div().min_w_0().truncate().child(name.clone())),
         )
@@ -67,7 +69,7 @@ fn operation(sheet: usize, before: usize, copy: bool) -> Option<Operation> {
 }
 
 impl OfficeView {
-    pub(super) fn open_move_or_copy(&self, sheet: usize, w: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::render::sheets) fn open_move_or_copy(&self, sheet: usize, w: &mut Window, cx: &mut Context<Self>) {
         let Some(book) = self
             .workbook_session()
             .filter(|book| book.can_edit_sheet_structure())
@@ -86,6 +88,7 @@ impl OfficeView {
         let can_copy = book.can_copy_sheet(sheet);
         let can_move_to_new_book = can_copy && book.can_delete_sheet(sheet);
         let has_other_sheets = names.len() > 1;
+        let has_source_path = self.tab_path().is_some();
         let workbook = self.tab_name();
         let editor = cx.weak_entity();
         w.defer(cx, move |w, cx| {
@@ -165,33 +168,44 @@ impl OfficeView {
                 let _ = &refresh;
                 let colors = ui::palette(cx);
                 let rows = destinations.read(cx).delegate().0.len().clamp(4, 7);
-                let list_height = px(rows as f32 * 28. + 2.)
-                    .min((w.viewport_size().height - px(275.)).max(px(74.)));
+                // Leave room for the larger controls and the shared dialog footer in short windows.
+                let list_height = (DESTINATION_ROW_HEIGHT * rows as f32 + px(2.))
+                    .min((w.viewport_size().height - px(298.)).max(px(74.)));
                 let toggle = copy.clone();
                 let enter = submit.clone();
                 let ok = submit.clone();
                 let to_new_book = new_book(cx);
+                let field_label = |text: &'static str| {
+                    div()
+                        .text_size(px(14.))
+                        .line_height(px(20.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(text)
+                };
                 let body = col()
                     .flex_none()
                     .gap(px(12.))
                     .text_size(px(14.))
                     .child(
-                        col().gap_2().child("To book").child(
-                            div()
-                            .debug_selector(|| "worksheet-move-copy-book".into())
-                            .w_full()
+                        col()
+                            .gap_2()
+                            .child(field_label("To book"))
                             .child(
-                            Select::new(&workbook)
-                                .small()
-                                .id("worksheet-move-copy-book")
-                                .accessibility_label("To book")
-                                .h(px(32.))
-                                .w_full(),
+                                div()
+                                    .debug_selector(|| "worksheet-move-copy-book".into())
+                                    .w_full()
+                                    .child(
+                                        Select::new(&workbook)
+                                            .small()
+                                            .id("worksheet-move-copy-book")
+                                            .accessibility_label("To book")
+                                            .h(px(36.))
+                                            .w_full(),
+                                    ),
                             ),
-                        ),
                     )
                     .when(!to_new_book, |body| body.child(
-                        col().gap_2().child("Before sheet").child(
+                        col().gap_2().child(field_label("Before sheet")).child(
                             div()
                                 .h(list_height)
                                 .flex_none()
@@ -206,8 +220,11 @@ impl OfficeView {
                                 .child(List::new(&destinations).small().size_full()),
                         ),
                     ))
-                    .when(to_new_book && has_other_sheets, |body| {
-                        body.child("Formulas that refer to other sheets may show #REF!")
+                    .when(to_new_book && has_other_sheets && !has_source_path, |body| {
+                        body.child("Save this workbook first if the sheet uses formulas that refer to other sheets.")
+                    })
+                    .when(to_new_book && can_move_to_new_book && !copy.get(), |body| {
+                        body.child("Formulas in this workbook that refer to the moved sheet may show #REF!.")
                     })
                     .when(to_new_book && can_copy && !can_move_to_new_book && !copy.get(), |body| {
                         body.child("Copy this sheet to keep one visible sheet in the current workbook.")
@@ -227,7 +244,8 @@ impl OfficeView {
                                     },
                                 )
                                 .enabled(can_copy)
-                                .text_sm(),
+                                .text_size(px(14.))
+                                .line_height(px(22.)),
                             ),
                     );
                 let primary =

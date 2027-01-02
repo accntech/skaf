@@ -6,10 +6,57 @@ mod references;
 mod sheet_format;
 mod sheets;
 mod workspace;
+mod workbooks;
+mod workbook_links;
 pub(crate) use grid::SheetResize;
 pub(crate) use sheets::SheetsChrome;
 pub use sheets::SheetTool;
+pub(crate) fn sheet_auto_expand_table_rows(cx: &App) -> bool {
+    sheets::document_properties::expand_table_rows(cx)
+}
 pub(crate) use references::FormulaReferences;
+
+#[derive(Clone)]
+pub(crate) struct SheetShift {
+    sheets: Vec<usize>,
+    range: ranges::CellRange,
+    axis: ranges::InsertAxis,
+    insert: bool,
+}
+
+#[derive(Clone)]
+pub(crate) enum SheetMotion {
+    Shift(SheetShift),
+    Move(grid::SheetMove),
+}
+
+impl SheetMotion {
+    pub(crate) fn prepare_animation(
+        &self,
+        view: &OfficeView,
+        forward: bool,
+        cx: &App,
+    ) -> Option<PreparedSheetMotion> {
+        match self {
+            Self::Shift(edit) => edit.prepare_animation(view, forward, cx).map(PreparedSheetMotion::Shift),
+            Self::Move(edit) => edit.prepare_animation(view, forward, cx).map(PreparedSheetMotion::Move),
+        }
+    }
+}
+
+pub(crate) enum PreparedSheetMotion {
+    Shift(grid::SheetShiftAnimation),
+    Move(grid::SheetMoveAnimation),
+}
+
+impl PreparedSheetMotion {
+    pub(crate) fn play(self, view: &OfficeView, cx: &App) {
+        match self {
+            Self::Shift(animation) => animation.play(view, cx),
+            Self::Move(animation) => animation.play(view, cx),
+        }
+    }
+}
 
 use gpui::{prelude::*, *};
 use gpui_component::input::Textarea;
@@ -37,6 +84,44 @@ fn sheet_selection_colors(colors: Colors) -> (Rgba, Rgba) {
 pub(crate) fn slide_document_width(width: Pixels, navigation: bool, inspector: bool) -> Pixels {
     let widths = WorkspaceWidths::new(width, navigation, inspector);
     width - widths.navigation - widths.inspector
+}
+
+#[derive(Clone)]
+pub(crate) enum SheetRepeat {
+    Tool(SheetTool),
+    Format(sheet_format::Change),
+    EnterCell {
+        value: crate::document::DraftValue,
+        from: (u32, u32),
+    },
+    DateTime(bool),
+    Fill(ranges::FillDirection),
+    FlashFill,
+    Merge(Option<skaf_sheets_engine::MergeMode>),
+    Shift(ranges::InsertAxis, bool),
+    Paste(ClipboardItem, Option<ranges::PasteSettings>),
+}
+
+impl OfficeView {
+    pub(crate) fn can_edit_cell_formula(&self) -> bool {
+        self.can_edit_selected_cell()
+            || !self.busy()
+                && self.selected_range().is_some_and(|range| {
+                    self.workbook_session().is_some_and(|book| {
+                        book.can_replace_legacy_array(self.index, range.merge())
+                    })
+                })
+    }
+
+    pub(crate) fn record_sheet_repeat(&mut self, action: SheetRepeat) {
+        self.capture_sheet_macro_step(&action, None);
+        self.sheets.repeat_sheet_action = Some((self.history.revision(), action));
+    }
+
+    fn record_sheet_repeat_for_range(&mut self, action: SheetRepeat, range: ranges::CellRange) {
+        self.capture_sheet_macro_step(&action, Some(range));
+        self.sheets.repeat_sheet_action = Some((self.history.revision(), action));
+    }
 }
 
 pub(crate) const PARAGRAPHS: usize = 24;

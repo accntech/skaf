@@ -9,10 +9,11 @@ pub(crate) enum Entry<T, V> {
     View(V),
 }
 
-struct Revision<T, V> {
+struct Revision<T, V, M> {
     id: u64,
     weight: usize,
     value: Entry<T, V>,
+    metadata: Option<M>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -32,16 +33,16 @@ impl Direction {
     }
 }
 
-pub(crate) struct History<T, V> {
+pub(crate) struct History<T, V, M = ()> {
     current: u64,
     next: u64,
     saved: SavePoint,
     bytes: usize,
-    undo: VecDeque<Revision<T, V>>,
-    redo: Vec<Revision<T, V>>,
+    undo: VecDeque<Revision<T, V, M>>,
+    redo: Vec<Revision<T, V, M>>,
 }
 
-impl<T, V> Default for History<T, V> {
+impl<T, V, M> Default for History<T, V, M> {
     fn default() -> Self {
         Self {
             current: 0,
@@ -54,7 +55,7 @@ impl<T, V> Default for History<T, V> {
     }
 }
 
-impl<T: Clone, V: Clone> History<T, V> {
+impl<T: Clone, V: Clone, M> History<T, V, M> {
     pub(crate) fn dirty(&self) -> bool {
         self.saved != SavePoint::Revision(self.current)
     }
@@ -71,18 +72,26 @@ impl<T: Clone, V: Clone> History<T, V> {
         self.current
     }
 
+    pub(crate) fn next_document_revision(&self) -> u64 {
+        self.next
+    }
+
     pub(crate) fn apply(&mut self, old: T, weight: usize) {
-        self.record(Entry::Document(old), weight);
+        self.apply_with_metadata(old, weight, None);
+    }
+
+    pub(crate) fn apply_with_metadata(&mut self, old: T, weight: usize, metadata: Option<M>) {
+        self.record(Entry::Document(old), weight, metadata);
         self.current = self.next;
         self.next += 1;
     }
 
     /// View changes share the undo order but do not change the saved document revision.
     pub(crate) fn apply_view(&mut self, old: V) {
-        self.record(Entry::View(old), size_of::<V>());
+        self.record(Entry::View(old), size_of::<V>(), None);
     }
 
-    fn record(&mut self, value: Entry<T, V>, weight: usize) {
+    fn record(&mut self, value: Entry<T, V>, weight: usize, metadata: Option<M>) {
         for revision in self.redo.drain(..) {
             self.bytes = self.bytes.saturating_sub(revision.weight);
         }
@@ -91,16 +100,25 @@ impl<T: Clone, V: Clone> History<T, V> {
             id: self.current,
             weight,
             value,
+            metadata,
         });
         self.trim();
     }
 
     pub(crate) fn peek(&self, redo: bool) -> Option<Entry<T, V>> {
+        self.peek_revision(redo)
+            .map(|revision| revision.value.clone())
+    }
+
+    pub(crate) fn peek_metadata(&self, redo: bool) -> Option<&M> {
+        self.peek_revision(redo)?.metadata.as_ref()
+    }
+
+    fn peek_revision(&self, redo: bool) -> Option<&Revision<T, V, M>> {
         match Direction::from_redo(redo) {
             Direction::Redo => self.redo.last(),
             Direction::Undo => self.undo.back(),
         }
-        .map(|revision| revision.value.clone())
     }
 
     pub(crate) fn step(&mut self, old: T, weight: usize, redo: bool) {
@@ -126,6 +144,7 @@ impl<T: Clone, V: Clone> History<T, V> {
             id: std::mem::replace(&mut self.current, revision.id),
             weight,
             value,
+            metadata: revision.metadata,
         };
         match direction {
             Direction::Redo => self.undo.push_back(moved),
@@ -177,5 +196,29 @@ mod tests {
         h.apply("first edit", 128);
         assert!(h.dirty());
         assert!(!h.can_step(true));
+    }
+
+    #[test]
+    fn metadata_follows_its_entry_across_view_changes_and_history_branches() {
+        let mut history = History::<_, _, _>::default();
+        history.apply_with_metadata("original", 128, Some("shift"));
+        history.apply_view(10);
+        history.apply("shifted", 128);
+
+        assert_eq!(history.peek_metadata(false), None);
+        history.step("formatted", 128, false);
+        assert_eq!(history.peek_metadata(false), None);
+        history.step_view(20, false);
+        assert_eq!(history.peek_metadata(false), Some(&"shift"));
+        history.step("shifted", 128, false);
+        assert_eq!(history.peek_metadata(true), Some(&"shift"));
+
+        history.step("original", 128, true);
+        assert_eq!(history.peek_metadata(false), Some(&"shift"));
+        assert_eq!(history.peek_metadata(true), None);
+        history.step("shifted", 128, false);
+        history.apply("original", 128);
+        assert!(!history.can_step(true));
+        assert_eq!(history.peek_metadata(false), None);
     }
 }

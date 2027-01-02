@@ -1,6 +1,8 @@
 use super::*;
 use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 
+actions!(skaf_view, [IncreaseShortcut, DecreaseShortcut]);
+
 pub(super) fn install(cx: &mut App, alignment: alignment::Settings) {
     macro_rules! shortcut {
         ($key:literal, $action:expr, $context:expr) => {
@@ -40,9 +42,12 @@ pub(super) fn install(cx: &mut App, alignment: alignment::Settings) {
         shortcut!("shift-g", FindPrevious, None),
         shortcut!("k", Palette, None),
         shortcut!("shift-o", Organize, None),
-        shortcut!("+", ZoomIn, None),
-        shortcut!("=", ZoomIn, None),
-        shortcut!("-", ZoomOut, None),
+        // Keep native View menu actions separate from the keys shared with Sheets.
+        shortcut!("+", IncreaseShortcut, None),
+        shortcut!("=", IncreaseShortcut, None),
+        #[cfg(target_os = "macos")]
+        shortcut!("shift-=", IncreaseShortcut, None),
+        shortcut!("-", DecreaseShortcut, None),
         shortcut!("0", FitPage, None),
         shortcut!("l", GoToPage, None),
         shortcut!("shift-f", ToggleFocusMode, Some("Skaf")),
@@ -197,6 +202,16 @@ pub(super) fn set(cx: &mut App, alignment: alignment::Settings) {
 }
 
 impl Editor {
+    fn apply_zoom_or_cell_shortcut(&mut self, increase: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let sheet = self.active_office().and_then(|id| self.office_tabs.get(&id))
+            .is_some_and(|tab| tab.format == FileFormat::Sheets);
+        if sheet {
+            self.office_command(skaf_sheets::OfficeCommand::ShiftCells(increase), w, cx);
+        } else {
+            self.dispatch(Command::Zoom(if increase { 1.2 } else { 1. / 1.2 }), w, cx);
+        }
+    }
+
     pub(super) fn menu_actions(
         &self,
         root: Stateful<Div>,
@@ -250,6 +265,14 @@ impl Editor {
         }))
         .on_action(cx.listener(|_, _: &MinimizeWindow, window, _| window.minimize_window()))
         .on_action(cx.listener(|_, _: &ZoomWindow, window, _| window.zoom_window()))
+        .when(ready && !combine && self.active_document().is_some(), |root| {
+            root.on_action(cx.listener(|editor, _: &IncreaseShortcut, w, cx| {
+                editor.apply_zoom_or_cell_shortcut(true, w, cx);
+            }))
+            .on_action(cx.listener(|editor, _: &DecreaseShortcut, w, cx| {
+                editor.apply_zoom_or_cell_shortcut(false, w, cx);
+            }))
+        })
         .when(!busy, |root| {
             bind!(root, Quit => Command::Quit)
         })

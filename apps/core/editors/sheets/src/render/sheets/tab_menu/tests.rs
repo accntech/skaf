@@ -543,6 +543,20 @@ fn worksheet_tab_rename_opens_from_double_click_and_context_menu() -> anyhow::Re
     })?;
     capture(&mut cx, "20-range-cleared.png")?;
 
+    let saved_source = std::fs::read(fixture.path().join("Workbook.xlsx"))?;
+    cx.update(|cx| {
+        editor.update(cx, |view, cx| -> anyhow::Result<()> {
+            let mut book = view.workbook_session().unwrap().clone();
+            book.set_cell(0, 0, 0, CellValue::Number(72.))?;
+            book.set_cell(1, 0, 0, CellValue::Text("Sales linked to the source workbook"))?;
+            book.set_cell(1, 1, 0, CellValue::Formula("'Sheet1 (2)'!A1"))?;
+            book.set_cell(1, 2, 0, CellValue::Formula("A2*2"))?;
+            view.publish_sheet_tabs(book);
+            cx.notify();
+            Ok(())
+        })
+    })?;
+    draw(&mut cx)?;
     let opened_books = Rc::new(RefCell::new(Vec::new()));
     cx.update(|cx| {
         let opened_books = opened_books.clone();
@@ -613,6 +627,11 @@ fn worksheet_tab_rename_opens_from_double_click_and_context_menu() -> anyhow::Re
             ["Sheet1"]
         );
         assert_eq!(
+            destination.workbook_session().unwrap().cell(0, 1, 0).unwrap()
+                .value.unwrap().text,
+            "72"
+        );
+        assert_eq!(
             editor
                 .read(cx)
                 .workbook_session()
@@ -624,6 +643,7 @@ fn worksheet_tab_rename_opens_from_double_click_and_context_menu() -> anyhow::Re
     });
 
     open_transfer(&mut cx, &mut visual)?;
+    capture(&mut cx, "23-move-dialog.png")?;
     select_new_book(&mut cx, &mut visual, "23-move-menu.png")?;
     capture(&mut cx, "24-move-to-new-book.png")?;
     let ok = visual
@@ -631,16 +651,43 @@ fn worksheet_tab_rename_opens_from_double_click_and_context_menu() -> anyhow::Re
         .unwrap()
         .center();
     click(&mut cx, ok, MouseButton::Left, 1)?;
-    cx.update(|cx| {
+    cx.update(|cx| -> anyhow::Result<()> {
         let books = opened_books.borrow();
         assert_eq!(books.len(), 2);
+        let moved = books[1].read(cx).workbook_session().unwrap();
+        assert_eq!(moved.sheet_names(), ["Sheet1"]);
+        let linked = moved.cell(0, 1, 0).unwrap();
         assert_eq!(
-            books[1].read(cx).workbook_session().unwrap().sheet_names(),
-            ["Sheet1"]
+            linked.formula.as_deref(),
+            Some("'[1]Sheet1 (2)'!A1")
         );
+        assert_eq!(linked.value.unwrap().text, "72");
+        assert_eq!(moved.grid_cell(0, 2, 0).unwrap().unwrap().text, "144");
         let source = editor.read(cx).workbook_session().unwrap();
         assert_eq!(source.sheet_names().len(), 4);
         assert!(!source.sheet_names().iter().any(|name| name == "Sheet1"));
-    });
+        let mut source = source.clone();
+        source.set_cell(0, 0, 0, CellValue::Number(90.))?;
+        let refresh = fixture.path().join("Updated workbook.xlsx");
+        std::fs::write(&refresh, source.save_bytes()?)?;
+        let mut refreshed = moved.clone();
+        assert!(refreshed.refresh_external_workbook(1, &refresh)?);
+        assert_eq!(refreshed.grid_cell(0, 1, 0)?.unwrap().text, "90");
+        assert_eq!(refreshed.grid_cell(0, 2, 0)?.unwrap().text, "180");
+        Ok(())
+    })?;
+    assert_eq!(std::fs::read(fixture.path().join("Workbook.xlsx"))?, saved_source);
+    if let Some(output) = &output {
+        let moved = opened_books.borrow()[1].clone();
+        cx.update_window(window, |_, w, cx| -> anyhow::Result<()> {
+            let workbook = moved.read(cx).workbook_session().unwrap();
+            std::fs::write(output.join("moved-sheet.xlsx"), workbook.save_bytes()?)?;
+            std::fs::write(output.join("source-workbook.xlsx"), &saved_source)?;
+            w.replace_root(cx, |w, cx| Root::new(moved, w, cx));
+            Ok(())
+        })??;
+        draw(&mut cx)?;
+        capture(&mut cx, "25-moved-linked-sheet.png")?;
+    }
     Ok(())
 }

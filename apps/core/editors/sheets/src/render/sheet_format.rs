@@ -69,30 +69,22 @@ use Tool::*;
 const EMPHASIS: [Tool; 4] = [Bold, Italic, Underline, Strike];
 const ALIGNMENT: [Tool; 3] = [Left, Center, Right];
 const NUMBER_ACTIONS: [Tool; 3] = [Percent, DecreaseDecimal, IncreaseDecimal];
-const SIDEBAR: [Tool; 23] = [
-    Font,
-    Size,
-    Grow,
-    Shrink,
-    Bold,
-    Italic,
-    Underline,
-    Strike,
-    FontColor,
-    Fill,
-    Horizontal,
-    Vertical,
-    Orientation,
-    DecreaseIndent,
-    IncreaseIndent,
-    Wrap,
-    Borders,
-    NumberFormat,
-    Accounting,
-    Percent,
-    Comma,
-    IncreaseDecimal,
-    DecreaseDecimal,
+const SIDEBAR_GROUPS: [(&str, &str, &[Tool]); 3] = [
+    (
+        "sheets-properties-font",
+        "Font",
+        &[Font, Size, Grow, Shrink, Bold, Italic, Underline, Strike, FontColor],
+    ),
+    (
+        "sheets-properties-alignment",
+        "Alignment and appearance",
+        &[Horizontal, Vertical, Orientation, DecreaseIndent, IncreaseIndent, Wrap, Fill, Borders],
+    ),
+    (
+        "sheets-properties-number",
+        "Number format",
+        &[NumberFormat, Accounting, Percent, Comma, IncreaseDecimal, DecreaseDecimal],
+    ),
 ];
 
 impl Tool {
@@ -222,7 +214,7 @@ struct StyleTarget {
     range: Option<CellRange>,
 }
 
-type Change = Arc<dyn Fn(&mut CellStyle) + Send + Sync>;
+pub(crate) type Change = Arc<dyn Fn(&mut CellStyle) + Send + Sync>;
 
 impl StyleTarget {
     fn matches(&self, view: &OfficeView) -> bool {
@@ -440,21 +432,39 @@ impl SheetFormatting {
 
     pub(super) fn sidebar(&self, query: &str) -> Option<Div> {
         let matches_section = "format".contains(query);
-        let mut tools: Vec<_> = SIDEBAR
+        let mut tools: Vec<_> = SIDEBAR_GROUPS
             .into_iter()
+            .flat_map(|(_, _, tools)| tools.iter().copied())
             .filter(|tool| matches_section || tool.presentation().1.to_lowercase().contains(query))
             .map(|tool| self.control(tool, None, true))
             .collect();
         if matches_section || "format cells".contains(query) {
-            let format = self.clone();
-            tools.push(action_button("sheets-format-cells-sidebar", "Format Cells", move |_, w, cx| {
-                format.open_number_dialog(w, cx);
-            })
-            .enabled(self.enabled)
-            .labeled("office-number", "Format Cells…")
-            .w_full().justify_start().into_any_element());
+            tools.push(self.sidebar_format_cells());
         }
         (!tools.is_empty()).then(|| col().children(tools))
+    }
+
+    pub(super) fn property_groups(&self) -> impl Iterator<Item = (&'static str, &'static str, Div)> + '_ {
+        SIDEBAR_GROUPS.into_iter().map(|(id, title, tools)| {
+            let items = col()
+                .children(tools.iter().map(|&tool| self.control(tool, None, true)))
+                .when(tools.contains(&NumberFormat), |items| {
+                    items.child(self.sidebar_format_cells())
+                });
+            (id, title, items)
+        })
+    }
+
+    fn sidebar_format_cells(&self) -> AnyElement {
+        let format = self.clone();
+        action_button("sheets-format-cells-sidebar", "Format Cells", move |_, w, cx| {
+            format.open_number_dialog(w, cx);
+        })
+        .enabled(self.enabled)
+        .labeled("office-number", "Format Cells…")
+        .w_full()
+        .justify_start()
+        .into_any_element()
     }
 
     pub(super) fn overflow(
@@ -725,11 +735,16 @@ impl SheetFormatting {
             .selected(selected);
             if sidebar {
                 button
-                    .labeled(symbol, label)
+                    .h(px(32.))
+                    .px(px(4.))
+                    .gap(px(5.))
                     .w_full()
                     .justify_start()
+                    .tip(label)
+                    .child(icon(symbol, 16.).flex_none())
+                    .child(div().flex_1().min_w_0().truncate().child(label))
                     .when(tool.picker(), |b| {
-                        b.child(div().flex_1()).child(icon("chevron-down", 12.))
+                        b.child(icon("chevron-down", 12.).flex_none())
                     })
             } else if matches!(tool, Accounting | Percent | IncreaseDecimal | DecreaseDecimal) {
                 button
@@ -952,7 +967,44 @@ fn stepped_size(size: f32, grow: bool) -> f32 {
     }
 }
 
+pub(super) enum SheetFormatShortcut {
+    Bold,
+    Italic,
+    Underline,
+    Strike,
+    Number(u32),
+    OutsideBorder,
+    ClearBorders,
+}
+
 impl OfficeView {
+    pub(super) fn format_sheet_shortcut(
+        &mut self,
+        format: SheetFormatShortcut,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let formatting = SheetFormatting::read(self, ui::palette(cx), w, cx);
+        let change = match format {
+            SheetFormatShortcut::Bold => formatting.change(Bold),
+            SheetFormatShortcut::Italic => formatting.change(Italic),
+            SheetFormatShortcut::Underline => formatting.change(Underline),
+            SheetFormatShortcut::Strike => formatting.change(Strike),
+            SheetFormatShortcut::Number(id) => Arc::new(move |style: &mut CellStyle| {
+                style.set_builtin_number_format(id);
+            }),
+            SheetFormatShortcut::OutsideBorder => {
+                formatting.target.apply_border(BorderChoice::Outside, w, cx);
+                return;
+            }
+            SheetFormatShortcut::ClearBorders => {
+                formatting.target.apply_border(BorderChoice::None, w, cx);
+                return;
+            }
+        };
+        self.apply_sheet_style(change, true, w, cx);
+    }
+
     pub(super) fn show_format_cells(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let format = SheetFormatting::read(self, ui::palette(cx), w, cx);
         w.defer(cx, move |w, cx| format.open_number_dialog(w, cx));
@@ -980,17 +1032,21 @@ impl OfficeView {
         !self.busy()
             && !self.browsing_formula_sheet()
             && !self.editing_formula(w, cx)
-            && matches!(self.selection, Some(Target::Cell(sheet, row, column))
-                if self.workbook_session().is_some_and(|book| {
-                    if let Some(range) = self.selected_range().filter(|range| range.whole_columns()) {
-                        book.can_format_columns(sheet, range.first.1, range.last.1)
-                    } else {
-                        book.can_format_cell(sheet, row, column)
-                    }
-                }))
+            && self.can_format_sheet_selection()
     }
 
-    fn apply_sheet_style(
+    pub(super) fn can_format_sheet_selection(&self) -> bool {
+        matches!(self.selection, Some(Target::Cell(sheet, row, column))
+            if self.workbook_session().is_some_and(|book| {
+                if let Some(range) = self.selected_range().filter(|range| range.whole_columns()) {
+                    book.can_format_columns(sheet, range.first.1, range.last.1)
+                } else {
+                    book.can_format_cell(sheet, row, column)
+                }
+            }))
+    }
+
+    pub(super) fn apply_sheet_style(
         &mut self,
         change: Change,
         refocus: bool,
@@ -1006,7 +1062,7 @@ impl OfficeView {
         if refocus {
             self.restore_sheet_format_focus(w, cx);
         }
-        self.commit_grouped_sheet_format(w, cx, move |book, sheet| {
+        self.commit_grouped_sheet_format(w, cx, Some(change.clone()), move |book, sheet| {
             book.format_cells(sheet, range.first, range.last, |style| change(style))
         });
     }
@@ -1015,12 +1071,13 @@ impl OfficeView {
         &mut self,
         w: &mut Window,
         cx: &mut Context<Self>,
+        repeated: Option<Change>,
         mut apply: impl FnMut(&mut WorkbookSession, usize) -> Result<bool, skaf_sheets_engine::Error>
             + Send
             + 'static,
     ) {
         let sheets = self.grouped_worksheet_targets();
-        self.run_sheet_format(w, cx, move |book| {
+        self.run_sheet_format(w, cx, repeated, move |book| {
             let mut changed = false;
             for sheet in sheets {
                 changed |= apply(book, sheet)?;
@@ -1038,13 +1095,14 @@ impl OfficeView {
             + 'static,
     ) {
         let sheet = self.index;
-        self.run_sheet_format(w, cx, move |book| apply(book, sheet));
+        self.run_sheet_format(w, cx, None, move |book| apply(book, sheet));
     }
 
     fn run_sheet_format(
         &mut self,
         w: &mut Window,
         cx: &mut Context<Self>,
+        repeated: Option<Change>,
         apply: impl FnOnce(&mut WorkbookSession) -> Result<bool, skaf_sheets_engine::Error>
             + Send
             + 'static,
@@ -1059,11 +1117,14 @@ impl OfficeView {
                 let changed = apply(&mut book)?;
                 Ok(changed.then_some(book))
             },
-            |view, result, _, _| {
+            move |view, result, _, _| {
                 if let (Some(opened), Some(book)) = (&mut view.opened, result) {
                     let previous = std::mem::replace(&mut opened.edits, Edits::Workbook(book));
                     let weight = previous.snapshot_weight();
                     view.history.apply(previous, weight);
+                    if let Some(change) = repeated {
+                        view.record_sheet_repeat(super::SheetRepeat::Format(change));
+                    }
                 }
             },
         );

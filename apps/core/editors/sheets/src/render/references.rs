@@ -205,7 +205,7 @@ impl OfficeView {
     }
 
     pub(super) fn editing_formula(&self, w: &Window, cx: &App) -> bool {
-        self.can_edit_selected_cell()
+        self.can_edit_cell_formula()
             && self.editing_cell(w, cx)
             && self.input.read(cx).value().starts_with('=')
             && !self.selected_cell_uses_text_format()

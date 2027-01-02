@@ -14,7 +14,7 @@ use ui::{Button, Checkbox, Colors, InputState, action_button, col, row};
 
 use super::{
     MAX_SHEET_TAB_WIDTH, MIN_ACTIVE_TAB_WIDTH, OfficeView, PopupMenu, PopupMenuItem,
-    SHEET_BACKGROUND, SHEET_FOREGROUND, SheetTool, selected_sheet_tab_surface,
+    SHEET_BACKGROUND, SHEET_FOREGROUND, selected_sheet_tab_surface,
 };
 use crate::document::{Contents, Edits};
 use crate::render::sheet_format::colors::theme_color;
@@ -288,8 +288,6 @@ impl OfficeView {
                         .filter(|&index| book.has_cell_grid(index))
                         .nth(1)
                         .is_some());
-            let fill_enabled = [SheetTool::FillDown, SheetTool::FillRight]
-                .map(|tool| editable && view.index == sheet && tool.enabled(view, cx));
             let menu = menu
                 .accessibility_label("Worksheet tab actions")
                 .item(tab_item(
@@ -373,33 +371,16 @@ impl OfficeView {
             } else {
                 menu.item(PopupMenuItem::new("Unhide…").disabled(true))
             };
-            let fill_editor = editor.clone();
-            menu.separator()
-                .item(tab_item(
-                    &editor,
-                    if grouped {
-                        "Ungroup Sheets"
-                    } else {
-                        "Select All Sheets"
-                    },
-                    can_group,
-                    move |v, w, cx| v.group_worksheets(sheet, !grouped, w, cx),
-                ))
-                .separator()
-                .submenu("AutoFill", w, cx, move |mut menu, _, _| {
-                    for (tool, enabled) in [SheetTool::FillDown, SheetTool::FillRight]
-                        .into_iter()
-                        .zip(fill_enabled)
-                    {
-                        menu = menu.item(tab_item(
-                            &fill_editor,
-                            tool.label(),
-                            enabled,
-                            move |v, w, cx| tool.invoke(v, w, cx),
-                        ));
-                    }
-                    menu
-                })
+            menu.separator().item(tab_item(
+                &editor,
+                if grouped {
+                    "Ungroup Sheets"
+                } else {
+                    "Select All Sheets"
+                },
+                can_group,
+                move |v, w, cx| v.group_worksheets(sheet, !grouped, w, cx),
+            ))
         }
     }
 

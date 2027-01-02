@@ -604,7 +604,10 @@ pub(crate) fn save_copy(mut path: PathBuf, source: &Source, edits: &Edits) -> Re
         source.extension
     );
     let (root, name) = directory(&path)?;
-    let bytes = edits.encode()?;
+    let bytes = match (edits, name.to_str()) {
+        (Edits::Workbook(workbook), Some(filename)) => workbook.save_bytes_for_filename(filename)?,
+        _ => edits.encode()?,
+    };
     ensure!(
         bytes.len() as u64 <= MAX_BYTES,
         "The edited file exceeds 256 MiB."

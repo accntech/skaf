@@ -5,6 +5,52 @@ use gpui::{
 };
 use gpui_component::input::Paste;
 
+#[gpui::test]
+fn workbook_plus_and_minus_shortcuts_edit_cells_instead_of_zooming(cx: &mut TestAppContext) {
+    use crate::FileFormat;
+    cx.update(|cx| {
+        crate::menus::install(cx, Default::default());
+        ::ui::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let mut editor = None;
+    let window = cx.open_window(size(px(1000.), px(680.)), |w, cx| {
+        let prefs = Preferences { startup: crate::preferences::Startup::Home, ..Default::default() };
+        let view = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
+        editor = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    view.update(|w, cx| editor.update(cx, |editor, cx| {
+        editor.dispatch(Command::New(FileFormat::Sheets), w, cx);
+    }));
+    let draw = |view: &mut VisualTestContext| {
+        view.run_until_parked();
+        view.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    draw(&mut view);
+    let before = view.debug_bounds("sheet-cell-A1").unwrap();
+    view.simulate_click(before.center(), gpui::Modifiers::default());
+    draw(&mut view);
+    let keys: &[&str] = if cfg!(target_os = "macos") {
+        &["cmd-+", "cmd--", "cmd-="]
+    } else {
+        &["ctrl-+", "ctrl--"]
+    };
+    for key in keys {
+        view.simulate_keystrokes(key);
+        draw(&mut view);
+        assert!(view.debug_bounds("sheets-shift-cells").is_some(), "{key}");
+        assert_eq!(view.debug_bounds("sheet-cell-A1"), Some(before), "{key}");
+        view.simulate_keystrokes("escape");
+        draw(&mut view);
+    }
+    view.dispatch_action(crate::ZoomIn);
+    draw(&mut view);
+    assert!(view.debug_bounds("sheet-cell-A1").unwrap().size.width > before.size.width);
+}
+
 #[test]
 fn tool_menus_preserve_order_labels_icons_and_commands() {
     use crate::{Panel, Pick, Tool, panels, review::RECTANGLE_TOOLTIP};

@@ -12,12 +12,18 @@ workspace = true
 
 [dependencies]
 anyhow = "1"
+base64 = "0.22.1"
 confined-files = { version = "0.1.0", path = "../../crates/confined-files" }
 desktop-shell.workspace = true
+font-store.workspace = true
 gpui.workspace = true
 gpui-base.workspace = true
 gpui-component.workspace = true
+hayro.workspace = true
+krilla = { version = "=0.8.2", default-features = false }
 office-formats.workspace = true
+print.workspace = true
+proof.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 skaf-sheets-engine = { path = "../../engines/sheets" }
@@ -30,3 +36,10 @@ unicode-segmentation = "1"
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSPasteboard"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSData", "NSString"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+clipboard-win = "5.4.3"

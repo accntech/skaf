@@ -1,25 +1,36 @@
 //! Range selection, spreadsheet clipboard exchange, and atomic edits.
-use std::{collections::BTreeMap, time::Instant};
+use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Instant};
 
 use anyhow::{Result, ensure};
 use gpui::{
     App, ClipboardItem, Context, InteractiveElement, IntoElement, ParentElement, PromptButton,
     PromptLevel, Styled, WeakEntity, Window, px,
 };
-use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_component::{WindowExt as _, menu::{DropdownMenu as _, PopupMenuItem}};
 use serde::{Deserialize, Serialize};
 use skaf_sheets_engine::{
-    AutofillMode, AutofillValue, CellEdit, CellMerge, CellState, CellStyle, CellValue, MergeMode,
-    SheetLayout, WorkbookSession, translate_formula,
+    AutofillMode, AutofillValue, CellEdit, CellMerge, CellState, CellStyle, CellValue, ClipboardComment, ClipboardTable, MergeMode,
+    SheetLayout, ValidationRule, WorkbookSession, translate_formula,
 };
 
 use crate::{
     OfficeView,
     document::{CellKind, DraftValue, Edits, GRID_COLUMNS, GRID_ROWS, Target, column_label},
     history::Entry,
+    render::{SheetMotion, SheetRepeat, SheetShift, SheetTool, grid::SheetMove},
 };
 
-const MAX_CELLS: usize = 16_384;
+mod advanced_filter;
+pub(super) mod cell_paste;
+mod native_clipboard;
+pub(super) mod data_tools;
+mod flash_fill;
+mod subtotal;
+mod text_queries;
+mod validation;
+mod import_text;
+
+pub(super) const MAX_CELLS: usize = 16_384;
 const MAX_CLIPBOARD_BYTES: usize = 8 << 20;
 const MAX_CLIPBOARD_METADATA_BYTES: usize = 24 << 20;
 const SHEET_CLIPBOARD_FORMAT: &str = "skaf-sheet-clipboard-v1";
@@ -30,23 +41,147 @@ pub(super) struct CopyOutline {
     pub(super) sheet: String,
     pub(super) range: CellRange,
     pub(super) started: Instant,
+    cut: Option<(u64, ClipboardItem, CellRange)>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct CopiedCells {
     format: String,
+    #[serde(default)]
+    origin: Option<Position>,
     columns: u32,
     cells: Vec<CopiedCell>,
+    #[serde(default)]
+    widths: Vec<f64>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct CopiedCell {
     value: DraftValue,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    formula: Option<String>,
     style: CellStyle,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    comment: Option<ClipboardComment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    validation: Option<ValidationRule>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum PasteMode {
+    #[default]
+    All,
+    Values,
+    Formulas,
+    Formats,
+    WithoutBorders,
+    ValuesAndSourceFormatting,
+    ValuesAndNumberFormats,
+    FormulasAndNumberFormats,
+    Comments,
+    Validation,
+    ColumnWidths,
+    KeepSourceColumnWidths,
+    Links,
+}
+
+impl PasteMode {
+    const OPTIONS: [(Self, &'static str); 11] = [
+        (Self::All, "All"),
+        (Self::Values, "Values"),
+        (Self::Formulas, "Formulas"),
+        (Self::Formats, "Formats"),
+        (Self::WithoutBorders, "All except borders"),
+        (Self::ValuesAndNumberFormats, "Values and number formats"),
+        (Self::FormulasAndNumberFormats, "Formulas and number formats"),
+        (Self::Comments, "Comments and notes"),
+        (Self::Validation, "Validation"),
+        (Self::ColumnWidths, "Column widths"),
+        (Self::Links, "Paste link"),
+    ];
+
+    fn writes_formulas(self) -> bool {
+        matches!(self, Self::All | Self::Formulas | Self::WithoutBorders | Self::FormulasAndNumberFormats)
+    }
+
+    fn metadata_only(self) -> bool {
+        matches!(
+            self,
+            Self::Comments | Self::Validation | Self::ColumnWidths | Self::KeepSourceColumnWidths | Self::Links
+        )
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum PasteOperation {
+    #[default]
+    None,
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+}
+
+impl PasteOperation {
+    const OPTIONS: [(Self, &'static str); 5] = [
+        (Self::None, "None"),
+        (Self::Add, "Add"),
+        (Self::Subtract, "Subtract"),
+        (Self::Multiply, "Multiply"),
+        (Self::Divide, "Divide"),
+    ];
+
+    fn combine(self, destination: DraftValue, source: DraftValue) -> DraftValue {
+        let right = match &source {
+            DraftValue::Blank => 0.,
+            DraftValue::Number(value) => *value,
+            _ => return source,
+        };
+        let left = match &destination {
+            DraftValue::Blank => 0.,
+            DraftValue::Number(value) => *value,
+            DraftValue::Text(text) => match text.trim().parse::<f64>() {
+                Ok(value) if value.is_finite() => value,
+                _ => return destination,
+            },
+            DraftValue::Formula(formula) => {
+                let operator = match self {
+                    Self::Add => '+',
+                    Self::Subtract => '-',
+                    Self::Multiply => '*',
+                    Self::Divide => '/',
+                    Self::None => return source,
+                };
+                return DraftValue::Formula(format!("({}){operator}({right})", formula.trim_start_matches('=')));
+            }
+            _ => return destination,
+        };
+        let value = match self {
+            Self::None => return source,
+            Self::Add => left + right,
+            Self::Subtract => left - right,
+            Self::Multiply => left * right,
+            Self::Divide if right == 0. => return DraftValue::Formula("1/0".into()),
+            Self::Divide => left / right,
+        };
+        if value.is_finite() {
+            DraftValue::Number(value)
+        } else {
+            DraftValue::Formula("#NUM!".into())
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct PasteSettings {
+    mode: PasteMode,
+    operation: PasteOperation,
+    transpose: bool,
+    skip_blanks: bool,
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum FillDirection {
+pub(crate) enum FillDirection {
     Up,
     Down,
     Left,
@@ -54,21 +189,21 @@ pub(super) enum FillDirection {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum InsertAxis {
+pub(crate) enum InsertAxis {
     Down,
     Right,
 }
 
 impl InsertAxis {
     // Use (distance along the shift, lane) so the same plan handles rows and columns.
-    fn coordinates(self, (first, second): Position) -> Position {
+    pub(super) fn coordinates(self, (first, second): Position) -> Position {
         match self {
             Self::Down => (first, second),
             Self::Right => (second, first),
         }
     }
 
-    fn shifted_cell(
+    pub(super) fn shifted_cell(
         self,
         source: CellRange,
         destination: CellRange,
@@ -109,7 +244,7 @@ impl FillDirection {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CellRange {
     pub(crate) first: Position,
     pub(crate) last: Position,
@@ -135,6 +270,11 @@ impl CellRange {
         rows == GRID_ROWS && columns < GRID_COLUMNS
     }
 
+    pub(super) fn whole_rows(self) -> bool {
+        let (rows, columns) = self.dimensions();
+        columns == GRID_COLUMNS && rows < GRID_ROWS
+    }
+
     fn bounded(self) -> Result<()> {
         let (rows, columns) = self.dimensions();
         ensure!(
@@ -146,6 +286,20 @@ impl CellRange {
 
     pub(super) fn can_drag(self) -> bool {
         self.bounded().is_ok()
+    }
+
+    pub(super) fn can_move_by_drag(self) -> bool {
+        self.can_drag() || self.whole_rows() || self.whole_columns()
+    }
+
+    fn expand_full_axes(self, selection: Self) -> Self {
+        if selection.whole_columns() {
+            Self::new((0, self.first.1), (GRID_ROWS - 1, self.last.1))
+        } else if selection.whole_rows() {
+            Self::new((self.first.0, 0), (self.last.0, GRID_COLUMNS - 1))
+        } else {
+            self
+        }
     }
 
     pub(super) fn dragged_from(self, anchor: Position, pointer: Position) -> Self {
@@ -173,7 +327,7 @@ impl CellRange {
         }
     }
 
-    fn overlaps_merge(self, merge: &CellMerge) -> bool {
+    pub(super) fn overlaps_merge(self, merge: &CellMerge) -> bool {
         self.first.0 <= merge.last_row && merge.first_row <= self.last.0
             && self.first.1 <= merge.last_col && merge.first_col <= self.last.1
     }
@@ -203,6 +357,9 @@ impl CellRange {
 
 impl OfficeView {
     pub(crate) fn selected_range(&self) -> Option<CellRange> {
+        if self.has_selected_drawing() {
+            return None;
+        }
         let Target::Cell(_, row, column) = self.selection? else {
             return None;
         };
@@ -245,6 +402,7 @@ impl OfficeView {
                 let previous = std::mem::replace(&mut opened.edits, Edits::Workbook(book));
                 let weight = previous.snapshot_weight();
                 view.history.apply(previous, weight);
+                view.record_sheet_repeat_for_range(SheetRepeat::Merge(mode), range);
                 view.select(Target::Cell(sheet, range.first.0, range.first.1), w, cx);
                 if mode == Some(MergeMode::Across) || mode.is_none() && range.first != range.last {
                     view.sheets.grid.set_selection_end(Some(range.last));
@@ -263,7 +421,9 @@ impl OfficeView {
         };
         let range = self.trim_full_axis_range(range, false);
         match grouped_auto_sum_edits(book, &self.grouped_worksheet_targets(), range) {
-            Ok((edits, selection)) => self.apply_cell_batch(edits, Vec::new(), selection, w, cx),
+            Ok((edits, selection)) => self.apply_cell_batch(
+                edits, Vec::new(), selection, Some(SheetRepeat::Tool(SheetTool::AutoSum)), w, cx,
+            ),
             Err(error) => self.set_sheet_error(error, cx),
         }
     }
@@ -274,6 +434,21 @@ impl OfficeView {
     }
 
     pub(crate) fn copy_cells(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.copy_grid_cells(false, w, cx);
+    }
+
+    pub(super) fn cut_cells(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.allow_navigation(cx) {
+            return;
+        }
+        if self.grouped_worksheet_targets().len() != 1 {
+            self.set_sheet_error(anyhow::anyhow!("Ungroup the sheets before cutting cells."), cx);
+            return;
+        }
+        self.copy_grid_cells(true, w, cx);
+    }
+
+    fn copy_grid_cells(&mut self, cut: bool, w: &mut Window, cx: &mut Context<Self>) {
         if self.focused_input(w, cx) {
             return;
         }
@@ -281,8 +456,15 @@ impl OfficeView {
             return;
         };
         let clipboard_range = self.trim_full_axis_range(range, true);
-        match copy_range(book, self.index, clipboard_range) {
+        let widths = |column| self.sheets.grid.copied_column_width(self.index, column);
+        match copy_range_with_widths(book, self.index, clipboard_range, widths) {
             Ok(item) => {
+                let html = if native_clipboard::supports_html(cx) {
+                    book.clipboard_html(self.index, clipboard_range.merge(), widths)
+                } else {
+                    None
+                };
+                let name = book.sheet_names()[self.index].clone();
                 let outline_range = if range.first == range.last {
                     book.sheet_layout(self.index)
                         .and_then(|layout| layout.merge_at(range.first.0, range.first.1))
@@ -296,11 +478,13 @@ impl OfficeView {
                     range
                 };
                 self.sheets.copy_outline = Some(CopyOutline {
-                    sheet: book.sheet_names()[self.index].clone(),
+                    sheet: name.clone(),
                     range: outline_range,
                     started: cx.background_executor().now(),
+                    cut: cut.then(|| (self.history.revision(), item.clone(), clipboard_range)),
                 });
-                cx.write_to_clipboard(item);
+                self.record_clipboard_origin(item.clone(), name, clipboard_range, cut, w, cx);
+                native_clipboard::write(cx, item, html.as_deref());
                 cx.notify();
             }
             Err(error) => self.set_sheet_error(error, cx),
@@ -314,11 +498,188 @@ impl OfficeView {
         let Some(range) = self.selected_range() else {
             return;
         };
-        let Some(item) = cx.read_from_clipboard() else {
+        let Some(item) = native_clipboard::read(cx) else {
             return;
         };
-        let result = if let Some(copied) = CopiedCells::from_clipboard(&item) {
+        if let Some(outline) = &self.sheets.copy_outline
+            && let Some((revision, cut_item, source)) = &outline.cut
+            && *revision == self.history.revision()
+            && item == *cut_item
+        {
+            let source = *source;
+            let source_sheet = self.workbook_session().and_then(|book| {
+                book.sheet_names().iter().position(|name| *name == outline.sheet)
+            });
+            let Some(source_sheet) = source_sheet else { return };
+            let (height, width) = source.dimensions();
+            match paste_end(range.first, height, width) {
+                Ok(last) if source_sheet != self.index => {
+                    let destination = CellRange::new(range.first, last);
+                    self.paste_cut_between_sheets(source_sheet, source, destination, w, cx);
+                }
+                Ok(last) if source.first != range.first => {
+                    self.apply_selection_transfer(source, CellRange::new(range.first, last), false, None, w, cx);
+                }
+                Ok(_) => {
+                    self.sheets.copy_outline = None;
+                    cx.notify();
+                }
+                Err(error) => self.set_sheet_error(error, cx),
+            }
+            return;
+        }
+        if let Some(origin) = self.clipboard_origin(&item, cx)
+            && origin.cut && origin.editor.entity_id() != cx.entity_id()
+            && self.paste_cut_between_workbooks(origin, &item, range.first, w, cx)
+        {
+            return;
+        }
+        self.paste_clipboard_at(item, range, None, w, cx);
+    }
+
+    fn paste_cut_between_workbooks(
+        &mut self,
+        origin: super::workbooks::ClipboardOrigin,
+        item: &ClipboardItem,
+        start: Position,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(editor) = origin.editor.upgrade() else { return false; };
+        let source = editor.read(cx);
+        let item = item.clone();
+        let valid = move |view: &Self, cx: &App| {
+            !view.busy() && !view.draft_changed(cx)
+                && view.sheets.copy_outline.as_ref().and_then(|outline| outline.cut.as_ref())
+                    .is_some_and(|(revision, clipboard, _)| {
+                        *revision == origin.revision && *revision == view.history.revision() && *clipboard == item
+                    })
+        };
+        if !valid(source, cx) {
+            return false;
+        }
+        if self.grouped_worksheet_targets().len() != 1 {
+            self.set_sheet_error(anyhow::anyhow!("Ungroup the sheets before pasting cut cells."), cx);
+            return true;
+        }
+        let (Some(mut from), Some(mut to)) = (source.workbook_session().cloned(), self.workbook_session().cloned()) else {
+            return false;
+        };
+        let Some(source_sheet) = from.sheet_names().iter().position(|name| *name == origin.sheet) else {
+            return false;
+        };
+        let target_sheet = self.index;
+        let (height, width) = origin.range.dimensions();
+        let destination = match paste_end(start, height, width) {
+            Ok(end) => CellRange::new(start, end),
+            Err(error) => {
+                self.set_sheet_error(error, cx);
+                return true;
+            }
+        };
+        let source_range = origin.range;
+        let source_path = origin.path;
+        let target_path = self.tab_path().map(ToOwned::to_owned);
+        self.run(w, cx, move || {
+            from.move_cells_to_workbook(source_sheet, source_range.merge(), source_path.as_deref(), &mut to, target_sheet, destination.first, target_path.as_deref())?;
+            Ok((from, to))
+        }, move |destination_view, (from, to), w, cx| {
+            let apply_source = |source: &mut Self, w: &mut Window, cx: &mut Context<Self>| {
+                if !valid(source, cx) {
+                    return false;
+                }
+                let Some(opened) = &mut source.opened else { return false; };
+                let previous = std::mem::replace(&mut opened.edits, Edits::Workbook(from));
+                let weight = previous.snapshot_weight();
+                source.history.apply(previous, weight);
+                source.sheets.copy_outline = None;
+                source.refresh_input(w, cx);
+                source.refresh_sheet_results(w, cx);
+                cx.notify();
+                true
+            };
+            let applied = if origin.window.window_id() == w.window_handle().window_id() {
+                editor.update(cx, |source, cx| apply_source(source, w, cx))
+            } else {
+                origin.window.update(cx, |_, source_window, cx| {
+                    editor.update(cx, |source, cx| apply_source(source, source_window, cx))
+                }).unwrap_or(false)
+            };
+            if applied {
+                destination_view.install_clipboard_result(to, target_sheet, destination, w, cx);
+            } else {
+                destination_view.set_sheet_error(anyhow::anyhow!("The cut cells changed before Paste completed."), cx);
+            }
+        });
+        true
+    }
+
+    fn paste_cut_between_sheets(
+        &mut self,
+        source_sheet: usize,
+        source: CellRange,
+        destination: CellRange,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let destination_sheet = self.index;
+        let Some(mut book) = self.workbook_session().cloned() else { return };
+        self.run(w, cx, move || {
+            apply_cross_sheet_cut(&mut book, source_sheet, destination_sheet, source, destination)?;
+            Ok(book)
+        }, move |view, book, w, cx| {
+            if let Some(opened) = &mut view.opened {
+                let previous = std::mem::replace(&mut opened.edits, Edits::Workbook(book));
+                let weight = previous.snapshot_weight();
+                view.history.apply(previous, weight);
+                view.sheets.copy_outline = None;
+                view.refresh_input(w, cx);
+                view.go_to_range(
+                    (destination_sheet, destination.first.0, destination.first.1),
+                    (destination_sheet, destination.last.0, destination.last.1),
+                    w,
+                    cx,
+                );
+                view.refresh_sheet_results(w, cx);
+            }
+        });
+    }
+
+    pub(super) fn paste_clipboard_at(
+        &mut self,
+        item: ClipboardItem,
+        range: CellRange,
+        settings: Option<PasteSettings>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(settings) = settings.filter(|settings| settings.mode.metadata_only()) {
+            if let Some(copied) = CopiedCells::from_clipboard(&item) {
+                self.paste_metadata(item, copied, settings, range.first, w, cx);
+            }
+            return;
+        }
+        let Some(book) = self.workbook_session() else { return };
+        let result = if let Some(settings) = settings {
+            let has_destination_settings = settings.operation != PasteOperation::None
+                || matches!(settings.mode, PasteMode::WithoutBorders | PasteMode::ValuesAndNumberFormats | PasteMode::FormulasAndNumberFormats);
+            if has_destination_settings && self.grouped_worksheet_targets().len() != 1 {
+                self.set_sheet_error(anyhow::anyhow!("Ungroup the sheets before applying these paste options."), cx);
+                return;
+            }
+            if let Some(copied) = CopiedCells::from_clipboard(&item) {
+                copied.paste_with_options(range.first, settings, book, self.index)
+            } else if let Some(text) = item.text() {
+                paste_text_with_options(range.first, &text, settings, book, self.index)
+                    .map(|(edits, last)| (edits, last, Vec::new()))
+            } else {
+                return;
+            }
+        } else if let Some(copied) = CopiedCells::from_clipboard(&item) {
             copied.paste_at(range.first)
+        } else if let Some((html, rtf)) = native_clipboard::table_formats(&item) {
+            self.paste_rich_table(item, range, html, rtf, w, cx);
+            return;
         } else if let Some(text) = item.text() {
             parse_tsv(&text)
                 .and_then(|rows| paste_edits(range.first, rows))
@@ -329,8 +690,412 @@ impl OfficeView {
         match result {
             Ok((edits, last, styles)) => {
                 self.sheets.copy_outline = None;
-                self.apply_cell_batch(edits, styles, CellRange::new(range.first, last), w, cx);
+                self.apply_cell_batch(edits, styles, CellRange::new(range.first, last), Some(SheetRepeat::Paste(item, settings)), w, cx);
             }
+            Err(error) => self.set_sheet_error(error, cx),
+        }
+    }
+
+    fn paste_rich_table(
+        &mut self,
+        item: ClipboardItem,
+        range: CellRange,
+        html: Option<String>,
+        rtf: Option<Vec<u8>>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut book) = self.workbook_session().cloned() else { return; };
+        let sheet = self.index;
+        let sheets = self.grouped_worksheet_targets();
+        let start = range.first;
+        let resize_sheets = sheets.clone();
+        self.run(w, cx, move || {
+            let Some(table) = ClipboardTable::read(html.as_deref(), rtf.as_deref()) else {
+                return Ok(None);
+            };
+            let (rows, columns) = table.dimensions();
+            let last = paste_end(start, rows, columns)?;
+            book.paste_clipboard_table(&sheets, start, &table)?;
+            Ok(Some((book, CellRange::new(start, last))))
+        }, move |view, result, w, cx| {
+            let Some((book, destination)) = result else {
+                if let Some(text) = item.text().filter(|text| !text.is_empty()) {
+                    view.paste_clipboard_at(ClipboardItem::new_string(text), range, None, w, cx);
+                }
+                return;
+            };
+            for sheet in resize_sheets {
+                view.sheets.grid.clear_column_width_overrides(sheet, destination.first.1..=destination.last.1);
+                view.sheets.grid.clear_row_height_overrides(sheet, destination.first.0..=destination.last.0);
+            }
+            view.install_clipboard_result(book, sheet, destination, w, cx);
+            view.record_sheet_repeat(SheetRepeat::Paste(item, None));
+        });
+    }
+
+    fn paste_metadata(
+        &mut self,
+        item: ClipboardItem,
+        copied: CopiedCells,
+        settings: PasteSettings,
+        start: Position,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut book) = self.workbook_session().cloned() else { return };
+        let writes_widths = matches!(settings.mode, PasteMode::ColumnWidths | PasteMode::KeepSourceColumnWidths);
+        let (rows, cols) = copied.paste_dimensions(settings.transpose && !writes_widths);
+        let last = match paste_end(start, rows, cols) {
+            Ok(last) => last,
+            Err(error) => {
+                self.set_sheet_error(error, cx);
+                return;
+            }
+        };
+        let sheets = self.grouped_worksheet_targets();
+        let width_targets = writes_widths.then(|| sheets.clone());
+        let active_sheet = self.index;
+        let origin = self.clipboard_origin(&item, cx);
+        let local = origin.as_ref().is_some_and(|origin| origin.editor.entity_id() == cx.entity_id());
+        let origin_name = origin.as_ref().map(|origin| origin.sheet.clone());
+        let origin_path = origin.and_then(|origin| origin.path);
+        self.run(w, cx, move || {
+            match settings.mode {
+                PasteMode::Comments => {
+                    let entries = copied.cells.iter().enumerate().filter_map(|(i, cell)| {
+                        let (row, col) = copied.destination(i, start, settings.transpose);
+                        Some((row, col, cell.comment.clone()?))
+                    }).collect::<Vec<_>>();
+                    for sheet in sheets {
+                        book.paste_cell_comments(sheet, &entries)?;
+                    }
+                }
+                PasteMode::Validation => {
+                    let entries = copied.cells.iter().enumerate().filter_map(|(i, cell)| {
+                        if settings.skip_blanks && cell.validation.is_none() {
+                            return None;
+                        }
+                        let (row, col) = copied.destination(i, start, settings.transpose);
+                        Some((row, col, cell.validation.clone()))
+                    }).collect::<Vec<_>>();
+                    for sheet in sheets {
+                        book.paste_validation_rules(sheet, &entries)?;
+                    }
+                }
+                PasteMode::ColumnWidths | PasteMode::KeepSourceColumnWidths => {
+                    let widths = copied.widths.iter().enumerate().map(|(i, &width)| (start.1 + i as u32, width)).collect::<Vec<_>>();
+                    if settings.mode == PasteMode::KeepSourceColumnWidths {
+                        ensure!(
+                            copied.cells.len().saturating_mul(sheets.len()) <= MAX_CELLS,
+                            "Choose at most {MAX_CELLS} cells across the selected sheets.",
+                        );
+                        let (changes, _, styles) = copied.paste_with_options(
+                            start,
+                            PasteSettings::default(),
+                            &book,
+                            active_sheet,
+                        )?;
+                        let edits = sheets
+                            .iter()
+                            .flat_map(|&sheet| cell_batch_edits(sheet, &changes))
+                            .collect::<Result<Vec<_>>>()?;
+                        book.edit_cells(&edits)?;
+                        for &sheet in sheets.iter().skip(1) {
+                            book.set_cell_styles(sheet, styles.clone())?;
+                        }
+                        book.set_cell_styles(active_sheet, styles)?;
+                    }
+                    for sheet in sheets {
+                        book.paste_column_widths(sheet, &widths)?;
+                    }
+                }
+                PasteMode::Links => {
+                    let origin = copied.origin.ok_or_else(|| anyhow::anyhow!("The original cell position is unavailable."))?;
+                    let name = origin_name.ok_or_else(|| anyhow::anyhow!("Copy the source cells again to create links."))?;
+                    if local {
+                        let formulas = copied.cells.iter().enumerate().map(|(i, _)| {
+                            let (row, col) = copied.destination(i, start, settings.transpose);
+                            let (from_row, from_col) = copied.destination(i, origin, false);
+                            let name = name.replace('\'', "''");
+                            let reference = format!("'{name}'!${}${}", column_label(from_col), from_row + 1);
+                            (row, col, DraftValue::Formula(reference))
+                        }).collect::<Vec<_>>();
+                        let edits = sheets.iter().flat_map(|&sheet| cell_batch_edits(sheet, &formulas)).collect::<Result<Vec<_>>>()?;
+                        book.edit_cells(&edits)?;
+                    } else {
+                        let path = origin_path.ok_or_else(|| anyhow::anyhow!("Save the source workbook before creating an external link."))?;
+                        let cells = copied.cells.iter().enumerate().map(|(i, cell)| {
+                            let dest = copied.destination(i, start, settings.transpose);
+                            let from = copied.destination(i, origin, false);
+                            Ok((dest, from, cell.value.cell_value()?))
+                        }).collect::<Result<Vec<_>>>()?;
+                        book.paste_external_links(&sheets, &path, &name, &cells)?;
+                    }
+                }
+                _ => anyhow::bail!("This paste option is unavailable."),
+            }
+            Ok(book)
+        }, move |view, book, w, cx| {
+            if let Some(sheets) = width_targets {
+                for sheet in sheets {
+                    view.sheets.grid.clear_column_width_overrides(sheet, start.1..=last.1);
+                }
+            }
+            view.install_clipboard_result(book, active_sheet, CellRange::new(start, last), w, cx);
+            view.record_sheet_repeat(SheetRepeat::Paste(item, Some(settings)));
+        });
+    }
+
+    fn install_clipboard_result(&mut self, book: WorkbookSession, sheet: usize, range: CellRange, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(opened) = &mut self.opened else { return; };
+        let previous = std::mem::replace(&mut opened.edits, Edits::Workbook(book));
+        let weight = previous.snapshot_weight();
+        self.history.apply(previous, weight);
+        self.sheets.copy_outline = None;
+        self.refresh_input(w, cx);
+        self.go_to_range((sheet, range.first.0, range.first.1), (sheet, range.last.0, range.last.1), w, cx);
+        self.refresh_sheet_results(w, cx);
+    }
+
+    fn paste_special_item(&mut self, cx: &mut Context<Self>) -> Option<ClipboardItem> {
+        let item = cx.read_from_clipboard()?;
+        if !self.allow_navigation(cx) {
+            return None;
+        }
+        if self.has_pending_clipboard_cut(&item, cx) {
+            self.set_sheet_error(anyhow::anyhow!("Paste the cut cells directly with the Paste command."), cx);
+            return None;
+        }
+        Some(item)
+    }
+
+    fn has_pending_clipboard_cut(&self, item: &ClipboardItem, cx: &Context<Self>) -> bool {
+        let has_cut = |view: &Self| {
+            view.sheets.copy_outline.as_ref().and_then(|outline| outline.cut.as_ref())
+                .is_some_and(|(revision, cut_item, _)| *revision == view.history.revision() && item == cut_item)
+        };
+        has_cut(self)
+            || self.clipboard_origin(item, cx).filter(|origin| origin.cut && origin.editor.entity_id() != cx.entity_id())
+                .and_then(|origin| origin.editor.upgrade())
+                .is_some_and(|source| has_cut(source.read(cx)))
+    }
+
+    pub(super) fn paste_special_modes(&self, cx: &App) -> (bool, bool) {
+        let Some(item) = cx.read_from_clipboard() else { return (false, false) };
+        let formatted = CopiedCells::from_clipboard(&item).is_some();
+        (formatted || item.text().is_some(), formatted)
+    }
+
+    pub(super) fn paste_special_mode(&mut self, mode: PasteMode, w: &mut Window, cx: &mut Context<Self>) {
+        self.paste_special_with_settings(PasteSettings { mode, ..Default::default() }, w, cx);
+    }
+
+    fn paste_special_with_settings(
+        &mut self,
+        settings: PasteSettings,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let (Some(item), Some(range)) = (self.paste_special_item(cx), self.selected_range()) {
+            self.paste_clipboard_at(item, range, Some(settings), w, cx);
+        }
+    }
+
+    pub(super) fn show_paste_special(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let (Some(item), Some(range)) = (self.paste_special_item(cx), self.selected_range()) else {
+            return;
+        };
+        let editor = cx.weak_entity();
+        let settings = Rc::new(Cell::new(PasteSettings::default()));
+        let formatted = CopiedCells::from_clipboard(&item).is_some();
+        let can_link = self.clipboard_origin(&item, cx).is_some();
+        let colors = ui::palette(cx);
+        w.open_dialog(cx, move |dialog, _, _| {
+            let modes = ui::col().flex_1().gap_1().child("Paste").child(
+                ui::row().items_start().gap_2().children(PasteMode::OPTIONS.chunks(6).map(|column| {
+                    ui::col().flex_1().gap_1().children(column.iter().map(|&(mode, label)| {
+                        let selected = settings.get().mode == mode;
+                        let settings = settings.clone();
+                        let available = match mode {
+                            PasteMode::Links => can_link,
+                            PasteMode::All | PasteMode::Values => true,
+                            _ => formatted,
+                        };
+                        ui::action_button(label, label, move |_, w, _| {
+                            let mut next = PasteSettings { mode, ..settings.get() };
+                            if mode.metadata_only() { next.operation = PasteOperation::None; }
+                            if matches!(mode, PasteMode::ColumnWidths | PasteMode::Links) { next.skip_blanks = false; }
+                            if mode == PasteMode::ColumnWidths { next.transpose = false; }
+                            settings.set(next);
+                            w.refresh();
+                        })
+                        .debug_selector(move || format!("sheet-paste-mode-{label}"))
+                        .labeled("", label)
+                        .text_size(px(12.))
+                        .outline()
+                        .selected(selected)
+                        .enabled(available)
+                    }))
+                })),
+            );
+            let mut operations = ui::col().gap_1().child("Operation");
+            for (operation, label) in PasteOperation::OPTIONS {
+                let settings = settings.clone();
+                operations = operations.child(
+                    ui::action_button(label, label, {
+                        let settings = settings.clone();
+                        move |_, w, _| {
+                            settings.set(PasteSettings { operation, ..settings.get() });
+                            w.refresh();
+                        }
+                    })
+                    .labeled("", label)
+                    .outline()
+                    .selected(settings.get().operation == operation)
+                    .enabled(settings.get().mode != PasteMode::Formats && !settings.get().mode.metadata_only()),
+                );
+            }
+            let active_mode = settings.get().mode;
+            let options = ui::row().gap_3()
+                .child(ui::Checkbox::new("sheets-paste-skip-blanks", "Skip blanks", settings.get().skip_blanks, {
+                    let settings = settings.clone();
+                    move |skip_blanks, w, _| {
+                        settings.set(PasteSettings { skip_blanks: *skip_blanks, ..settings.get() });
+                        w.refresh();
+                    }
+                }).enabled(!matches!(active_mode, PasteMode::Links | PasteMode::ColumnWidths)))
+                .child(ui::Checkbox::new("sheets-paste-transpose", "Transpose", settings.get().transpose, {
+                    let settings = settings.clone();
+                    move |transpose, w, _| {
+                        settings.set(PasteSettings { transpose: *transpose, ..settings.get() });
+                        w.refresh();
+                    }
+                }).enabled(active_mode != PasteMode::ColumnWidths));
+            let body = ui::col().gap_2().child(ui::row().items_start().gap_3().child(modes).child(operations)).child(options);
+            let apply = {
+                let settings = settings.clone();
+                let item = item.clone();
+                let editor = editor.clone();
+                move |w: &mut Window, cx: &mut App| {
+                    let _ = editor.update(cx, |view, cx| {
+                        view.sheets.grid.focus(w, cx);
+                        view.paste_clipboard_at(item.clone(), range, Some(settings.get()), w, cx);
+                    });
+                }
+            };
+            let button = ui::action_button("sheets-paste-special-apply", "Paste", {
+                let apply = apply.clone();
+                move |_, w, cx| {
+                    w.close_dialog(cx);
+                    apply(w, cx);
+                }
+            }).debug_selector(|| "sheet-paste-special-apply".into()).primary().labeled("", "Paste");
+            ui::dialog::form(dialog, "sheets-paste-special", "Paste Special", body, button, colors)
+                .width(px(580.))
+                .on_ok(move |_, w, cx| {
+                    apply(w, cx);
+                    true
+                })
+        });
+    }
+
+    pub(super) fn copy_cell_above(&mut self, values_only: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(Target::Cell(sheet, row, column)) = self.selection else { return };
+        let Some(source_row) = row.checked_sub(1) else { return };
+        let Some(book) = self.workbook_session() else { return };
+        let read = || {
+            if values_only {
+                let cell = book.cell(sheet, source_row, column)?;
+                ensure!(!matches!(cell.state, CellState::Error | CellState::Stale | CellState::Unavailable), "The cell above does not have a usable value.");
+                return cell.value.map_or(Ok(DraftValue::Blank), |cell| DraftValue::parse(cell.text, cell.kind));
+            }
+            workbook_value(book, sheet, (source_row, column))
+        };
+        match read() {
+            Ok(value) => self.stage(Target::Cell(sheet, row, column), value, w, cx),
+            Err(error) => self.set_sheet_error(error, cx),
+        }
+    }
+
+    pub(super) fn copy_cell_above_into_editor(
+        &mut self,
+        values_only: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(Target::Cell(sheet, row, column)) = self.selection else { return };
+        let Some(row) = row.checked_sub(1) else { return };
+        let Some(book) = self.workbook_session() else { return };
+        let Ok(cell) = book.cell(sheet, row, column) else { return };
+        let text = if !values_only && let Some(formula) = cell.formula {
+            format!("={}", formula.trim_start_matches('='))
+        } else if let Some(value) = cell.value {
+            value.text
+        } else {
+            return;
+        };
+        self.input.update(cx, |input, cx| input.replace(text, w, cx));
+    }
+
+    pub(super) fn insert_date_or_time_into_editor(
+        &mut self,
+        time: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(book) = self.workbook_session() else { return };
+        let (today, now) = book.current_date_time();
+        let formatted = book.preview_number_value(
+            if time { now } else { today },
+            if time { "h:mm:ss" } else { "m/d/yy" },
+        );
+        self.input.update(cx, |input, cx| input.replace(formatted.text, w, cx));
+    }
+
+    pub(super) fn insert_current_date_or_time(&mut self, time: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(Target::Cell(sheet, row, column)) = self.selection else { return };
+        let Some(book) = self.workbook_session() else { return };
+        let (today, now) = book.current_date_time();
+        let mut style = book.resolved_cell_style(sheet, row, column).cloned().unwrap_or_default();
+        style.set_builtin_number_format(if time { 21 } else { 14 });
+        self.apply_cell_batch(
+            vec![(row, column, DraftValue::Number(if time { now } else { today }))],
+            vec![(row, column, style)],
+            CellRange::new((row, column), (row, column)),
+            Some(SheetRepeat::DateTime(time)),
+            w,
+            cx,
+        );
+    }
+
+    pub(super) fn commit_entry_to_selection(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        self.finish_formula_references(w, cx);
+        let Some(range) = self.selected_range() else { return };
+        let Some(Target::Cell(_, row, col)) = self.selection else { return };
+        let text = self.input.read(cx).value().to_string();
+        let value = if self.selected_cell_uses_text_format() {
+            let text = text.strip_prefix('\'').unwrap_or(&text);
+            Ok(if text.is_empty() { DraftValue::Blank } else { DraftValue::Text(text.to_owned()) })
+        } else {
+            DraftValue::parse_cell_editor(text, self.draft.kind)
+        };
+        let edits = (|| {
+            let value = value?;
+            range.bounded()?;
+            range_positions(range).map(|(r, c)| {
+                let value = match &value {
+                    DraftValue::Formula(formula) => DraftValue::Formula(translate_formula(formula, (row, col), (r, c))?),
+                    value => value.clone(),
+                };
+                Ok((r, c, value))
+            }).collect::<Result<Vec<_>>>()
+        })();
+        match edits {
+            Ok(edits) => self.apply_cell_batch(edits, Vec::new(), range, None, w, cx),
             Err(error) => self.set_sheet_error(error, cx),
         }
     }
@@ -352,7 +1117,91 @@ impl OfficeView {
                 (range.first.1..=range.last.1).map(move |column| (row, column, DraftValue::Blank))
             })
             .collect();
-        self.apply_cell_batch(edits, Vec::new(), range, w, cx);
+        self.apply_cell_batch(edits, Vec::new(), range, Some(SheetRepeat::Tool(SheetTool::Clear)), w, cx);
+    }
+
+    pub(super) fn commit_legacy_array(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.editing_formula(w, cx) {
+            return;
+        }
+        self.finish_formula_references(w, cx);
+        let (Some(range), Some(mut book)) = (self.selected_range(), self.workbook_session().cloned()) else { return };
+        let source = self.input.read(cx).value().to_string();
+        let sheet = self.index;
+        let sheets = self.grouped_worksheet_targets();
+        self.run(w, cx, move || {
+            for sheet in sheets {
+                book.edit_legacy_array(sheet, range.merge(), &source)?;
+            }
+            Ok(book)
+        }, move |view, book, w, cx| {
+            if let Some(opened) = &mut view.opened {
+                let previous = std::mem::replace(&mut opened.edits, Edits::Workbook(book));
+                let weight = previous.snapshot_weight();
+                view.history.apply(previous, weight);
+                view.refresh_input(w, cx);
+                view.go_to_range(
+                    (sheet, range.first.0, range.first.1),
+                    (sheet, range.last.0, range.last.1),
+                    w,
+                    cx,
+                );
+                view.refresh_sheet_results(w, cx);
+            }
+        });
+    }
+
+    pub(super) fn shift_cells(
+        &mut self,
+        range: CellRange,
+        axis: InsertAxis,
+        insert: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.allow_navigation(cx) {
+            return;
+        }
+        let Some(mut book) = self.workbook_session().cloned() else { return };
+        let sheet = self.index;
+        let shift = SheetShift { sheets: self.grouped_worksheet_targets(), range, axis, insert };
+        let sheets = shift.sheets.clone();
+        self.run(w, cx, move || {
+            for sheet in sheets {
+                apply_cell_shift(&mut book, sheet, range, axis, insert)?;
+            }
+            Ok(book)
+        }, move |view, book, w, cx| {
+            let before = view.sheets.grid.offset();
+            let animation = shift.prepare_animation(view, true, cx);
+            if let Some(opened) = &mut view.opened {
+                let previous = std::mem::replace(&mut opened.edits, Edits::Workbook(book));
+                let weight = previous.snapshot_weight();
+                view.history.apply_with_metadata(previous, weight, Some(SheetMotion::Shift(shift)));
+                view.record_sheet_repeat(SheetRepeat::Shift(axis, insert));
+                view.refresh_input(w, cx);
+                view.go_to_range(
+                    (sheet, range.first.0, range.first.1),
+                    (sheet, range.last.0, range.last.1),
+                    w,
+                    cx,
+                );
+                let (rows, columns) = range.dimensions();
+                let after = view.sheets.grid.offset();
+                let offset = (
+                    if columns == GRID_COLUMNS { before.0 } else { after.0 },
+                    if rows == GRID_ROWS { before.1 } else { after.1 },
+                );
+                if offset != after {
+                    view.sheets.grid.restore_offset(offset);
+                    view.origin = view.sheets.grid.origin();
+                }
+                if let Some(animation) = animation {
+                    animation.play(view, cx);
+                }
+                view.refresh_sheet_results(w, cx);
+            }
+        });
     }
 
     pub(super) fn fill_cells(
@@ -501,7 +1350,7 @@ impl OfficeView {
             }
             (row, column, style)
         }).collect();
-        self.apply_cell_batch(Vec::new(), styles, destination, w, cx);
+        self.apply_cell_batch(Vec::new(), styles, destination, None, w, cx);
     }
 
     pub(super) fn transfer_selection(
@@ -527,10 +1376,8 @@ impl OfficeView {
             return;
         };
         let sheet = self.index;
-        if !copy && insert.is_none() && range_positions(destination).any(|(row, column)| {
-            !source.contains((row, column))
-                && book.cell(sheet, row, column).is_ok_and(|cell| cell.state != CellState::Blank)
-        }) {
+        if !copy && insert.is_none() && book.occupied_cell_positions(sheet, destination.first.0, destination.last.0)
+            .any(|cell| destination.contains(cell) && !source.contains(cell)) {
             let prompt = w.prompt(
                 PromptLevel::Warning,
                 "Replace the destination cells?",
@@ -564,6 +1411,14 @@ impl OfficeView {
         let Some(book) = self.workbook_session() else {
             return;
         };
+        let selection = source;
+        let (source, destination) = match narrow_axis_transfer(book, self.index, source, destination, insert) {
+            Ok(ranges) => ranges,
+            Err(error) => {
+                self.set_sheet_error(error, cx);
+                return;
+            }
+        };
         match transfer_edits(book, self.index, source, destination, copy, insert) {
             Ok((edits, styles, destination)) if !edits.is_empty() => {
                 self.sheets.copy_outline = None;
@@ -571,8 +1426,8 @@ impl OfficeView {
                     source, destination, copy, insert,
                 });
                 self.commit_cell_batch(
-                    CellBatchOperation::Edits { changes: edits, styles, movement },
-                    destination, w, cx,
+                    CellBatchOperation::Edits { changes: edits, styles, movement, repeat: None },
+                    destination.expand_full_axes(selection), w, cx,
                 );
             }
             Ok(_) => {}
@@ -624,7 +1479,7 @@ impl OfficeView {
         CellRange::new(range.first, (last_row, last_col))
     }
 
-    fn set_sheet_error(&mut self, error: anyhow::Error, cx: &mut Context<Self>) {
+    pub(crate) fn set_sheet_error(&mut self, error: anyhow::Error, cx: &mut Context<Self>) {
         self.status = Some((true, error.to_string()));
         cx.notify();
     }
@@ -634,6 +1489,7 @@ impl OfficeView {
         changes: CellBatch,
         styles: CellStyles,
         selection: CellRange,
+        repeat: Option<SheetRepeat>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -642,6 +1498,7 @@ impl OfficeView {
                 changes,
                 styles,
                 movement: None,
+                repeat,
             },
             selection,
             w,
@@ -675,8 +1532,29 @@ impl OfficeView {
             }
             _ => None,
         };
+        let repeat = match &operation {
+            CellBatchOperation::Edits { repeat, .. } => repeat.clone(),
+            CellBatchOperation::Fill { options, .. } if options.pattern == FillPattern::Repeat => {
+                Some(SheetRepeat::Fill(options.direction))
+            }
+            CellBatchOperation::Fill { .. } => None,
+        };
+        let custom_lists = if matches!(&operation, CellBatchOperation::Fill { .. }) {
+            super::sheets::document_properties::custom_lists(cx).to_vec()
+        } else {
+            Vec::new()
+        };
         let sheet = self.index;
         let sheets = self.grouped_worksheet_targets();
+        let motion = match &operation {
+            CellBatchOperation::Edits { movement: Some(DragMovement {
+                source, destination, copy: false, insert,
+            }), .. } => Some(SheetMotion::Move(SheetMove {
+                sheet, source: source.expand_full_axes(selection),
+                destination: destination.expand_full_axes(selection), insert: *insert,
+            })),
+            _ => None,
+        };
         self.run(
             w,
             cx,
@@ -687,19 +1565,21 @@ impl OfficeView {
                         changes,
                         styles,
                         movement,
+                        ..
                     } => (changes, styles, movement),
                     CellBatchOperation::Fill { options, .. } if sheets.len() > 1 => {
-                        apply_grouped_fill(&mut book, &sheets, options)?;
+                        apply_grouped_fill(&mut book, &sheets, options, &custom_lists)?;
                         return Ok(book);
                     }
                     CellBatchOperation::Fill { options, .. } => {
-                        let (changes, styles) = fill_edits_with_pattern(
+                        let (changes, styles) = fill_edits_with_lists(
                             &book,
                             sheet,
                             options.source,
                             options.expanded,
                             options.direction,
                             options.pattern,
+                            &custom_lists,
                         )?;
                         (changes, styles, None)
                     }
@@ -772,6 +1652,7 @@ impl OfficeView {
                 Ok(book)
             },
             move |view, book, w, cx| {
+                let animation = motion.as_ref().and_then(|motion| motion.prepare_animation(view, true, cx));
                 if let Some(opened) = &mut view.opened {
                     let previous = std::mem::replace(&mut opened.edits, Edits::Workbook(book));
                     let weight = previous.snapshot_weight();
@@ -780,12 +1661,19 @@ impl OfficeView {
                         let weight = before.snapshot_weight();
                         view.history.apply(before, weight);
                     } else {
-                        view.history.apply(previous, weight);
+                        view.history.apply_with_metadata(previous, weight, motion);
+                    }
+                    if let Some(repeat) = repeat {
+                        view.record_sheet_repeat_for_range(repeat, selection);
                     }
                     // Keep the active cell when it is a corner of the result.
                     // Refresh the previous cell first so change tracking never treats
                     // the batch's result as a pending toolbar or formula-bar edit.
+                    let was_editing = view.editing_cell(w, cx);
                     view.refresh_input(w, cx);
+                    if was_editing {
+                        view.sheets.grid.focus(w, cx);
+                    }
                     if !view.selection.is_some_and(|target| {
                         matches!(target, Target::Cell(_, row, column)
                     if (row == selection.first.0 || row == selection.last.0)
@@ -818,6 +1706,9 @@ impl OfficeView {
                             revision: view.history.revision(),
                             ..options
                         }));
+                    if let Some(animation) = animation {
+                        animation.play(view, cx);
+                    }
                     view.refresh_sheet_results(w, cx);
                 }
             },
@@ -965,6 +1856,7 @@ enum CellBatchOperation {
         changes: CellBatch,
         styles: CellStyles,
         movement: Option<DragMovement>,
+        repeat: Option<SheetRepeat>,
     },
     Fill {
         options: AutofillOptions,
@@ -1125,6 +2017,158 @@ fn workbook_value(book: &WorkbookSession, sheet: usize, (row, column): Position)
             DraftValue::parse(cell.text, cell.kind)
         }
     })
+}
+
+fn apply_cross_sheet_cut(
+    book: &mut WorkbookSession,
+    source_sheet: usize,
+    destination_sheet: usize,
+    source: CellRange,
+    destination: CellRange,
+) -> Result<()> {
+    source.bounded()?;
+    let (rows, columns) = source.dimensions();
+    ensure!(u64::from(rows) * u64::from(columns) * 2 <= MAX_CELLS as u64, "Cut a smaller range between worksheets.");
+    for (sheet, range) in [(source_sheet, source), (destination_sheet, destination)] {
+        ensure!(
+            !range.intersects_merge(book.sheet_layout(sheet))
+                && !book.has_cell_hyperlinks_in(sheet, range.merge())
+                && !book.sheet_tables(sheet).any(|(_, table)| range.overlaps_merge(&table.range)),
+            "Cutting between sheets requires cells without merges, hyperlinks, or tables."
+        );
+        ensure!(
+            range_positions(range).all(|(row, column)| book.cell_comment_thread(sheet, row, column).is_none()),
+            "Cutting between sheets requires cells without comments or notes."
+        );
+    }
+    let target = |row, column| (
+        destination.first.0 + row - source.first.0,
+        destination.first.1 + column - source.first.1,
+    );
+    let mut changes = BTreeMap::new();
+    let mut source_styles = Vec::new();
+    let mut destination_styles = Vec::new();
+    for (row, column) in range_positions(source) {
+        let (to_row, to_col) = target(row, column);
+        changes.insert((destination_sheet, to_row, to_col), workbook_value(book, source_sheet, (row, column))?);
+        changes.insert((source_sheet, row, column), DraftValue::Blank);
+        let style = book.resolved_cell_style(source_sheet, row, column).cloned().unwrap_or_default();
+        let inherited = book.inherited_cell_style(source_sheet, column).cloned().unwrap_or_default();
+        source_styles.push((row, column, inherited));
+        destination_styles.push((to_row, to_col, style));
+    }
+    for (host, row, col, formula) in book.moved_between_sheets_formula_references(
+        source_sheet, destination_sheet, source.merge(), destination.first,
+    ) {
+        let key = if host == source_sheet && source.contains((row, col)) {
+            let (row, col) = target(row, col);
+            (destination_sheet, row, col)
+        } else if host == destination_sheet && destination.contains((row, col)) {
+            continue;
+        } else {
+            (host, row, col)
+        };
+        changes.insert(key, DraftValue::Formula(formula));
+        ensure!(changes.len() <= MAX_CELLS, "Too many formulas refer to the moved cells.");
+    }
+    let edits = changes.iter().map(|(&(sheet, row, column), value)| {
+        Ok(CellEdit { sheet, row, column, value: value.cell_value()? })
+    }).collect::<Result<Vec<_>>>()?;
+    book.edit_cells(&edits)?;
+    book.set_cell_styles(source_sheet, source_styles)?;
+    book.set_cell_styles(destination_sheet, destination_styles)?;
+    Ok(())
+}
+
+fn apply_cell_shift(
+    book: &mut WorkbookSession,
+    sheet: usize,
+    selection: CellRange,
+    axis: InsertAxis,
+    insert: bool,
+) -> Result<()> {
+    book.shift_cells_with_metadata(sheet, selection.merge(), axis == InsertAxis::Down, insert)?;
+    Ok(())
+}
+
+#[test]
+fn insert_and_delete_cells_rewrite_dependent_formulas() -> Result<()> {
+    let mut book = WorkbookSession::open(skaf_sheets_engine::new_workbook()?.into())?;
+    book.edit_cell(0, 0, 0, CellValue::Number(11.))?;
+    book.edit_cell(0, 1, 0, CellValue::Number(22.))?;
+    book.edit_cell(0, 0, 1, CellValue::Formula("A2"))?;
+    let selection = CellRange::new((0, 0), (0, 0));
+    apply_cell_shift(&mut book, 0, selection, InsertAxis::Down, true)?;
+    assert_eq!(book.cell(0, 0, 1)?.formula.as_deref(), Some("A3"));
+    assert_eq!(book.grid_cell(0, 2, 0)?.unwrap().text, "22");
+    apply_cell_shift(&mut book, 0, selection, InsertAxis::Down, false)?;
+    assert_eq!(book.cell(0, 0, 1)?.formula.as_deref(), Some("A2"));
+    assert_eq!(book.grid_cell(0, 1, 0)?.unwrap().text, "22");
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn cross_sheet_cut_preserves_carried_and_incoming_formula_references() -> Result<()> {
+    let mut book = WorkbookSession::open(skaf_sheets_engine::new_workbook()?.into())?;
+    let destination_sheet = book.add_sheet()?;
+    book.edit_cell(0, 0, 0, CellValue::Number(11.))?;
+    book.edit_cell(0, 0, 1, CellValue::Formula("A1+C1"))?;
+    book.edit_cell(0, 0, 2, CellValue::Number(10.))?;
+    book.edit_cell(0, 0, 3, CellValue::Formula("B1"))?;
+    apply_cross_sheet_cut(
+        &mut book,
+        0,
+        destination_sheet,
+        CellRange::new((0, 0), (0, 1)),
+        CellRange::new((2, 1), (2, 2)),
+    )?;
+    assert!(book.grid_cell(0, 0, 0)?.is_none());
+    assert!(book.grid_cell(0, 0, 1)?.is_none());
+    assert_eq!(book.grid_cell(destination_sheet, 2, 2)?.unwrap().text, "21");
+    assert_eq!(book.grid_cell(0, 0, 3)?.unwrap().text, "21");
+    Ok(())
+}
+
+fn narrow_axis_transfer(
+    book: &WorkbookSession,
+    sheet: usize,
+    source: CellRange,
+    destination: CellRange,
+    insert: Option<InsertAxis>,
+) -> Result<(CellRange, CellRange)> {
+    if !source.whole_rows() && !source.whole_columns() {
+        return Ok((source, destination));
+    }
+    let band = CellRange::new(
+        (source.first.0.min(destination.first.0), source.first.1.min(destination.first.1)),
+        (source.last.0.max(destination.last.0), source.last.1.max(destination.last.1)),
+    );
+    let affected = if insert.is_some() { vec![band] } else { vec![source, destination] };
+    ensure!(
+        affected.iter().all(|&range| {
+            book.sheet_layout(sheet).is_none_or(|layout| {
+                !layout.merges.iter().any(|merge| range.overlaps_merge(merge))
+                    && !layout.comments.keys().any(|&cell| range.contains(cell))
+            }) && !book.has_cell_hyperlinks_in(sheet, range.merge())
+                && (insert.is_none() || !book.sheet_tables(sheet).any(|(_, table)| range.overlaps_merge(&table.range)))
+        }),
+        "Dragging cells requires editable cells without merges, comments, or hyperlinks."
+    );
+    // The header selection remains full-sized; only materialize the lanes with cell data or styles.
+    let used = book.occupied_cell_positions(sheet, band.first.0, band.last.0)
+        .chain(book.styled_cell_positions(sheet))
+        .filter(|&cell| affected.iter().any(|range| range.contains(cell)))
+        .fold(band.first, |last, cell| (last.0.max(cell.0), last.1.max(cell.1)));
+    let narrow = |mut range: CellRange| {
+        if source.whole_columns() {
+            range.last.0 = used.0;
+        } else {
+            range.last.1 = used.1;
+        }
+        range
+    };
+    Ok((narrow(source), narrow(destination)))
 }
 
 fn transfer_edits(
@@ -1358,6 +2402,7 @@ fn fill_edits(
         .map(|(edits, _)| edits)
 }
 
+#[cfg(test)]
 fn fill_edits_with_pattern(
     book: &WorkbookSession,
     sheet: usize,
@@ -1365,6 +2410,18 @@ fn fill_edits_with_pattern(
     expanded: CellRange,
     direction: FillDirection,
     pattern: FillPattern,
+) -> Result<(CellBatch, CellStyles)> {
+    fill_edits_with_lists(book, sheet, source, expanded, direction, pattern, &[])
+}
+
+fn fill_edits_with_lists(
+    book: &WorkbookSession,
+    sheet: usize,
+    source: CellRange,
+    expanded: CellRange,
+    direction: FillDirection,
+    pattern: FillPattern,
+    custom_lists: &[Vec<String>],
 ) -> Result<(CellBatch, CellStyles)> {
     expanded.bounded()?;
     ensure!(
@@ -1415,12 +2472,20 @@ fn fill_edits_with_pattern(
                 .map(|offset| workbook_value(book, sheet, position(line, offset)))
                 .collect::<Result<Vec<_>>>()?
         };
+        let custom = matches!(pattern, FillPattern::Automatic | FillPattern::WithoutFormatting)
+            .then(|| custom_list_series(&values, custom_lists))
+            .flatten();
         for destination in destinations.clone() {
             let offset = (i64::from(destination) - i64::from(source_first)).rem_euclid(period);
             let from = position(line, source_first + offset as u32);
             let to = position(line, destination);
             if let Some(seed) = values.get(offset as usize) {
-                let value = match (seed, series.remove(&to)) {
+                let custom_value = custom.map(|(list, start, step)| {
+                    let distance = i64::from(destination) - i64::from(source_first);
+                    let index = (start + step * distance).rem_euclid(list.len() as i64);
+                    AutofillValue::Text(list[index as usize].clone())
+                });
+                let value = match (seed, custom_value.or_else(|| series.remove(&to))) {
                     (DraftValue::Formula(formula), _) => {
                         DraftValue::Formula(translate_formula(formula, from, to)?)
                     }
@@ -1454,7 +2519,29 @@ fn fill_edits_with_pattern(
     Ok((edits, styles))
 }
 
-fn copy_range(book: &WorkbookSession, sheet: usize, range: CellRange) -> Result<ClipboardItem> {
+fn custom_list_series<'a>(
+    seeds: &[DraftValue],
+    lists: &'a [Vec<String>],
+) -> Option<(&'a [String], i64, i64)> {
+    let Some(DraftValue::Text(first)) = seeds.first() else {
+        return None;
+    };
+    for list in lists {
+        for (start, _) in list.iter().enumerate().filter(|(_, item)| item.eq_ignore_ascii_case(first)) {
+            for step in [1, -1] {
+                if seeds.iter().enumerate().all(|(offset, seed)| {
+                    let index = (start as i64 + step * offset as i64).rem_euclid(list.len() as i64);
+                    matches!(seed, DraftValue::Text(text) if list[index as usize].eq_ignore_ascii_case(text))
+                }) {
+                    return Some((list, start as i64, step));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn copy_range_with_widths(book: &WorkbookSession, sheet: usize, range: CellRange, override_width: impl Fn(u32) -> Option<f64>) -> Result<ClipboardItem> {
     range.bounded()?;
     let (rows, columns) = range.dimensions();
     let mut cells = Vec::with_capacity((rows * columns) as usize);
@@ -1494,14 +2581,23 @@ fn copy_range(book: &WorkbookSession, sheet: usize, range: CellRange) -> Result<
             });
             cells.push(CopiedCell {
                 value,
+                formula: book.cell(sheet, row, column)?.formula,
                 style: style.clone(),
+                comment: book.clipboard_comment(sheet, row, column),
+                validation: book.validation_rule(sheet, row, column),
             });
         }
     }
     let metadata = serde_json::to_string(&CopiedCells {
         format: SHEET_CLIPBOARD_FORMAT.to_owned(),
+        origin: Some(range.first),
         columns,
         cells,
+        widths: (range.first.1..=range.last.1).map(|column| {
+            override_width(column).unwrap_or_else(|| {
+                book.sheet_layout(sheet).map_or(skaf_sheets_engine::DEFAULT_COL_WIDTH_PX, |layout| layout.col_width_px(column))
+            })
+        }).collect(),
     })?;
     ensure!(
         metadata.len() <= MAX_CLIPBOARD_METADATA_BYTES,
@@ -1511,6 +2607,16 @@ fn copy_range(book: &WorkbookSession, sheet: usize, range: CellRange) -> Result<
 }
 
 impl CopiedCells {
+    fn paste_dimensions(&self, transpose: bool) -> (u32, u32) {
+        let height = self.cells.len() as u32 / self.columns;
+        if transpose { (self.columns, height) } else { (height, self.columns) }
+    }
+
+    fn destination(&self, index: usize, start: Position, transpose: bool) -> Position {
+        let (row, col) = (index as u32 / self.columns, index as u32 % self.columns);
+        let (row, col) = if transpose { (col, row) } else { (row, col) };
+        (start.0 + row, start.1 + col)
+    }
     fn from_clipboard(item: &ClipboardItem) -> Option<Self> {
         let metadata = item
             .metadata()
@@ -1521,27 +2627,96 @@ impl CopiedCells {
             && columns > 0
             && !copied.cells.is_empty()
             && copied.cells.len() <= MAX_CELLS
-            && copied.cells.len().is_multiple_of(columns))
+            && copied.cells.len().is_multiple_of(columns)
+            && (copied.widths.is_empty() || copied.widths.len() == columns)
+            && copied.origin.is_none_or(|start| paste_end(
+                start, (copied.cells.len() / columns) as u32, copied.columns
+            ).is_ok()))
             .then_some(copied)
     }
 
     fn paste_at(self, start: Position) -> Result<(CellBatch, Position, CellStyles)> {
+        self.paste(start, None)
+    }
+
+    fn paste_with_options(
+        self,
+        start: Position,
+        settings: PasteSettings,
+        book: &WorkbookSession,
+        sheet: usize,
+    ) -> Result<(CellBatch, Position, CellStyles)> {
+        self.paste(start, Some((settings, book, sheet)))
+    }
+
+    fn paste(
+        self,
+        start: Position,
+        options: Option<(PasteSettings, &WorkbookSession, usize)>,
+    ) -> Result<(CellBatch, Position, CellStyles)> {
+        let settings = options.map_or_else(PasteSettings::default, |(settings, _, _)| settings);
+        let destination_style = |row, column| {
+            options.and_then(|(_, book, sheet)| book.resolved_cell_style(sheet, row, column))
+                .cloned()
+                .unwrap_or_default()
+        };
+        let mode = settings.mode;
         let height = self.cells.len() as u32 / self.columns;
-        let last = paste_end(start, height, self.columns)?;
+        let (rows, cols) = if settings.transpose { (self.columns, height) } else { (height, self.columns) };
+        let last = paste_end(start, rows, cols)?;
         let mut edits = Vec::with_capacity(self.cells.len());
         let mut styles = Vec::with_capacity(self.cells.len());
-        for (index, CopiedCell { value, mut style }) in self.cells.into_iter().enumerate() {
-            let row = start.0 + index as u32 / self.columns;
-            let column = start.1 + index as u32 % self.columns;
-            // Styles without a known number format display as General in the source workbook.
-            if style.num_fmt.is_none() {
-                style.set_builtin_number_format(0);
+        for (index, CopiedCell { value, formula, mut style, .. }) in self.cells.into_iter().enumerate() {
+            let source_offset = (index as u32 / self.columns, index as u32 % self.columns);
+            let offset = if settings.transpose { (source_offset.1, source_offset.0) } else { source_offset };
+            let (row, column) = (start.0 + offset.0, start.1 + offset.1);
+            if settings.skip_blanks && matches!(value, DraftValue::Blank) && formula.is_none() {
+                continue;
             }
-            edits.push((row, column, value));
-            styles.push((row, column, style));
+            if mode != PasteMode::Formats {
+                let mut value = if options.is_some() && mode.writes_formulas() {
+                    match (formula, self.origin) {
+                        (Some(formula), Some((source_row, source_col))) => {
+                            DraftValue::Formula(translate_formula(
+                                &formula,
+                                (source_row + source_offset.0, source_col + source_offset.1),
+                                (row, column),
+                            )?)
+                        }
+                        (Some(formula), None) => DraftValue::Formula(formula),
+                        (None, _) => value,
+                    }
+                } else {
+                    value
+                };
+                if settings.operation != PasteOperation::None && let Some((_, book, sheet)) = options {
+                    value = settings.operation.combine(workbook_value(book, sheet, (row, column))?, value);
+                }
+                edits.push((row, column, value));
+            }
+            match mode {
+                PasteMode::All | PasteMode::Formats | PasteMode::WithoutBorders | PasteMode::ValuesAndSourceFormatting => {
+                    // Styles without a known number format display as General in the source workbook.
+                    if style.num_fmt.is_none() {
+                        style.set_builtin_number_format(0);
+                    }
+                    if mode == PasteMode::WithoutBorders {
+                        style.borders = destination_style(row, column).borders;
+                    }
+                    styles.push((row, column, style));
+                }
+                PasteMode::FormulasAndNumberFormats | PasteMode::ValuesAndNumberFormats => {
+                    let mut target = destination_style(row, column);
+                    target.set_number_format(style.number_format_code());
+                    styles.push((row, column, target));
+                }
+                PasteMode::Values | PasteMode::Formulas => {}
+                _ => anyhow::bail!("This paste option requires workbook metadata."),
+            }
         }
         Ok((edits, last, styles))
     }
+
 }
 
 fn write_field(text: &mut String, value: &str, single: bool) {
@@ -1566,6 +2741,10 @@ fn parse_tsv(text: &str) -> Result<Vec<Vec<String>>> {
         text.len() <= MAX_CLIPBOARD_BYTES,
         "The clipboard contains too much text."
     );
+    parse_delimited_records(text, '\t')
+}
+
+fn parse_delimited_records(text: &str, delimiter: char) -> Result<Vec<Vec<String>>> {
     let mut rows = Vec::new();
     let mut row = Vec::new();
     let mut chars = text.chars().peekable();
@@ -1577,28 +2756,28 @@ fn parse_tsv(text: &str) -> Result<Vec<Vec<String>>> {
                 match chars.next() {
                     Some('"') if chars.next_if_eq(&'"').is_none() => break,
                     Some(ch) => value.push(ch),
-                    None => anyhow::bail!("A quoted clipboard cell is incomplete."),
+                    None => anyhow::bail!("A quoted cell is incomplete."),
                 }
             }
             ensure!(
                 chars
                     .peek()
-                    .is_none_or(|ch| matches!(ch, '\t' | '\r' | '\n')),
-                "Unexpected text after a quoted clipboard cell."
+                    .is_none_or(|&ch| ch == delimiter || matches!(ch, '\r' | '\n')),
+                "Unexpected text after a quoted cell."
             );
         } else {
-            while let Some(ch) = chars.next_if(|ch| !matches!(ch, '\t' | '\r' | '\n')) {
+            while let Some(ch) = chars.next_if(|&ch| ch != delimiter && !matches!(ch, '\r' | '\n')) {
                 value.push(ch);
             }
         }
         count += 1;
         ensure!(
             count <= MAX_CELLS,
-            "Paste at most {MAX_CELLS} cells at a time."
+            "Use at most {MAX_CELLS} cells at a time."
         );
         row.push(value);
         match chars.next() {
-            Some('\t') => continue,
+            Some(separator) if separator == delimiter => continue,
             Some(separator @ ('\r' | '\n')) => {
                 if separator == '\r' {
                     chars.next_if_eq(&'\n');
@@ -1612,7 +2791,7 @@ fn parse_tsv(text: &str) -> Result<Vec<Vec<String>>> {
                 rows.push(row);
                 break;
             }
-            _ => anyhow::bail!("Invalid worksheet clipboard data."),
+            _ => anyhow::bail!("Invalid delimited cell data."),
         }
     }
     Ok(rows)
@@ -1636,6 +2815,7 @@ fn apply_grouped_fill(
     book: &mut WorkbookSession,
     sheets: &[usize],
     options: AutofillOptions,
+    custom_lists: &[Vec<String>],
 ) -> Result<()> {
     let (rows, columns) = options.expanded.dimensions();
     let (seed_rows, seed_columns) = options.source.dimensions();
@@ -1649,13 +2829,14 @@ fn apply_grouped_fill(
     let batches = sheets
         .iter()
         .map(|&sheet| {
-            fill_edits_with_pattern(
+            fill_edits_with_lists(
                 book,
                 sheet,
                 options.source,
                 options.expanded,
                 options.direction,
                 options.pattern,
+                custom_lists,
             )
         })
         .collect::<Result<Vec<_>>>()?;
@@ -1671,6 +2852,36 @@ fn apply_grouped_fill(
         }
     }
     Ok(())
+}
+
+fn paste_text_with_options(
+    start: Position,
+    text: &str,
+    settings: PasteSettings,
+    book: &WorkbookSession,
+    sheet: usize,
+) -> Result<(CellBatch, Position)> {
+    let rows = parse_tsv(text)?;
+    let height = rows.len() as u32;
+    let width = rows.iter().map(Vec::len).max().unwrap_or_default() as u32;
+    let (height, width) = if settings.transpose { (width, height) } else { (height, width) };
+    let last = paste_end(start, height, width)?;
+    let mut edits = Vec::new();
+    for (row, source_row) in rows.into_iter().enumerate() {
+        for (column, text) in source_row.into_iter().enumerate() {
+            let offset = if settings.transpose { (column, row) } else { (row, column) };
+            let (row, column) = (start.0 + offset.0 as u32, start.1 + offset.1 as u32);
+            let mut value = DraftValue::from_cell(clipboard_value(&text));
+            if settings.skip_blanks && matches!(value, DraftValue::Blank) {
+                continue;
+            }
+            if settings.operation != PasteOperation::None {
+                value = settings.operation.combine(workbook_value(book, sheet, (row, column))?, value);
+            }
+            edits.push((row, column, value));
+        }
+    }
+    Ok((edits, last))
 }
 
 fn paste_edits(start: Position, rows: Vec<Vec<String>>) -> Result<(CellBatch, Position)> {
@@ -1692,7 +2903,8 @@ fn paste_edits(start: Position, rows: Vec<Vec<String>>) -> Result<(CellBatch, Po
 
 fn paste_end(start: Position, height: u32, width: u32) -> Result<Position> {
     ensure!(
-        height > 0 && width > 0 && height <= GRID_ROWS - start.0 && width <= GRID_COLUMNS - start.1,
+        height > 0 && width > 0 && start.0 < GRID_ROWS && start.1 < GRID_COLUMNS
+            && height <= GRID_ROWS - start.0 && width <= GRID_COLUMNS - start.1,
         "The pasted cells do not fit on this worksheet."
     );
     Ok((start.0 + height - 1, start.1 + width - 1))
@@ -1730,6 +2942,56 @@ fn clipboard_value(text: &str) -> CellValue<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paste_special_transposes_skips_blanks_and_combines_numbers() -> Result<()> {
+        let mut book = WorkbookSession::open(skaf_sheets_engine::new_workbook()?.into())?;
+        book.edit_cell(0, 3, 2, CellValue::Number(5.))?;
+        book.edit_cell(0, 4, 2, CellValue::Number(99.))?;
+        let settings = PasteSettings {
+            mode: PasteMode::Values,
+            operation: PasteOperation::Add,
+            transpose: true,
+            skip_blanks: true,
+        };
+        let (edits, end) = paste_text_with_options((3, 2), "2\t\n3\t4", settings, &book, 0)?;
+        assert_eq!(end, (4, 3));
+        assert!(matches!(
+            edits.as_slice(),
+            [(3, 2, DraftValue::Number(7.)), (3, 3, DraftValue::Number(3.)), (4, 3, DraftValue::Number(4.))]
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn fill_handle_extends_a_matching_custom_list_only() -> Result<()> {
+        let mut book = WorkbookSession::open(skaf_sheets_engine::new_workbook()?.into())?;
+        book.edit_cell(0, 1, 0, CellValue::Text("review"))?;
+        book.edit_cell(0, 2, 0, CellValue::Text("Publish"))?;
+        book.edit_cell(0, 1, 1, CellValue::Text("Unknown"))?;
+        book.edit_cell(0, 2, 1, CellValue::Text("Draft"))?;
+        let lists = vec![vec!["Draft".into(), "Review".into(), "Publish".into()]];
+        let source = CellRange::new((1, 0), (2, 1));
+        let (down, _) = fill_edits_with_lists(
+            &book, 0, source, CellRange::new((1, 0), (4, 1)),
+            FillDirection::Down, FillPattern::Automatic, &lists,
+        )?;
+        let text = |edits: &CellBatch, row, column| {
+            edits.iter().find_map(|(r, c, value)| match value {
+                DraftValue::Text(text) if (*r, *c) == (row, column) => Some(text.clone()),
+                _ => None,
+            })
+        };
+        assert_eq!(text(&down, 3, 0).as_deref(), Some("Draft"));
+        assert_eq!(text(&down, 4, 0).as_deref(), Some("Review"));
+        assert_eq!(text(&down, 3, 1).as_deref(), Some("Unknown"));
+        let (up, _) = fill_edits_with_lists(
+            &book, 0, source, CellRange::new((0, 0), (2, 1)),
+            FillDirection::Up, FillPattern::Automatic, &lists,
+        )?;
+        assert_eq!(text(&up, 0, 0).as_deref(), Some("Draft"));
+        Ok(())
+    }
 
     #[test]
     fn fill_handle_alternates_numbers_and_dates_and_carries_format() {
@@ -2410,7 +3672,10 @@ mod tests {
         use crate::Root;
         use gpui::{AppContext as _, Modifiers, MouseButton, VisualTestContext, px, size};
 
-        cx.update(ui::init);
+        cx.update(|cx| {
+            ui::init(cx);
+            cx.set_reduce_motion(true);
+        });
         let mut editor = None;
         let window = cx.open_window(size(px(1080.), px(680.)), |w, cx| {
             let view = cx.new(|cx| {
@@ -2433,6 +3698,10 @@ mod tests {
             });
             w.draw(cx).clear(cx);
         });
+        let edit = view.debug_bounds("sheets-tools-edit").unwrap();
+        view.simulate_click(edit.center(), Modifiers::default());
+        view.run_until_parked();
+        view.update(|w, cx| w.draw(cx).clear(cx));
         let paste = view.debug_bounds("sheets-tools-edit-clipboard").unwrap();
         view.simulate_click(paste.center(), Modifiers::default());
         view.run_until_parked();
@@ -2481,6 +3750,98 @@ mod tests {
                 assert!(book.value(Target::Cell(0, row, column)).is_none());
             }
         });
+    }
+
+    #[test]
+    fn word_clipboard_pastes_as_one_undoable_table() -> Result<()> {
+        use gpui::{AnyWindowHandle, AppContext as _, HeadlessAppContext};
+        use std::sync::Arc;
+
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("Word table paste.xlsx");
+        std::fs::write(&path, skaf_sheets_engine::new_workbook()?)?;
+        let prepared = crate::PreparedOffice::open(path)?;
+        let output = std::env::var_os("SKAF_WORD_SHEETS_CAPTURE").map(std::path::PathBuf::from);
+        let mut cx = HeadlessAppContext::with_platform(
+            gpui_platform::current_text_system(),
+            Arc::new(ui::SolarIcons),
+            if output.is_some() { gpui_platform::current_headless_renderer } else { || Ok(None) },
+        );
+        cx.update(ui::init);
+        let mut editor = None;
+        let window: AnyWindowHandle = cx.open_window(gpui::size(px(920.), px(460.)), |w, cx| {
+            let view = cx.new(|cx| OfficeView::workbook_tab(Some(prepared), w, cx));
+            editor = Some(view.clone());
+            cx.new(|cx| crate::Root::new(view, w, cx))
+        })?.into();
+        let editor = editor.ok_or_else(|| anyhow::anyhow!("Missing Sheets test editor"))?;
+        if let Some(output) = &output {
+            std::fs::create_dir_all(output)?;
+            cx.run_until_parked();
+            cx.capture_screenshot(window)?.save(output.join("before-paste.png"))?;
+        }
+        let metadata = if let Some(rtf) = std::env::var_os("SKAF_WORD_SHEETS_RTF") {
+            use base64::{Engine as _, engine::general_purpose::STANDARD};
+            serde_json::json!({
+                "format": "skaf-external-table-v1",
+                "data": {"rtf": STANDARD.encode(std::fs::read(rtf)?)},
+            })
+        } else {
+            serde_json::json!({
+                "format": "skaf-word-clipboard-v1",
+                "data": {"html": concat!(
+                    "<table><colgroup><col width='160'><col width='80'></colgroup>",
+                    "<tr style='height:30pt'><td colspan='2' style='background-color:#dbeafe'><b>Sales</b></td></tr>",
+                    "<tr><td>Retail</td><td>$1,234.50</td></tr></table>",
+                )},
+            })
+        };
+        let item = ClipboardItem::new_string_with_json_metadata(
+            "Plain-text fallback".into(),
+            metadata,
+        );
+        cx.update_window(window, |_, w, cx| {
+            w.activate_window();
+            cx.write_to_clipboard(item);
+            editor.update(cx, |view, cx| view.paste_cells(w, cx));
+        })?;
+        cx.run_until_parked();
+        cx.update(|cx| -> Result<()> {
+            let book = editor.read(cx).workbook_session().ok_or_else(|| anyhow::anyhow!("Missing workbook"))?;
+            let layout = book.sheet_layout(0).ok_or_else(|| anyhow::anyhow!("Missing worksheet layout"))?;
+            assert!(book.grid_cell(0, 0, 0)?.is_some_and(|value| value.text.starts_with("Sales")));
+            assert!(layout.merge_at(0, 1).is_some());
+            assert!((layout.col_width_px(0) - 160.).abs() < 1.);
+            assert_eq!(layout.row_height_px(0), 40.);
+            assert_eq!(book.cell_style(0, 0, 0).and_then(|style| style.fill), Some(0xdbeafe));
+            let amount = book.grid_cell(0, 1, 1)?.ok_or_else(|| anyhow::anyhow!("Missing pasted amount"))?;
+            assert_eq!(amount.kind, skaf_sheets_engine::CellKind::Number);
+            assert_eq!(amount.text.parse::<f64>()?, 1234.5);
+            assert_eq!(book.formatted_cell(0, 1, 1)?.map(|cell| cell.text).as_deref(), Some("$1,234.50"));
+            if let Some(output) = &output {
+                std::fs::write(output.join("Word table pasted into Sheets.xlsx"), book.save_bytes()?)?;
+            }
+            Ok(())
+        })?;
+        if let Some(output) = &output {
+            cx.capture_screenshot(window)?.save(output.join("word-table-in-sheets.png"))?;
+        }
+        cx.update_window(window, |_, w, cx| {
+            editor.update(cx, |view, cx| view.step_history(false, w, cx));
+        })?;
+        cx.run_until_parked();
+        cx.update(|cx| -> Result<()> {
+            let book = editor.read(cx).workbook_session().ok_or_else(|| anyhow::anyhow!("Missing workbook after undo"))?;
+            let layout = book.sheet_layout(0).ok_or_else(|| anyhow::anyhow!("Missing layout after undo"))?;
+            assert!(layout.merges.is_empty());
+            assert!((layout.col_width_px(0) - layout.default_col_width_px).abs() < 1.);
+            assert!(book.grid_cell(0, 0, 0)?.is_none());
+            Ok(())
+        })?;
+        if let Some(output) = &output {
+            cx.capture_screenshot(window)?.save(output.join("after-undo.png"))?;
+        }
+        Ok(())
     }
 
     #[test]

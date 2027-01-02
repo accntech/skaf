@@ -6,7 +6,18 @@
 mod number_format_tests;
 #[cfg(test)]
 mod mouse_tests;
+mod filter_shortcut;
+mod frozen;
+use frozen::PaneAxis;
+mod drawings;
+use drawings::{DrawingDrag, DrawingMove, RotationDrag};
+mod cell_menu;
+mod header_menu;
+mod linked_picture;
+mod move_motion;
 mod oriented_text;
+mod shift_motion;
+mod shortcuts;
 mod tables;
 mod workbook_borders;
 
@@ -14,6 +25,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, HashSet},
     rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -21,17 +33,20 @@ use gpui::{prelude::*, *};
 use gpui_base::input::{InputAccessibility, InputEditorStyle};
 use gpui_component::{
     input::TextareaState,
-    menu::{ContextMenuExt as _, PopupMenuItem, ShowContextMenu},
     scroll::{Scrollbar, ScrollbarHandle, ScrollbarMode},
 };
 use skaf_sheets_engine::{
-    BorderStyle, CellBorders, CellMerge, CellStyle, DEFAULT_COL_WIDTH_PX, DEFAULT_ROW_HEIGHT_PX,
+    BorderStyle, CellBorders, CellMerge, CellStyle, DrawingObject, DEFAULT_COL_WIDTH_PX, DEFAULT_ROW_HEIGHT_PX,
     FormulaReferenceKind, FormattedCell, HorizontalAlign, HyperlinkDestination, SheetLayout,
     TextOrientation, VerticalAlign, WorkbookSession,
 };
 use ui::{Colors, col, surface::SurfaceExt as _};
 use unicode_segmentation::UnicodeSegmentation as _;
 use workbook_borders::{BorderStroke, WorkbookBorders};
+use shift_motion::ShiftMotion;
+pub(super) use move_motion::{SheetMove, SheetMoveAnimation};
+pub(super) use shift_motion::SheetShiftAnimation;
+use move_motion::{MoveFrame, MoveMotion, MoveText};
 use tables::TableDrag;
 
 use super::{
@@ -479,16 +494,23 @@ impl SheetGrid {
     pub(crate) fn jump(&self, (row, column): (u32, u32)) {
         self.finish_edit();
         self.set_autofill_options(None);
-        let x = self.scroll.col_axis.borrow().offset_of(column);
-        let y = self.scroll.row_axis.borrow().offset_of(row);
+        let (frozen_rows, frozen_cols) = self.scroll.frozen.get();
+        let position = |metrics: &AxisMetrics, index: u32, fixed: u32| {
+            (metrics.offset_of(index) - metrics.offset_of(fixed)).max(0.)
+        };
+        let x = position(&self.scroll.col_axis.borrow(), column, frozen_cols);
+        let y = position(&self.scroll.row_axis.borrow(), row, frozen_rows);
         self.scroll.x.set(x);
         self.scroll.y.set(y);
     }
 
     pub(crate) fn origin(&self) -> (u32, u32) {
+        let (fixed_rows, fixed_cols) = self.scroll.frozen.get();
+        let rows = self.scroll.row_axis.borrow();
+        let cols = self.scroll.col_axis.borrow();
         (
-            self.scroll.row_axis.borrow().index_at(self.scroll.y.get()),
-            self.scroll.col_axis.borrow().index_at(self.scroll.x.get()),
+            rows.index_at(self.scroll.y.get() + rows.offset_of(fixed_rows)),
+            cols.index_at(self.scroll.x.get() + cols.offset_of(fixed_cols)),
         )
     }
 
@@ -510,8 +532,87 @@ impl SheetGrid {
         self.scroll.scale.set(f64::from(zoom) / 100.);
     }
 
+    pub(super) fn fit_selection(&self, range: CellRange, min_zoom: f32, max_zoom: f32) -> Option<f32> {
+        let scroll = &self.scroll;
+        let viewport_height = f64::from(f32::from(scroll.bounds.get().size.height));
+        let frame_width = f64::from(f32::from(scroll.frame_width.get()));
+        let (row_count, col_count) = range.dimensions();
+        let fit_rows = row_count < GRID_ROWS;
+        let fit_cols = col_count < GRID_COLUMNS;
+        if viewport_height <= 0. || frame_width <= 0. || (!fit_rows && !fit_cols) {
+            return None;
+        }
+
+        let rows = scroll.row_axis.borrow();
+        let cols = scroll.col_axis.borrow();
+        let (first_row, first_col) = range.first;
+        let (last_row, last_col) = range.last;
+        let (fixed_rows, fixed_cols) = scroll.frozen.get();
+        let y = if fit_rows { (rows.offset_of(first_row) - rows.offset_of(fixed_rows)).max(0.) } else { scroll.y.get() };
+        let x = if fit_cols { (cols.offset_of(first_col) - cols.offset_of(fixed_cols)).max(0.) } else { scroll.x.get() };
+        let row_extent = rows.offset_of(last_row + 1) - y;
+        let col_extent = cols.offset_of(last_col + 1) - x;
+        if (fit_rows && row_extent <= 0.) || (fit_cols && col_extent <= 0.) {
+            return None;
+        }
+
+        let min_scale = f64::from(min_zoom) / 100.;
+        let max_scale = f64::from(max_zoom) / 100.;
+        let available_width = |scale: f64| {
+            if !scroll.headings.get() {
+                return frame_width;
+            }
+            let last_visible_row = rows.index_at(y + viewport_height / scale);
+            frame_width - f64::from(row_header_width(last_visible_row))
+        };
+        let mut scale = if fit_rows {
+            (viewport_height / row_extent).clamp(min_scale, max_scale)
+        } else {
+            max_scale
+        };
+        if fit_cols {
+            // A zoomed-out viewport may cross a row-number threshold and need a wider gutter.
+            let width = available_width(min_scale);
+            if width <= 0. {
+                return None;
+            }
+            scale = scale.min((width / col_extent).max(min_scale));
+        }
+        let zoom = (scale * 100.).floor().clamp(f64::from(min_zoom), f64::from(max_zoom)) as f32;
+        let scale = f64::from(zoom) / 100.;
+        let width = available_width(scale);
+        if width <= 0. {
+            return None;
+        }
+        scroll.x.set(x.min((cols.total_extent() - width / scale).max(0.)));
+        scroll.y.set(y.min((rows.total_extent() - viewport_height / scale).max(0.)));
+        Some(zoom)
+    }
+
     pub(crate) fn sync_sheet(&self, sheet: usize, layout: Option<&SheetLayout>) {
         self.scroll.sync_axes(sheet, layout);
+    }
+
+    pub(super) fn copied_column_width(&self, sheet: usize, column: u32) -> Option<f64> {
+        self.scroll.user_col_widths.borrow().get(&(sheet, column)).copied()
+    }
+
+    pub(super) fn clear_column_width_overrides(&self, sheet: usize, columns: std::ops::RangeInclusive<u32>) {
+        self.clear_size_overrides(GridAxis::Column, &[sheet], columns);
+    }
+
+    pub(super) fn clear_row_height_overrides(&self, sheet: usize, rows: std::ops::RangeInclusive<u32>) {
+        self.clear_size_overrides(GridAxis::Row, &[sheet], rows);
+    }
+
+    fn clear_size_overrides(&self, axis: GridAxis, sheets: &[usize], indices: std::ops::RangeInclusive<u32>) {
+        let sizes = match axis {
+            GridAxis::Column => &self.scroll.user_col_widths,
+            GridAxis::Row => &self.scroll.user_row_heights,
+        };
+        sizes.borrow_mut().retain(|&(sheet, index), _| {
+            !sheets.contains(&sheet) || !indices.contains(&index)
+        });
     }
 
     pub(crate) fn remap_sheet_sizes(&self, new_index: impl Fn(usize) -> Option<usize>) {
@@ -538,7 +639,8 @@ impl SheetGrid {
     }
 
     pub(crate) fn resizing(&self) -> bool {
-        self.scroll.pointer.get().axis().is_some()
+        let pointer = self.scroll.pointer.get();
+        pointer.axis().is_some() || pointer.dragging_drawing()
     }
 
     pub(crate) fn inline_active(&self) -> bool {
@@ -626,11 +728,18 @@ enum GridPointer {
     SelectHeader { sheet: usize, axis: GridAxis },
     Transfer(SelectionDrag),
     ResizeTable(TableDrag),
+    MoveDrawing(DrawingMove),
+    ResizeDrawing(DrawingDrag),
+    RotateDrawing(RotationDrag),
     ResizeAxis(ResizeDrag),
     Fill { origin: Point<Pixels>, target: Option<Position> },
 }
 
 impl GridPointer {
+    fn dragging_drawing(self) -> bool {
+        matches!(self, Self::MoveDrawing(_) | Self::ResizeDrawing(_) | Self::RotateDrawing(_))
+    }
+
     fn selecting_cells(self) -> bool {
         matches!(self, Self::SelectCells { .. })
     }
@@ -758,15 +867,20 @@ impl BorderGesture {
 struct GridScrollState {
     bounds: Cell<Bounds<Pixels>>,
     frame_width: Cell<Pixels>,
+    frozen: Cell<Position>,
+    headings: Cell<bool>,
     scale: Cell<f64>,
     x: Cell<f64>,
     y: Cell<f64>,
     edit_surface: Rc<Cell<crate::EditSurface>>,
     selection_end: Cell<Option<Position>>,
+    selected_drawing: Cell<Option<DrawingObject>>,
     pointer: Cell<GridPointer>,
     autofill_options: Cell<Option<AutofillOptions>>,
     format_painter: Cell<Option<(usize, CellRange)>>,
     border: Cell<BorderGesture>,
+    shift_motion: Cell<Option<ShiftMotion>>,
+    move_motion: Cell<Option<MoveMotion>>,
     cursor: desktop_shell::cursor::PaperCursor,
     col_axis: RefCell<AxisMetrics>,
     row_axis: RefCell<AxisMetrics>,
@@ -779,15 +893,20 @@ impl Default for GridScrollState {
         Self {
             bounds: Cell::default(),
             frame_width: Cell::default(),
+            frozen: Cell::default(),
+            headings: Cell::new(true),
             scale: Cell::new(1.0),
             x: Cell::new(0.0),
             y: Cell::new(0.0),
             edit_surface: Rc::default(),
             selection_end: Cell::new(None),
+            selected_drawing: Cell::default(),
             pointer: Cell::default(),
             autofill_options: Cell::new(None),
             format_painter: Cell::new(None),
             border: Cell::new(BorderGesture::Inactive),
+            shift_motion: Cell::new(None),
+            move_motion: Cell::new(None),
             cursor: desktop_shell::cursor::PaperCursor::default(),
             col_axis: RefCell::new(AxisMetrics::uniform(DEFAULT_COL_WIDTH_PX, GRID_COLUMNS)),
             row_axis: RefCell::new(AxisMetrics::uniform(DEFAULT_ROW_HEIGHT_PX, GRID_ROWS)),
@@ -806,19 +925,33 @@ impl std::ops::Deref for GridScroll {
 }
 
 impl GridScroll {
+    fn pane<'a>(&self, axis: GridAxis, metrics: &'a AxisMetrics) -> PaneAxis<'a> {
+        let (rows, cols) = self.frozen.get();
+        let span = self.bounds.get().size;
+        let (fixed, scroll, span) = match axis {
+            GridAxis::Row => (rows, self.y.get(), span.height),
+            GridAxis::Column => (cols, self.x.get(), span.width),
+        };
+        PaneAxis { metrics, fixed, scroll, scale: self.scale(), span }
+    }
+
     fn cell_at(&self, pointer: Point<Pixels>) -> Option<Position> {
         let viewport = self.bounds.get();
         if !viewport.contains(&pointer) {
             return None;
         }
         let offset = pointer - viewport.origin;
-        let scale = self.scale();
-        let row = self.row_axis.borrow().index_at(self.y.get() + f64::from(f32::from(offset.y)) / scale);
-        let column = self.col_axis.borrow().index_at(self.x.get() + f64::from(f32::from(offset.x)) / scale);
+        let rows = self.row_axis.borrow();
+        let cols = self.col_axis.borrow();
+        let row = rows.index_at(self.pane(GridAxis::Row, &rows).worksheet_offset_at(offset.y));
+        let column = cols.index_at(self.pane(GridAxis::Column, &cols).worksheet_offset_at(offset.x));
         Some((row, column))
     }
 
     fn header_index_at(&self, axis: GridAxis, pointer: Point<Pixels>) -> Option<u32> {
+        if !self.headings.get() {
+            return None;
+        }
         let viewport = self.bounds.get();
         let gutter = self.frame_width.get() - viewport.size.width;
         if pointer.x < viewport.left() - gutter || pointer.y < viewport.top() - px(COLUMN_HEADER_HEIGHT)
@@ -826,23 +959,21 @@ impl GridScroll {
         {
             return None;
         }
-        let (offset, span, scroll, metrics) = match axis {
+        let (offset, span, metrics) = match axis {
             GridAxis::Column => (
                 pointer.x - viewport.left(),
                 viewport.size.width,
-                self.x.get(),
                 &self.col_axis,
             ),
             GridAxis::Row => (
                 pointer.y - viewport.top(),
                 viewport.size.height,
-                self.y.get(),
                 &self.row_axis,
             ),
         };
         (offset >= px(0.) && offset < span).then(|| {
-            let offset = scroll + f64::from(f32::from(offset)) / self.scale();
-            metrics.borrow().index_at(offset)
+            let metrics = metrics.borrow();
+            metrics.index_at(self.pane(axis, &metrics).worksheet_offset_at(offset))
         })
     }
 
@@ -857,11 +988,10 @@ impl GridScroll {
             return None;
         }
         let offset = position - viewport.origin;
-        let scale = self.scale();
-        let x = self.x.get() + f64::from(f32::from(offset.x)) / scale;
-        let y = self.y.get() + f64::from(f32::from(offset.y)) / scale;
         let cols = self.col_axis.borrow();
         let rows = self.row_axis.borrow();
+        let x = self.pane(GridAxis::Column, &cols).worksheet_offset_at(offset.x);
+        let y = self.pane(GridAxis::Row, &rows).worksheet_offset_at(offset.y);
         let cell = (rows.index_at(y), cols.index_at(x));
         let range = layout
             .and_then(|layout| layout.merge_at(cell.0, cell.1))
@@ -882,6 +1012,7 @@ impl GridScroll {
     }
 
     fn sync_axes(&self, sheet: usize, layout: Option<&SheetLayout>) {
+        self.frozen.set(layout.map_or((0, 0), |layout| (layout.frozen_rows, layout.frozen_cols)));
         let user_cols = self.user_col_widths.borrow();
         let user_rows = self.user_row_heights.borrow();
         let empty_map = BTreeMap::new();
@@ -959,6 +1090,10 @@ impl GridScroll {
     }
 
     fn reveal(&self, row: u32, column: u32) {
+        self.reveal_axes(Some(row), Some(column));
+    }
+
+    fn reveal_axes(&self, row: Option<u32>, column: Option<u32>) {
         fn reveal_axis(offset: f64, first: f64, cell: f64, viewport: f64) -> f64 {
             if first < offset || viewport < cell {
                 first
@@ -971,30 +1106,44 @@ impl GridScroll {
         let height = self.bounds.get().size.height;
         let scale = self.scale();
         let height = f64::from(f32::from(height)) / scale;
+        let (fixed_rows, fixed_cols) = self.frozen.get();
         let (y, gutter) = {
             let rows = self.row_axis.borrow();
-            let y = reveal_axis(
-                self.y.get(),
-                rows.offset_of(row),
-                rows.size_of(row).max(1.0),
-                height,
-            )
-            .clamp(0., (rows.total_extent() - height).max(0.));
-            (y, px(row_header_width(rows.index_at(y + height))))
+            let frozen_height = rows.offset_of(fixed_rows);
+            let y = row.filter(|&row| row >= fixed_rows && frozen_height < height).map_or(self.y.get(), |row| {
+                reveal_axis(
+                    self.y.get(),
+                    rows.offset_of(row) - frozen_height,
+                    rows.size_of(row).max(1.0),
+                    height - frozen_height,
+                )
+                .clamp(0., (rows.total_extent() - height).max(0.))
+            });
+            let gutter = if self.headings.get() {
+                px(row_header_width(rows.index_at(y + height)))
+            } else {
+                px(0.)
+            };
+            (y, gutter)
         };
+        self.y.set(y);
+        let Some(column) = column else { return };
         // A jump to larger row numbers can widen the gutter in the next frame.
         // Place the destination using the width that frame will actually have.
         let width = f64::from(f32::from((self.frame_width.get() - gutter).max(px(0.)))) / scale;
         let cols = self.col_axis.borrow();
+        let frozen_width = cols.offset_of(fixed_cols);
+        if column < fixed_cols || frozen_width >= width {
+            return;
+        }
         let x = reveal_axis(
             self.x.get(),
-            cols.offset_of(column),
+            cols.offset_of(column) - frozen_width,
             cols.size_of(column).max(1.0),
-            width,
+            width - frozen_width,
         )
         .clamp(0., (cols.total_extent() - width).max(0.));
         self.x.set(x);
-        self.y.set(y);
     }
 }
 
@@ -1119,7 +1268,8 @@ impl SelectionDrag {
         let copy = copy_modifier(modifiers);
         if modifiers.shift {
             let delta = pointer - self.pointer;
-            let axis = if delta.y.abs() >= delta.x.abs() {
+            let axis = if self.source.whole_rows()
+                || !self.source.whole_columns() && delta.y.abs() >= delta.x.abs() {
                 InsertAxis::Down
             } else {
                 InsertAxis::Right
@@ -1227,11 +1377,14 @@ struct GridFrame {
     editor: WeakEntity<OfficeView>,
     sheet: usize,
     selection: Option<Target>,
+    drawing_selection: Option<DrawingObject>,
+    drawing_interactive: bool,
     focused: bool,
     range: Option<CellRange>,
     fill_options: Option<AutofillOptions>,
     copy_outline: Option<(CellRange, Instant)>,
     references: Vec<ReferenceOverlay>,
+    formula_arrows: Vec<(Position, Position)>,
     reference_dragging: bool,
     selection_handles: bool,
     inline_input: Option<(Entity<TextareaState>, CellKind)>,
@@ -1241,7 +1394,10 @@ struct GridFrame {
     drag_cursor: Option<CursorStyle>,
     held_link: Option<Target>,
     gridlines: bool,
+    headings: bool,
+    show_formulas: bool,
     busy: bool,
+    revision: u64,
     zoom: f32,
     colors: Colors,
 }
@@ -1277,6 +1433,15 @@ impl OfficeView {
             && !self.sheets.grid.inline_active()
             && self.sheets.grid.format_painter_active();
         let scroll = &self.sheets.grid.scroll;
+        let drawing_selection = scroll.selected_drawing.get().filter(|object| {
+            editing_sheet && book.has_drawing(sheet, *object)
+        });
+        let drawing_interactive = editing_sheet
+            && !self.busy()
+            && !self.sheets.grid.inline_active()
+            && !self.draft_changed(cx)
+            && border_draw_mode.is_none()
+            && !format_painter;
         let drag_cursor = match scroll.pointer.get() {
             GridPointer::Transfer(_) => Some(if copy_modifier(window.modifiers()) {
                 CursorStyle::DragCopy
@@ -1284,6 +1449,9 @@ impl OfficeView {
                 CursorStyle::ClosedHand
             }),
             GridPointer::ResizeTable(_) => Some(CursorStyle::ResizeUpLeftDownRight),
+            GridPointer::ResizeDrawing(drag) => Some(drag.cursor()),
+            GridPointer::MoveDrawing(drag) if drag.started() => Some(CursorStyle::ClosedHand),
+            GridPointer::RotateDrawing(_) => Some(CursorStyle::ClosedHand),
             GridPointer::ResizeAxis(drag) => Some(match drag.resize.axis {
                 GridAxis::Column => CursorStyle::ResizeLeftRight,
                 GridAxis::Row => CursorStyle::ResizeUpDown,
@@ -1295,11 +1463,13 @@ impl OfficeView {
             grid: self.sheets.grid.clone(),
             editor: cx.weak_entity(),
             sheet,
-            selection: self.selection.filter(|_| editing_sheet),
+            selection: self.selection.filter(|_| editing_sheet && drawing_selection.is_none()),
+            drawing_selection,
+            drawing_interactive,
             focused: self.sheets.grid.is_focused(window),
             range: self
                 .selected_range()
-                .filter(|range| editing_sheet && range.first != range.last),
+                .filter(|range| editing_sheet && drawing_selection.is_none() && range.first != range.last),
             fill_options: self.recent_autofill_options(cx),
             copy_outline: self
                 .sheets
@@ -1308,8 +1478,9 @@ impl OfficeView {
                 .filter(|outline| book.sheet_names().get(sheet) == Some(&outline.sheet))
                 .map(|outline| (outline.range, outline.started)),
             references: self.reference_overlays(sheet, window, cx),
+            formula_arrows: self.sheet_formula_arrows(sheet),
             reference_dragging: self.dragging_formula_reference(),
-            selection_handles: editing_sheet && !self.busy() && !self.draft_changed(cx),
+            selection_handles: editing_sheet && drawing_selection.is_none() && !self.busy() && !self.draft_changed(cx),
             inline_input: (editing_sheet && self.sheets.grid.inline_active())
                 .then(|| (self.input.clone(), self.draft.kind)),
             comment: self.sheet_comment.as_ref().map(super::ActiveSheetComment::snapshot).filter(|comment| {
@@ -1326,13 +1497,17 @@ impl OfficeView {
                 }
             }),
             gridlines: self.sheets.gridlines,
+            headings: self.sheets.headings,
+            show_formulas: self.sheets.show_formulas,
             busy: self.busy(),
+            revision: self.history.revision(),
             zoom: self.sheets.zoom,
             colors,
         };
         let grid = self.sheets.grid.clone();
         let frame_editor = cx.weak_entity();
-        div()
+        let drawing_editor = cx.weak_entity();
+        let grid_element = div()
             .id("office-grid-scroll")
             .debug_selector(|| "office-grid-scroll".into())
             .relative()
@@ -1346,16 +1521,8 @@ impl OfficeView {
                 grid.aria_description(mode.accessibility_description())
             })
             .when(format_painter, |grid| grid.aria_description("Format Painter. Select the destination cells or press Escape."))
-            .track_focus(&self.sheets.grid.focus)
-            .on_action(cx.listener(|view, _: &ShowContextMenu, w, cx| {
-                if !view.sheets.grid.focus.is_focused(w)
-                    || !view
-                        .selection
-                        .is_some_and(|target| view.show_cell_comment(target, w, cx))
-                {
-                    cx.propagate();
-                }
-            }))
+            .track_focus(&self.sheets.grid.focus);
+        let grid_element = self.header_menu_shortcuts(grid_element, cx)
             .on_modifiers_changed(cx.listener(|view, _, w, cx| {
                 if view.selection.is_some() && view.sheets.grid.scroll.bounds.get().contains(&w.mouse_position()) {
                     cx.notify();
@@ -1436,7 +1603,8 @@ impl OfficeView {
                     let scroll = &view.sheets.grid.scroll;
                     let canceled = !matches!(scroll.pointer.take(), GridPointer::Idle)
                         | scroll.format_painter.take().is_some();
-                    if view.cancel_formula_reference_drag() || canceled {
+                    let cleared_drawing = !canceled && view.sheets.grid.clear_drawing_selection();
+                    if view.cancel_formula_reference_drag() || canceled || cleared_drawing {
                         w.prevent_default();
                         cx.stop_propagation();
                         cx.notify();
@@ -1525,12 +1693,19 @@ impl OfficeView {
                         );
                         grid
                     },
-                    |_, mut grid, window, cx| grid.paint(window, cx),
+                    move |_, mut grid, window, cx| {
+                        grid.paint(window, cx);
+                        if let Some(editor) = drawing_editor.upgrade()
+                            && editor.read(cx).sheets.grid.scroll.pointer.get().dragging_drawing()
+                        {
+                            drawings::capture_drawing_motion(window, drawing_editor);
+                        }
+                    },
                 )
                 .absolute()
                 .inset_0(),
-            )
-            .into_any_element()
+            );
+        self.worksheet_cell_menu(grid_element, cx).into_any_element()
     }
 
     fn border_draw_hit(&self, sheet: usize, position: Point<Pixels>) -> Option<BorderHit> {
@@ -1613,6 +1788,11 @@ impl OfficeView {
         let picked_reference = !self.busy() && self.update_grid_drag_endpoint(event.position, cx);
         let pointer = self.sheets.grid.scroll.pointer.take();
         match pointer {
+            GridPointer::MoveDrawing(drag) => self.finish_drawing_move(drag, event.position, w, cx),
+            GridPointer::RotateDrawing(drag) => self.finish_drawing_rotation(drag, event, w, cx),
+            GridPointer::ResizeDrawing(drag) => {
+                self.finish_drawing_resize(drag, event.position, w, cx);
+            }
             GridPointer::ResizeTable(drag) => {
                 if let Some(range) = self
                     .sheets
@@ -1751,6 +1931,9 @@ impl OfficeView {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.busy() {
+            return;
+        }
         if let Some(Target::Cell(_, row, column)) = self.selection {
             self.finish_formula_references(w, cx);
             let (next_row, next_col) = self.step_grid_position((row, column), row_delta, col_delta);
@@ -1778,13 +1961,44 @@ impl OfficeView {
         self.resolve_merge_anchor(row, column)
     }
 
+    fn extend_grid_with_arrow(
+        &mut self,
+        anchor: Position,
+        (row, column): Position,
+        (row_delta, col_delta): (i32, i32),
+        cx: &mut Context<Self>,
+    ) {
+        let (rows, columns) = CellRange::new(anchor, (row, column)).dimensions();
+        let scroll = &self.sheets.grid.scroll;
+        // Sheet-wide ranges have no movable edge on their full axis.
+        let to = match (rows == GRID_ROWS, columns == GRID_COLUMNS) {
+            (true, true) => return,
+            (true, false) => (row, scroll.col_axis.borrow().next_visible(column, col_delta)),
+            (false, true) => (scroll.row_axis.borrow().next_visible(row, row_delta), column),
+            (false, false) => self.step_grid_position((row, column), row_delta, col_delta),
+        };
+        if to != (row, column) && self.allow_navigation(cx) {
+            self.sheets.grid.set_selection_end((to != anchor).then_some(to));
+            self.sheets.grid.scroll.reveal_axes(
+                (rows != GRID_ROWS).then_some(to.0),
+                (columns != GRID_COLUMNS).then_some(to.1),
+            );
+            cx.notify();
+        }
+    }
+
     fn grid_key(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         if !self.sheets.grid.focus.is_focused(w) || self.busy() {
             return;
         }
-        let Some(Target::Cell(_, anchor_row, anchor_column)) = self.selection else {
+        let Some(Target::Cell(_, anchor_row, anchor_column)) = self.selection.filter(|_| !self.has_selected_drawing()) else {
             return;
         };
+        if self.grid_shortcut(event, (anchor_row, anchor_column), w, cx) {
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         let extend = event.keystroke.modifiers.shift;
         let cmd = event.keystroke.modifiers.secondary(cx);
         if event.keystroke.key == "1"
@@ -1805,6 +2019,20 @@ impl OfficeView {
         } else {
             (anchor_row, anchor_column)
         };
+        let key = event.keystroke.key.as_str();
+        let delta = match key {
+            "left" => (0, -1),
+            "right" => (0, 1),
+            "up" => (-1, 0),
+            "down" => (1, 0),
+            _ => (0, 0),
+        };
+        if extend && !cmd && delta != (0, 0) {
+            self.extend_grid_with_arrow((anchor_row, anchor_column), (row, column), delta, cx);
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         let scroll = &self.sheets.grid.scroll;
         let default_row = scroll.row_axis.borrow().default_size.max(1.0);
         let page =
@@ -1814,15 +2042,14 @@ impl OfficeView {
 
         let step_row = |r: u32, d: i32| scroll.row_axis.borrow().next_visible(r, d);
 
-        let to = match event.keystroke.key.as_str() {
+        let to = match key {
             "left" if cmd => (row, self.jump_data_col(row, column, -1)),
             "right" if cmd => (row, self.jump_data_col(row, column, 1)),
             "up" if cmd => (self.jump_data_row(row, column, -1), column),
             "down" if cmd => (self.jump_data_row(row, column, 1), column),
-            "left" => self.step_grid_position((row, column), 0, -1),
-            "right" => self.step_grid_position((row, column), 0, 1),
-            "up" => self.step_grid_position((row, column), -1, 0),
-            "down" => self.step_grid_position((row, column), 1, 0),
+            "left" | "right" | "up" | "down" => {
+                self.step_grid_position((row, column), delta.0, delta.1)
+            }
             "tab" => {
                 let (next_row, next_col) = self.step_grid_position((anchor_row, anchor_column), 0, if extend { -1 } else { 1 });
                 self.select(Target::Cell(self.index, next_row, next_col), w, cx);
@@ -1839,15 +2066,11 @@ impl OfficeView {
             "home" if cmd => (0, 0),
             "home" => (row, 0),
             "enter" => {
-                if !extend && event.keystroke.modifiers.alt {
-                    self.focus_cell_editor(w, cx);
-                } else {
-                    let (next_row, next_col) = self.step_grid_position((anchor_row, anchor_column), if extend { -1 } else { 1 }, 0);
-                    self.select(Target::Cell(self.index, next_row, next_col), w, cx);
-                    if self.selection == Some(Target::Cell(self.index, next_row, next_col)) {
-                        self.sheets.grid.scroll.reveal(next_row, next_col);
-                        cx.notify();
-                    }
+                let (next_row, next_col) = self.step_grid_position((anchor_row, anchor_column), if extend { -1 } else { 1 }, 0);
+                self.select(Target::Cell(self.index, next_row, next_col), w, cx);
+                if self.selection == Some(Target::Cell(self.index, next_row, next_col)) {
+                    self.sheets.grid.scroll.reveal(next_row, next_col);
+                    cx.notify();
                 }
                 w.prevent_default();
                 cx.stop_propagation();
@@ -1994,10 +2217,9 @@ impl OfficeView {
     }
 
     fn focus_cell_editor(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.can_edit_selected_cell() {
+        if self.can_edit_cell_formula() {
             self.sheet_comment = None;
             self.sheets.grid.clear_border_draw_mode();
-            self.sheets.grid.set_selection_end(None);
             self.draft.surface.set(crate::EditSurface::Grid);
             self.input.update(cx, |input, cx| {
                 input.focus(w, cx);
@@ -2016,10 +2238,9 @@ impl OfficeView {
     }
 
     fn start_typed_cell_edit(&mut self, initial: &str, w: &mut Window, cx: &mut Context<Self>) {
-        if self.can_edit_selected_cell() {
+        if self.can_edit_cell_formula() {
             self.sheet_comment = None;
             self.sheets.grid.clear_border_draw_mode();
-            self.sheets.grid.set_selection_end(None);
             self.draft.surface.set(crate::EditSurface::Grid);
             let looks_numeric = initial
                 .chars()
@@ -2068,6 +2289,7 @@ impl OfficeView {
         if !self.allow_navigation(cx) {
             return false;
         }
+        self.sheets.grid.clear_drawing_selection();
         if extend
             && let (Some(Target::Cell(..)), Target::Cell(_, row, column)) = (self.selection, target)
         {
@@ -2080,7 +2302,7 @@ impl OfficeView {
         true
     }
 
-    fn show_cell_comment(&mut self, target: Target, w: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn show_cell_comment(&mut self, target: Target, w: &mut Window, cx: &mut Context<Self>) -> bool {
         let Target::Cell(sheet, row, column) = target else {
             return false;
         };
@@ -2250,7 +2472,6 @@ struct PaintOverlay {
     comments: Vec<Bounds<Pixels>>,
     comment_color: Rgba,
     selection_rect: Option<Bounds<Pixels>>,
-    selection_is_range: bool,
     fill_preview_rect: Option<Bounds<Pixels>>,
 }
 
@@ -2273,8 +2494,9 @@ impl GridFrame {
         let accent = selection_accent(colors);
         let header_selection = sheet_selection_colors(colors);
         let sheet_fg = rgb(SHEET_FOREGROUND);
-        let heading = px(COLUMN_HEADER_HEIGHT);
+        let heading = if self.headings { px(COLUMN_HEADER_HEIGHT) } else { px(0.) };
         let scroll = &self.grid.scroll;
+        scroll.headings.set(self.headings);
         scroll.frame_width.set(bounds.size.width);
         let scale = f64::from(self.zoom) / 100.;
         scroll.scale.set(scale);
@@ -2284,7 +2506,7 @@ impl GridFrame {
             let view_end = scroll.y.get() + f64::from(f32::from(approx_span_h)) / scale;
             rows.index_at(view_end)
         };
-        let gutter = px(row_header_width(max_vis_row));
+        let gutter = if self.headings { px(row_header_width(max_vis_row)) } else { px(0.) };
         let span = size((bounds.size.width - gutter).max(px(0.)), approx_span_h);
         scroll
             .bounds
@@ -2296,21 +2518,54 @@ impl GridFrame {
             scroll.reveal(row, column);
         }
 
-        let scroll_x = scroll.x.get();
-        let scroll_y = scroll.y.get();
         let col_axis = scroll.col_axis.borrow().clone();
         let row_axis = scroll.row_axis.borrow().clone();
+        let columns = scroll.pane(GridAxis::Column, &col_axis);
+        let rows = scroll.pane(GridAxis::Row, &row_axis);
+        let (fixed_rows, fixed_cols) = scroll.frozen.get();
+        let panes_frozen = fixed_rows > 0 || fixed_cols > 0;
+        let rect_of = |r1: u32, c1: u32, r2: u32, c2: u32| -> Bounds<Pixels> {
+            let (x1, x2) = columns.range(c1, c2 + 1);
+            let (y1, y2) = rows.range(r1, r2 + 1);
+            Bounds::from_corners(point(x1, y1), point(x2, y2))
+        };
+        let viewport = Bounds::new(Point::default(), span);
+        let formula_arrows = (!self.formula_arrows.is_empty()).then(|| {
+            let lines: Vec<_> = self.formula_arrows.iter().filter_map(|&(from, to)| {
+                let start = rect_of(from.0, from.1, from.0, from.1);
+                let end = rect_of(to.0, to.1, to.0, to.1);
+                if start.is_empty() || end.is_empty() { return None; }
+                Some((start.center(), end.center()))
+            }).collect();
+            div().absolute().inset_0().debug_selector(|| "sheet-formula-arrows".into()).child(canvas(|_, _, _| (), move |bounds, _, w, _| {
+                for (start, end) in &lines {
+                    paint_formula_arrow(*start + bounds.origin, *end + bounds.origin, accent, w);
+                }
+            }).absolute().inset_0())
+        });
+        let shift = (!panes_frozen)
+            .then(|| scroll.shift_frame(self.sheet, self.revision, viewport, &rect_of, window, cx))
+            .flatten();
+        let movement = (!panes_frozen)
+            .then(|| scroll.move_frame(self.sheet, self.revision, viewport, &rect_of, window, cx))
+            .flatten();
+        let shift_offset = shift.map_or(Point::default(), |shift| shift.offset);
+        let padding = movement.as_ref().map_or(point(shift_offset.x.abs(), shift_offset.y.abs()), MoveFrame::padding);
+        // Restore the outline as the cells settle so it doesn't cut through moving text.
+        let selection_ink = accent.opacity(movement.as_ref().map_or_else(
+            || shift.map_or(1., |shift| shift.selection_opacity), |motion| motion.selection_opacity,
+        ));
         // A border on a cell just outside the viewport can reach into the viewport.
-        let border_cols = col_axis.visible(scroll_x, scale, span.width, px(2.));
-        let border_rows = row_axis.visible(scroll_y, scale, span.height, px(2.));
+        let border_cols = columns.visible(px(2.) + padding.x);
+        let border_rows = rows.visible(px(2.) + padding.y);
         let columns_in_view = slots_in_view(&border_cols, span.width);
         let rows_in_view = slots_in_view(&border_rows, span.height);
         let visible_cols = &border_cols[columns_in_view.clone()];
         let visible_rows = &border_rows[rows_in_view.clone()];
         let layout = self.book.sheet_layout(self.sheet);
 
-        let active_range = self.range.or_else(|| {
-            let Target::Cell(_, r, c) = self.selection? else {
+        let focused_range = self.selection.and_then(|target| {
+            let Target::Cell(_, r, c) = target else {
                 return None;
             };
             if let Some(m) = layout.and_then(|l| l.merge_at(r, c)) {
@@ -2322,11 +2577,12 @@ impl GridFrame {
                 Some(CellRange::new((r, c), (r, c)))
             }
         });
+        let active_range = self.range.or(focused_range);
 
         let selection_flush_top = active_range
-            .is_some_and(|r| ((row_axis.offset_of(r.first.0) - scroll_y) * scale).abs() < 0.5);
+            .is_some_and(|r| rows.range(r.first.0, r.last.0 + 1).0.abs() < px(0.5));
         let selection_flush_left = active_range
-            .is_some_and(|r| ((col_axis.offset_of(r.first.1) - scroll_x) * scale).abs() < 0.5);
+            .is_some_and(|r| columns.range(r.first.1, r.last.1 + 1).0.abs() < px(0.5));
 
         let col_header = self.render_column_headers(
             visible_cols,
@@ -2352,27 +2608,23 @@ impl GridFrame {
         let first_vis_row = visible_rows.first().map_or(0, |s| s.index);
         let last_vis_row = visible_rows.last().map_or(0, |s| s.index);
         let first_vis_col = visible_cols.first().map_or(0, |s| s.index);
+        let first_body_col = visible_cols.iter().find(|slot| slot.index >= fixed_cols)
+            .map_or(first_vis_col, |slot| slot.index);
         let last_vis_col = visible_cols.last().map_or(0, |s| s.index);
-
-        let rect_of = |r1: u32, c1: u32, r2: u32, c2: u32| -> Bounds<Pixels> {
-            let x1 = (col_axis.offset_of(c1) - scroll_x) * scale;
-            let x2 = (col_axis.offset_of(c2 + 1) - scroll_x) * scale;
-            let y1 = (row_axis.offset_of(r1) - scroll_y) * scale;
-            let y2 = (row_axis.offset_of(r2 + 1) - scroll_y) * scale;
-            Bounds::new(
-                point(px(x1 as f32), px(y1 as f32)),
-                size(px((x2 - x1).max(0.0) as f32), px((y2 - y1).max(0.0) as f32)),
-            )
-        };
 
         // Collect merges intersecting the visible viewport.
         let mut visible_merges: Vec<CellMerge> = Vec::new();
         if let Some(layout) = layout {
             for &m in &layout.merges {
-                if m.last_row >= first_vis_row
+                if (m.last_row >= first_vis_row
                     && m.first_row <= last_vis_row
                     && m.last_col >= first_vis_col
                     && m.first_col <= last_vis_col
+                    && !rect_of(m.first_row, m.first_col, m.last_row, m.last_col).intersect(&viewport).is_empty())
+                    || shift.is_some_and(|shift| shift.shows(
+                        (m.first_row, m.first_col),
+                        rect_of(m.first_row, m.first_col, m.last_row, m.last_col),
+                    ))
                 {
                     visible_merges.push(m);
                 }
@@ -2404,11 +2656,14 @@ impl GridFrame {
 
         let comment_card = self.comment.as_ref().and_then(|card| {
             let Target::Cell(sheet, row, column) = card.target() else { return None; };
-            let comment = self.book.cell_comment_thread(sheet, row, column)?;
+            let comment = self.book.cell_comment_thread(sheet, row, column);
             let cell = layout.and_then(|layout| layout.merge_at(row, column)).map_or_else(
                 || rect_of(row, column, row, column),
                 |m| rect_of(m.first_row, m.first_col, m.last_row, m.last_col),
             );
+            if panes_frozen && cell.intersect(&viewport).is_empty() {
+                return None;
+            }
             let offset = point(gutter, heading);
             card.render(
                 comment, Bounds::new(cell.origin + offset, cell.size),
@@ -2418,8 +2673,9 @@ impl GridFrame {
             )
         });
 
-        let raw_selection_rect =
-            active_range.map(|r| rect_of(r.first.0, r.first.1, r.last.0, r.last.1));
+        let range_rect = |r: CellRange| rect_of(r.first.0, r.first.1, r.last.0, r.last.1);
+        let focused_rect = focused_range.map(range_rect);
+        let raw_selection_rect = self.range.map(range_rect).or(focused_rect);
         let reference_rects = self
             .references
             .iter()
@@ -2469,8 +2725,10 @@ impl GridFrame {
             gridlines: self.gridlines,
             grid_color,
             default_border_color: rgb(0x000000),
-            col_lines: visible_cols.iter().map(|s| s.pos + s.size).collect(),
-            row_lines: visible_rows.iter().map(|s| s.pos + s.size).collect(),
+            col_lines: (if padding.x > px(0.) { border_cols.as_slice() } else { visible_cols })
+                .iter().map(|s| s.pos + s.size).collect(),
+            row_lines: (if padding.y > px(0.) { border_rows.as_slice() } else { visible_rows })
+                .iter().map(|s| s.pos + s.size).collect(),
             merges: visible_merges
                 .iter()
                 .map(|m| rect_of(m.first_row, m.first_col, m.last_row, m.last_col))
@@ -2480,31 +2738,63 @@ impl GridFrame {
             comments: Vec::new(),
             comment_color: colors.comment_ink(sheet_bg),
             selection_rect: raw_selection_rect.and_then(clamp_to_viewport),
-            selection_is_range: self.range.is_some(),
             fill_preview_rect: table_preview,
         };
 
         let mut hit_cells: Vec<AnyElement> = Vec::new();
         let mut pointer_exclusions = Vec::new();
         let mut text_elements: Vec<AnyElement> = Vec::new();
+        let mut clipped_text: [Vec<AnyElement>; 4] = std::array::from_fn(|_| Vec::new());
+        let pane_clip = |row_fixed: bool, col_fixed: bool| {
+            let (top, bottom) = rows.clip(row_fixed);
+            let (left, right) = columns.clip(col_fixed);
+            Bounds::from_corners(point(left, top), point(right, bottom))
+        };
         let mut spill_bounds = Vec::new();
+        let mut moving_text = Vec::new();
+        let mut moving_spill = Vec::new();
+        let mut transfer_text = movement.as_ref().map_or_else(Vec::new, |motion| {
+            (0..motion.bands.len()).map(|_| MoveText::default()).collect()
+        });
         let mut workbook_borders = WorkbookBorders::default();
         let mut add_cell_text = |row, column, merge| {
+            let moving = shift.is_some_and(|shift| shift.moves((row, column)));
+            let transfer = movement.as_ref().and_then(|motion| motion.band_for((row, column)).map(|band| {
+                (band, motion.bands[band].offset.x.abs())
+            }));
             if let Some(text) = self.build_cell_text(
                 row,
                 column,
                 merge,
                 &col_axis,
                 &row_axis,
-                scroll_x,
-                scroll_y,
+                columns.offset_for(column),
+                rows.offset_for(row),
                 scale,
                 span.width,
+                transfer.map_or_else(|| if moving { shift_offset.x.abs() } else { px(0.) }, |(_, pad)| pad),
                 layout,
                 window,
             ) {
-                text_elements.push(text.element);
-                spill_bounds.extend(text.spill_bounds);
+                if let Some((band, _)) = transfer {
+                    transfer_text[band].cells.push(text.element);
+                    transfer_text[band].spill.extend(text.spill_bounds);
+                } else if moving {
+                    moving_text.push(text.element);
+                    moving_spill.extend(text.spill_bounds);
+                } else if panes_frozen {
+                    let row_fixed = row < fixed_rows;
+                    let col_fixed = column < fixed_cols;
+                    let clip = pane_clip(row_fixed, col_fixed);
+                    let pane = usize::from(row_fixed) * 2 + usize::from(col_fixed);
+                    clipped_text[pane].push(text.element);
+                    spill_bounds.extend(text.spill_bounds
+                        .map(|bounds| bounds.intersect(&clip))
+                        .filter(|bounds| !bounds.is_empty()));
+                } else {
+                    text_elements.push(text.element);
+                    spill_bounds.extend(text.spill_bounds);
+                }
             }
         };
 
@@ -2514,8 +2804,14 @@ impl GridFrame {
             let row_in_view = rows_in_view.contains(&row_slot_index);
             if row_in_view {
                 // Check up to 8 columns to the left for text overflowing rightward.
-                let left_probe_start = first_vis_col.saturating_sub(8);
-                for probe_col in left_probe_start..first_vis_col {
+                let left_probe_start = first_body_col.saturating_sub(8).max(fixed_cols);
+                if left_probe_start > 0
+                    && let Some(anchor) = self.center_across_anchor(r, first_body_col, layout)
+                    && anchor < left_probe_start && anchor >= fixed_cols
+                {
+                    add_cell_text(r, anchor, None);
+                }
+                for probe_col in left_probe_start..first_body_col {
                     if layout.and_then(|l| l.merge_at(r, probe_col)).is_none() {
                         add_cell_text(r, probe_col, None);
                     }
@@ -2546,7 +2842,7 @@ impl GridFrame {
                 }
 
                 // A merge has one text element and one hit target, built below.
-                if merge.is_some() || !row_in_view || !columns_in_view.contains(&col_slot_index) {
+                if merge.is_some() {
                     continue;
                 }
 
@@ -2554,18 +2850,27 @@ impl GridFrame {
                     point(c_slot.pos, r_slot.pos),
                     size(c_slot.size, r_slot.size),
                 );
+                let in_view = row_in_view && columns_in_view.contains(&col_slot_index);
+                if !in_view && !shift.is_some_and(|shift| shift.shows((r, col_idx), cell_bounds))
+                    && !movement.as_ref().is_some_and(|motion| motion.shows((r, col_idx), cell_bounds)) {
+                    continue;
+                }
                 if let Some(fill) = style.and_then(|s| s.fill) {
                     overlay.fills.push((cell_bounds, rgb(fill)));
                 }
                 if self.book.cell_comment(self.sheet, r, col_idx).is_some() {
                     overlay.comments.push(cell_bounds);
-                    pointer_exclusions.push(comment_marker_bounds(cell_bounds));
+                    if in_view {
+                        pointer_exclusions.push(comment_marker_bounds(cell_bounds));
+                    }
                 }
-                if self.cell_link_enabled(r, col_idx) && self.held_link != Some(Target::Cell(self.sheet, r, col_idx)) {
-                    pointer_exclusions.push(cell_bounds);
+                if in_view {
+                    if self.cell_link_enabled(r, col_idx) && self.held_link != Some(Target::Cell(self.sheet, r, col_idx)) {
+                        pointer_exclusions.push(cell_bounds);
+                    }
+                    hit_cells.push(self.hit_cell(r, col_idx, cell_bounds));
                 }
 
-                hit_cells.push(self.hit_cell(r, col_idx, cell_bounds));
                 add_cell_text(r, col_idx, None);
             }
         }
@@ -2590,7 +2895,9 @@ impl GridFrame {
             if self.cell_link_enabled(m.first_row, m.first_col) && self.held_link != Some(Target::Cell(self.sheet, m.first_row, m.first_col)) {
                 pointer_exclusions.push(m_bounds);
             }
-            hit_cells.push(self.hit_cell(m.first_row, m.first_col, m_bounds));
+            if !m_bounds.intersect(&viewport).is_empty() {
+                hit_cells.push(self.hit_cell(m.first_row, m.first_col, m_bounds));
+            }
             add_cell_text(m.first_row, m.first_col, Some(m));
         }
 
@@ -2600,19 +2907,26 @@ impl GridFrame {
             let Target::Cell(_, row, column) = self.selection? else {
                 return None;
             };
-            let cell_bounds = match layout.and_then(|l| l.merge_at(row, column)) {
-                Some(m) => rect_of(m.first_row, m.first_col, m.last_row, m.last_col),
-                None => rect_of(row, column, row, column),
+            let cell_bounds = focused_rect?;
+            let clip = pane_clip(row < fixed_rows, column < fixed_cols);
+            let edit_span = if panes_frozen {
+                size(clip.right(), clip.bottom())
+            } else {
+                span
             };
             let (edit_bounds, field) =
-                self.inline_editor((row, column), cell_bounds, span, accent, window, cx)?;
+                self.inline_editor((row, column), cell_bounds, edit_span, accent, window, cx)?;
             inline_spills_right = edit_bounds.right() > cell_bounds.right();
             let outline = Bounds::new(
                 cell_bounds.origin,
                 size(cell_bounds.size.width, edit_bounds.size.height),
             );
             overlay.selection_rect = clamp_to_viewport(outline);
-            Some(field)
+            if panes_frozen {
+                Some(frozen::pane_text(clip, vec![field.into_any_element()]).into_any_element())
+            } else {
+                Some(field.into_any_element())
+            }
         });
 
         // Keep the selection corner visible during horizontal overflow. Dragging to fill is
@@ -2678,7 +2992,7 @@ impl GridFrame {
                             cx.stop_propagation();
                         })
                 })
-                .child(div().relative().size(px(5.)).squircle(px(1.), accent))
+                .child(div().relative().size(px(5.)).squircle(px(1.), selection_ink))
         });
         let fill_options = (!scroll.pointer.get().filling() && self.drag_cursor.is_none())
             .then_some(self.fill_options)
@@ -2701,7 +3015,6 @@ impl GridFrame {
                     .block_mouse_except_scroll()
                     .child(options.button(self.editor.clone())))
             });
-        let viewport = Bounds::new(point(px(0.), px(0.)), span);
         let offset = point(gutter, heading);
         let copy_address = copy_preview.and_then(|(range, rect)| {
             copy_drag_address(range, rect, viewport, offset, window)
@@ -2709,7 +3022,7 @@ impl GridFrame {
         let table_handles = self.table_handles(active_range, viewport, offset, &rect_of);
         let modifiers = window.modifiers();
         let selection_edges = active_range
-            .filter(|range| range.can_drag() && self.selection_handles && can_fill
+            .filter(|range| range.can_move_by_drag() && self.selection_handles && can_fill
                 && self.border_draw_mode.is_none() && self.references.is_empty())
             .zip(raw_selection_rect)
             .into_iter()
@@ -2768,19 +3081,8 @@ impl GridFrame {
                 .inset_0(),
             );
 
-        let bg_fills = overlay.fills.clone();
-        let bg_merges = overlay.merges.clone();
-        let bg_col_lines = overlay.col_lines.clone();
-        let bg_row_lines = overlay.row_lines.clone();
-        let bg_gridlines = overlay.gridlines;
-        let bg_grid_color = overlay.grid_color;
-        let border_gridline_gaps: Vec<_> = overlay
-            .borders
-            .iter()
-            .filter_map(|stroke| stroke.gridline_gap())
-            .collect();
         let sel_overlay_rect = overlay.selection_rect;
-        let sel_overlay_range = overlay.selection_is_range;
+        let range_tint_rect = self.range.and(sel_overlay_rect).filter(|_| inline_editor.is_none());
         let sel_overlay_preview = overlay.fill_preview_rect;
         let copy_outline = self.copy_outline.map(|(range, started)| {
             (
@@ -2890,10 +3192,41 @@ impl GridFrame {
             #[cfg(not(target_os = "macos"))]
             desktop_shell::cursor::table_layer(tool, targets)
         });
-        // Selection border paints in the outer seam-straddling layer so top/left edges at row 1 / col A
-        // straddle the header border cleanly without being clipped by the cell viewport.
-        overlay.selection_rect = None;
-        overlay.fill_preview_rect = None;
+        let overlay = Rc::new(overlay);
+        let background = overlay.clone();
+        let worksheet_background = self.book.worksheet_background(self.sheet).map(|picture| {
+            GridBackground {
+                picture: picture.bytes.clone(),
+                format: match picture.format {
+                    skaf_sheets_engine::PictureFormat::Png => ImageFormat::Png,
+                    skaf_sheets_engine::PictureFormat::Jpeg => ImageFormat::Jpeg,
+                },
+                size: (picture.size.0 as f32, picture.size.1 as f32),
+                offset: (scroll.x.get() as f32, scroll.y.get() as f32),
+                span,
+                scale: scale as f32,
+            }
+        });
+        let shift_layer = shift.map(|shift| shift.layer(overlay.clone(), moving_text, moving_spill, sheet_bg));
+        let move_layer = movement.map(|motion| motion.layer(overlay.clone(), transfer_text, sheet_bg));
+        let drawing_position = |(r, column), (x, y), (width, height)| {
+            let origin = point(
+                px(((col_axis.offset_of(column) - columns.offset_for(column)) * scale) as f32 + x * self.zoom / 100.),
+                px(((row_axis.offset_of(r) - rows.offset_for(r)) * scale) as f32 + y * self.zoom / 100.),
+            );
+            let rect = Bounds::new(origin, size(px(width * self.zoom / 100.), px(height * self.zoom / 100.)));
+            let clip = pane_clip(r < fixed_rows, column < fixed_cols);
+            (clip, rect)
+        };
+        let worksheet_drawings = self.worksheet_drawings(&col_axis, &row_axis, drawing_position, sheet_fg.into());
+        let worksheet_sparklines = self.book.worksheet_sparklines(self.sheet).iter().filter_map(|graph| {
+            let (r, c) = graph.cell;
+            let rect = rect_of(r, c, r, c);
+            if rect.is_empty() || rect.intersect(&viewport).is_empty() { return None; }
+            let data = self.book.sparkline_values(graph);
+            let element = super::sheets::sparkline_tools::sparkline_element(graph.cell, graph.kind, graph.color(), data, rect);
+            Some(element)
+        });
 
         div()
             .size_full()
@@ -2903,9 +3236,7 @@ impl GridFrame {
             .text_xs()
             .text_color(colors.muted)
             .children(worksheet_cursors)
-            .child(corner)
-            .child(col_header)
-            .child(row_header)
+            .when(self.headings, |grid| grid.child(corner).child(col_header).child(row_header))
             .child(
                 div()
                     .absolute()
@@ -2916,64 +3247,12 @@ impl GridFrame {
                     .overflow_hidden()
                     .bg(sheet_bg)
                     .text_color(sheet_fg)
+                    .children(worksheet_background)
                     // Layer 1: Gridlines, gaps for merges and text overflow, and cell fills
                     .child(
                         canvas(
                             |_, _, _| (),
-                            move |b, _, window, _| {
-                                if bg_gridlines {
-                                    for &x in &bg_col_lines {
-                                        let gx = b.origin.x + x - px(1.);
-                                        window.paint_quad(gpui::fill(
-                                            Bounds::new(
-                                                point(gx, b.origin.y),
-                                                size(px(1.), b.size.height),
-                                            ),
-                                            bg_grid_color,
-                                        ));
-                                    }
-                                    paint_gridline_gaps(
-                                        b.origin,
-                                        &bg_col_lines,
-                                        &spill_bounds,
-                                        sheet_bg,
-                                        window,
-                                    );
-                                    for &y in &bg_row_lines {
-                                        let gy = b.origin.y + y - px(1.);
-                                        window.paint_quad(gpui::fill(
-                                            Bounds::new(
-                                                point(b.origin.x, gy),
-                                                size(b.size.width, px(1.)),
-                                            ),
-                                            bg_grid_color,
-                                        ));
-                                    }
-                                    for gap in &border_gridline_gaps {
-                                        window.paint_quad(gpui::fill(
-                                            Bounds::new(b.origin + gap.origin, gap.size),
-                                            sheet_bg,
-                                        ));
-                                    }
-                                }
-                                // Paint sheet background over merged interiors to erase internal gridlines.
-                                for &m in &bg_merges {
-                                    let rect = Bounds::new(
-                                        b.origin + m.origin,
-                                        size(
-                                            (m.size.width - px(1.)).max(px(0.)),
-                                            (m.size.height - px(1.)).max(px(0.)),
-                                        ),
-                                    );
-                                    window.paint_quad(gpui::fill(rect, sheet_bg));
-                                }
-                                for &(rect, fill) in &bg_fills {
-                                    window.paint_quad(gpui::fill(
-                                        Bounds::new(b.origin + rect.origin, rect.size),
-                                        fill,
-                                    ));
-                                }
-                            },
+                            move |b, _, window, _| paint_grid_background(b, &background, &spill_bounds, sheet_bg, window),
                         )
                         .absolute()
                         .inset_0(),
@@ -2982,6 +3261,8 @@ impl GridFrame {
                     .children(hit_cells)
                     // Layer 3: Styled text & spillover layer
                     .children(text_elements)
+                    .children(clipped_text.into_iter().enumerate().filter(|(_, text)| !text.is_empty())
+                        .map(|(pane, text)| frozen::pane_text(pane_clip(pane >= 2, pane % 2 == 1), text)))
                     // Layer 4: Crisp workbook borders (including double accounting borders)
                     // and comment markers
                     .child(
@@ -2992,8 +3273,9 @@ impl GridFrame {
                         .absolute()
                         .inset_0(),
                     )
-                    // Layer 5: Inline editor
-                    .children(inline_editor),
+                    .children(shift_layer)
+                    .children(move_layer)
+                    .children(formula_arrows),
             )
             // Selection outline straddles the 1 px gridline / header seams cleanly without clipping.
             .child(
@@ -3012,7 +3294,7 @@ impl GridFrame {
                                 let preview_ink = accent.opacity(DRAG_PREVIEW_OPACITY);
                                 if let Some(rect) = solid_preview {
                                     paint_selection_overlay(
-                                        cell_origin, Some(rect), false, true, None,
+                                        cell_origin, Some(rect), true, None,
                                         preview_ink, window,
                                     );
                                 }
@@ -3020,13 +3302,15 @@ impl GridFrame {
                                     let rect = Bounds::new(cell_origin + rect.origin, rect.size);
                                     paint_insert_marker(rect, axis, preview_ink, window);
                                 }
+                                if let Some(rect) = range_tint_rect {
+                                    paint_range_tint(cell_origin, rect, focused_rect, selection_ink, window);
+                                }
                                 paint_selection_overlay(
                                     cell_origin,
                                     sel_overlay_rect,
-                                    sel_overlay_range,
                                     !inline_spills_right,
                                     sel_overlay_preview,
-                                    accent,
+                                    selection_ink,
                                     window,
                                 );
                                 let animate = !cx.reduce_motion();
@@ -3036,14 +3320,14 @@ impl GridFrame {
                                 };
                                 let mut needs_frame = false;
                                 for &(rect, visible, color, started) in &reference_borders {
+                                    let tint = Bounds::new(cell_origin + visible.origin, visible.size);
+                                    window.paint_quad(gpui::fill(tint, color.opacity(RANGE_TINT_OPACITY)));
                                     if let Some(started) = started {
-                                        let tint = Bounds::new(cell_origin + visible.origin, visible.size);
-                                        window.paint_quad(gpui::fill(tint, color.opacity(RANGE_TINT_OPACITY)));
                                         let outline = Bounds::new(cell_origin + rect.origin, rect.size);
                                         let phase = if animate { phase(started) } else { 0. };
                                         needs_frame |= paint_marching_outline(outline, phase, color, window) && animate;
                                     } else {
-                                        paint_selection_overlay(cell_origin, Some(visible), true, true, None, color, window);
+                                        paint_selection_overlay(cell_origin, Some(visible), true, None, color, window);
                                     }
                                 }
                                 if let Some((rect, started)) = copy_outline {
@@ -3060,11 +3344,27 @@ impl GridFrame {
                         .inset_0(),
                     ),
             )
+            .when(columns.divider() > px(0.) && columns.divider() < span.width, |frame| {
+                frame.child(div().absolute().left(gutter + columns.divider() - px(1.))
+                    .top_0().bottom_0().w(px(1.)).bg(colors.muted))
+            })
+            .when(rows.divider() > px(0.) && rows.divider() < span.height, |frame| {
+                frame.child(div().absolute().top(heading + rows.divider() - px(1.))
+                    .left_0().right_0().h(px(1.)).bg(colors.muted))
+            })
             .children(selection_edges)
             .children(fill_handle)
             .children(copy_address)
             .children(fill_options)
             .children(table_handles)
+            .child(
+                div().absolute().left(gutter).top(heading).w(span.width).h(span.height)
+                    .overflow_hidden()
+                    .text_color(sheet_fg)
+                    .children(worksheet_drawings)
+                    .children(worksheet_sparklines)
+                    .children(inline_editor),
+            )
             .children(reference_handles)
             .children(border_draw_layer)
             .children(paint_cursor)
@@ -3533,8 +3833,9 @@ impl GridFrame {
                 let draw_bar = selected && show_accent_bar;
                 let click_editor = self.editor.clone();
                 let label = column_label(col_idx);
-                div()
+                let header = div()
                     .id(("sheet-col-header", col_idx as usize))
+                    .debug_selector(move || format!("sheet-col-header-{col_idx}"))
                     .role(Role::ColumnHeader)
                     .aria_label(format!("Column {label}"))
                     .aria_selected(selected_column)
@@ -3553,9 +3854,7 @@ impl GridFrame {
                     .border_color(colors.line)
                     .text_size(px(11.))
                     .text_color(if selected { active_fg } else { colors.muted })
-                    .when(selected, |el| {
-                        el.bg(active_bg).font_weight(FontWeight::SEMIBOLD)
-                    })
+                    .when(selected, |el| el.bg(active_bg))
                     .when(!self.busy, |el| {
                         activate_grid_header(el, colors.ring, move |mouse_press, w, cx| {
                             let _ = click_editor.update(cx, |view, cx| {
@@ -3565,7 +3864,12 @@ impl GridFrame {
                             });
                         })
                     })
-                    .child(div().child(label))
+                    .child(
+                        div()
+                            .when(selected, |label| label.font_weight(FontWeight::SEMIBOLD))
+                            .child(label),
+                    );
+                self.with_header_menu(header, GridAxis::Column, col_idx)
             }))
             .children(accent_bar.map(|(left, width)| {
                 div()
@@ -3615,8 +3919,9 @@ impl GridFrame {
                     && active_range.is_some_and(|r| r.first.1 == 0 && r.last.1 + 1 == GRID_COLUMNS);
                 let draw_bar = selected && show_accent_bar;
                 let click_editor = self.editor.clone();
-                div()
+                let header = div()
                     .id(("sheet-row-header", row_idx as usize))
+                    .debug_selector(move || format!("sheet-row-header-{row_idx}"))
                     .role(Role::RowHeader)
                     .aria_label(format!("Row {}", row_idx + 1))
                     .aria_selected(selected_row)
@@ -3636,9 +3941,7 @@ impl GridFrame {
                     .border_color(colors.line)
                     .text_size(px(11.))
                     .text_color(if selected { active_fg } else { colors.muted })
-                    .when(selected, |el| {
-                        el.bg(active_bg).font_weight(FontWeight::SEMIBOLD)
-                    })
+                    .when(selected, |el| el.bg(active_bg))
                     .when(!self.busy, |el| {
                         activate_grid_header(el, colors.ring, move |mouse_press, w, cx| {
                             let _ = click_editor.update(cx, |view, cx| {
@@ -3646,7 +3949,12 @@ impl GridFrame {
                             });
                         })
                     })
-                    .child(div().child((row_idx + 1).to_string()))
+                    .child(
+                        div()
+                            .when(selected, |label| label.font_weight(FontWeight::SEMIBOLD))
+                            .child((row_idx + 1).to_string()),
+                    );
+                self.with_header_menu(header, GridAxis::Row, row_idx)
             }))
             .children(accent_bar.map(|(top, height)| {
                 div()
@@ -3711,6 +4019,20 @@ impl GridFrame {
                 }))
     }
 
+    fn display_cell(&self, row: u32, column: u32) -> Option<FormattedCell> {
+        if self.show_formulas
+            && let Some(formula) = self.book.cell(self.sheet, row, column).ok()?.formula
+        {
+            return Some(FormattedCell {
+                text: format!("={}", formula.trim_start_matches('=')),
+                kind: CellKind::Text,
+                format_color: None,
+                blank_fill_at: None,
+            });
+        }
+        self.book.formatted_cell(self.sheet, row, column).ok().flatten()
+    }
+
     fn hit_cell(
         &self,
         row: u32,
@@ -3721,11 +4043,7 @@ impl GridFrame {
         let active = self.selection == Some(target);
         let range = self.range.filter(|range| range.contains((row, column)));
         let address = format!("{}{}", column_label(column), row + 1);
-        let cell = self
-            .book
-            .formatted_cell(self.sheet, row, column)
-            .ok()
-            .flatten();
+        let cell = self.display_cell(row, column);
         let label = match cell {
             Some(c) if !c.text.is_empty() => format!("{address}, {}", short_text(&c.text, 120)),
             _ => address.clone(),
@@ -3805,7 +4123,6 @@ impl GridFrame {
 
         let hover_editor = self.editor.clone();
         let marker_editor = self.editor.clone();
-        let menu_editor = self.editor.clone();
         cell.on_hover(move |hovered, w, cx| {
             let _ = hover_editor.update(cx, |view, cx| {
                 view.hover_sheet_comment_cell(target, *hovered, w, cx);
@@ -3830,15 +4147,49 @@ impl GridFrame {
                         marker_editor.update(cx, |view, cx| view.show_cell_comment(target, w, cx));
                 }),
         )
-        .context_menu(move |menu, _, _| {
-            let editor = menu_editor.clone();
-            menu.accessibility_label("Cell actions").item(
-                PopupMenuItem::new("Show Comment").on_click(move |_, w, cx| {
-                    let _ = editor.update(cx, |view, cx| view.show_cell_comment(target, w, cx));
-                }),
-            )
-        })
         .into_any_element()
+    }
+
+    fn is_center_across_cell(&self, row: u32, column: u32, layout: Option<&SheetLayout>) -> bool {
+        layout
+            .and_then(|layout| layout.merge_at(row, column))
+            .is_none()
+            && self
+                .book
+                .resolved_cell_style(self.sheet, row, column)
+                .is_some_and(|style| {
+                    style.alignment.horizontal == HorizontalAlign::CenterContinuous
+                })
+    }
+
+    fn is_empty_center_across_cell(&self, row: u32, column: u32, layout: Option<&SheetLayout>) -> bool {
+        self.is_center_across_cell(row, column, layout)
+            && self
+                .book
+                .cell(self.sheet, row, column)
+                .is_ok_and(|cell| cell.value.is_none() && cell.formula.is_none())
+    }
+
+    // The label can still be visible when its cell is left of the normal overflow probe.
+    fn center_across_anchor(
+        &self,
+        row: u32,
+        column: u32,
+        layout: Option<&SheetLayout>,
+    ) -> Option<u32> {
+        if !self.is_empty_center_across_cell(row, column, layout) {
+            return None;
+        }
+        let anchor = self
+            .book
+            .occupied_cell_positions(self.sheet, row, row)
+            .map(|(_, col)| col)
+            .filter(|&col| col < column)
+            .max()?;
+        (anchor..column)
+            .rev()
+            .all(|col| self.is_center_across_cell(row, col, layout))
+            .then_some(anchor)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3853,6 +4204,7 @@ impl GridFrame {
         scroll_y: f64,
         scale: f64,
         viewport_width: Pixels,
+        motion_padding: Pixels,
         layout: Option<&SheetLayout>,
         window: &Window,
     ) -> Option<CellText> {
@@ -3860,7 +4212,7 @@ impl GridFrame {
         {
             return None;
         }
-        let formatted = self.book.formatted_cell(self.sheet, row, column).ok()??;
+        let formatted = self.display_cell(row, column)?;
         if formatted.text.is_empty() {
             return None;
         }
@@ -3878,30 +4230,16 @@ impl GridFrame {
         // Resolve horizontal alignment (General aligns numbers right, booleans center, text left).
         let align = cell_horizontal_alignment(&style, formatted.kind);
 
-        // Support Excel's Center Across Selection (`centerContinuous`).
-        let mut center_continuous_span = false;
         if merge.is_none() && align == HorizontalAlign::CenterContinuous {
             let mut next = column + 1;
-            while next < GRID_COLUMNS && next - column < 32 {
-                let empty = self
-                    .book
-                    .grid_cell(self.sheet, row, next)
-                    .ok()
-                    .flatten()
-                    .is_none();
-                let continues = self
-                    .book
-                    .resolved_cell_style(self.sheet, row, next)
-                    .is_some_and(|s| s.alignment.horizontal == HorizontalAlign::CenterContinuous);
-                if empty && continues {
-                    end_col = next;
-                    center_continuous_span = true;
-                    next += 1;
-                } else {
-                    break;
-                }
+            while next < GRID_COLUMNS
+                && self.is_empty_center_across_cell(row, next, layout)
+            {
+                end_col = next;
+                next += 1;
             }
         }
+        let center_continuous_span = merge.is_none() && end_col > start_col;
 
         // Compute spillover range for non-wrapped text into empty adjacent cells.
         let cell_left = (col_axis.offset_of(start_col) - scroll_x) * scale;
@@ -3980,7 +4318,9 @@ impl GridFrame {
         }
 
         // Skip text completely outside the horizontal viewport.
-        if box_right <= 0.0 || box_left >= f64::from(f32::from(viewport_width)) {
+        if box_right <= -f64::from(f32::from(motion_padding))
+            || box_left >= f64::from(f32::from(viewport_width + motion_padding))
+        {
             return None;
         }
 
@@ -4004,6 +4344,10 @@ impl GridFrame {
             .w(bounds.size.width)
             .h(bounds.size.height)
             .overflow_hidden();
+        #[cfg(test)]
+        if center_continuous_span {
+            container = container.debug_selector(move || format!("sheet-centered-text-{row}-{column}"));
+        }
 
         if style.alignment.orientation != TextOrientation::default() {
             return Some(CellText {
@@ -4290,6 +4634,68 @@ fn merged_cell_borders(
     }
 }
 
+fn paint_gridlines(
+    bounds: Bounds<Pixels>,
+    overlay: &PaintOverlay,
+    spill_bounds: &[Bounds<Pixels>],
+    sheet_bg: Rgba,
+    window: &mut Window,
+) {
+    if !overlay.gridlines {
+        return;
+    }
+    for &x in &overlay.col_lines {
+        let line = Bounds::new(
+            point(bounds.origin.x + x - px(1.), bounds.origin.y),
+            size(px(1.), bounds.size.height),
+        );
+        window.paint_quad(fill(line, overlay.grid_color));
+    }
+    paint_gridline_gaps(bounds.origin, &overlay.col_lines, spill_bounds, sheet_bg, window);
+    for &y in &overlay.row_lines {
+        let line = Bounds::new(
+            point(bounds.origin.x, bounds.origin.y + y - px(1.)),
+            size(bounds.size.width, px(1.)),
+        );
+        window.paint_quad(fill(line, overlay.grid_color));
+    }
+}
+
+fn paint_grid_background(
+    bounds: Bounds<Pixels>,
+    overlay: &PaintOverlay,
+    spill_bounds: &[Bounds<Pixels>],
+    sheet_bg: Rgba,
+    window: &mut Window,
+) {
+    paint_gridlines(bounds, overlay, spill_bounds, sheet_bg, window);
+    paint_grid_formatting(bounds.origin, overlay, sheet_bg, window);
+}
+
+fn paint_grid_formatting(
+    origin: Point<Pixels>,
+    overlay: &PaintOverlay,
+    sheet_bg: Rgba,
+    window: &mut Window,
+) {
+    if overlay.gridlines {
+        for gap in overlay.borders.iter().filter_map(|stroke| stroke.gridline_gap()) {
+            window.paint_quad(fill(gap + origin, sheet_bg));
+        }
+    }
+    // Erase gridlines inside merged cells before painting workbook fills.
+    for &merge in &overlay.merges {
+        let rect = Bounds::new(
+            origin + merge.origin,
+            size((merge.size.width - px(1.)).max(px(0.)), (merge.size.height - px(1.)).max(px(0.))),
+        );
+        window.paint_quad(fill(rect, sheet_bg));
+    }
+    for &(rect, color) in &overlay.fills {
+        window.paint_quad(fill(rect + origin, color));
+    }
+}
+
 fn paint_overlay(origin_bounds: Bounds<Pixels>, overlay: &PaintOverlay, window: &mut Window) {
     let ox = origin_bounds.origin.x;
     let oy = origin_bounds.origin.y;
@@ -4315,13 +4721,46 @@ fn paint_overlay(origin_bounds: Bounds<Pixels>, overlay: &PaintOverlay, window: 
     }
 }
 
-/// Paint the Excel selection border centered on the 1 px gridline / header seams
+fn paint_range_tint(
+    origin: Point<Pixels>,
+    range: Bounds<Pixels>,
+    focused: Option<Bounds<Pixels>>,
+    accent: Rgba,
+    window: &mut Window,
+) {
+    let tint = accent.opacity(RANGE_TINT_OPACITY);
+    let mut paint = |rect: Bounds<Pixels>| {
+        if rect.size.width > px(0.) && rect.size.height > px(0.) {
+            window.paint_quad(gpui::fill(
+                Bounds::new(origin + rect.origin, rect.size),
+                tint,
+            ));
+        }
+    };
+    // Leave the focused cell's existing fill visible, including any workbook formatting.
+    let Some(focused) = focused
+        .map(|cell| range.intersect(&cell))
+        .filter(|cell| cell.size.width > px(0.) && cell.size.height > px(0.))
+    else {
+        paint(range);
+        return;
+    };
+    for (start, end) in [
+        (range.origin, point(range.right(), focused.top())),
+        (point(range.left(), focused.bottom()), range.bottom_right()),
+        (point(range.left(), focused.top()), focused.bottom_left()),
+        (focused.top_right(), point(range.right(), focused.bottom())),
+    ] {
+        paint(Bounds::from_corners(start, end));
+    }
+}
+
+/// Paint the selection border centered on the 1 px gridline / header seams
 /// (`[x1 - 1.5 .. x2 + 0.5, y1 - 1.5 .. y2 + 0.5]`) so surrounding gridlines
 /// align dead center with all four sides of the focus box.
 fn paint_selection_overlay(
     cell_origin: Point<Pixels>,
     selection_rect: Option<Bounds<Pixels>>,
-    selection_is_range: bool,
     paint_right_edge: bool,
     fill_preview_rect: Option<Bounds<Pixels>>,
     accent: Rgba,
@@ -4330,10 +4769,6 @@ fn paint_selection_overlay(
     let ox = cell_origin.x;
     let oy = cell_origin.y;
     if let Some(sel) = selection_rect {
-        let tint_rect = Bounds::new(point(ox + sel.origin.x, oy + sel.origin.y), sel.size);
-        if selection_is_range {
-            window.paint_quad(gpui::fill(tint_rect, accent.opacity(RANGE_TINT_OPACITY)));
-        }
         // Gridlines occupy [edge - 1 .. edge] (2 Retina px wide); center a 2 px (4 Retina px)
         // border symmetrically at [edge - 1.5 .. edge + 0.5] on all four sides.
         let left = ox + sel.left() - px(1.5);
@@ -4708,5 +5143,115 @@ mod tests {
                 ..CellBorders::default()
             }
         );
+    }
+}
+
+fn paint_formula_arrow(start: Point<Pixels>, end: Point<Pixels>, color: Rgba, w: &mut Window) {
+    let delta = end - start;
+    let (x, y) = (f32::from(delta.x), f32::from(delta.y));
+    let length = x.hypot(y);
+    if length < 2. { return; }
+    let direction = point(px(x / length), px(y / length));
+    let head = length.min(10.);
+    let base = end - direction * head;
+    let corner = point(-direction.y, direction.x) * (head * 0.44);
+    let mut line = PathBuilder::stroke(px(1.6));
+    line.move_to(start);
+    line.line_to(base);
+    if let Ok(path) = line.build() { w.paint_path(path, color); }
+    let mut tip = PathBuilder::fill();
+    tip.move_to(end);
+    tip.line_to(base + corner);
+    tip.line_to(base - corner);
+    tip.close();
+    if let Ok(path) = tip.build() { w.paint_path(path, color); }
+}
+
+#[derive(IntoElement)]
+struct GridPicture {
+    index: usize,
+    format: ImageFormat,
+    bytes: Arc<Vec<u8>>,
+    rect: Bounds<Pixels>,
+    angle: f32,
+    linked: Option<linked_picture::Source>,
+}
+
+impl RenderOnce for GridPicture {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (format, bytes) = self.linked
+            .and_then(|source| linked_picture::preview(source, self.index, &self.bytes, window, cx))
+            .map_or((self.format, self.bytes), |bytes| (ImageFormat::Png, bytes));
+        if self.angle != 0. {
+            use base64::{Engine as _, engine::general_purpose::STANDARD};
+            use std::fmt::Write as _;
+            use super::sheets::drawing_artwork::RotatedArtwork;
+            let mime = match format {
+                ImageFormat::Png => "image/png",
+                _ => "image/jpeg",
+            };
+            return div().absolute().left(self.rect.left()).top(self.rect.top())
+                .w(self.rect.size.width).h(self.rect.size.height)
+                .debug_selector(move || format!("sheet-picture-{}", self.index))
+                .child(RotatedArtwork {
+                id: ("sheet-picture-rotation", self.index),
+                rect: Bounds::new(Point::default(), self.rect.size),
+                angle: self.angle,
+                content_key: Arc::as_ptr(&bytes) as usize as u64,
+                content: Box::new(move |svg, width, height| {
+                    let _ = write!(svg, r#"<image width="{width}" height="{height}" preserveAspectRatio="none" xlink:href="data:{mime};base64,{}"/>"#, STANDARD.encode(bytes.as_slice()));
+                }),
+            }).into_any_element();
+        }
+        let key = Arc::as_ptr(&bytes) as usize as u64;
+        let state = window.with_element_namespace(("sheet-picture", self.index), |window| {
+            window.use_keyed_state(key, cx, |_, cx| {
+                let image = Arc::new(Image::from_bytes(format, bytes.as_ref().clone()));
+                image.claim_asset(cx);
+                cx.on_release(|(_, image): &mut (Arc<Vec<u8>>, Arc<Image>), cx| image.clone().release_asset(cx)).detach();
+                (bytes, image)
+            })
+        });
+        img(state.read(cx).1.clone())
+            .debug_selector(move || format!("sheet-picture-{}", self.index))
+            .absolute().left(self.rect.left()).top(self.rect.top())
+            .w(self.rect.size.width).h(self.rect.size.height).object_fit(ObjectFit::Fill).into_any_element()
+    }
+}
+
+#[derive(IntoElement)]
+struct GridBackground {
+    picture: Arc<Vec<u8>>,
+    format: ImageFormat,
+    size: (f32, f32),
+    offset: (f32, f32),
+    span: Size<Pixels>,
+    scale: f32,
+}
+
+impl RenderOnce for GridBackground {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = Arc::as_ptr(&self.picture) as usize as u64;
+        let image = window.with_element_namespace("sheet-background", |window| {
+            window.use_keyed_state(key, cx, |_, cx| {
+                let image = Arc::new(Image::from_bytes(self.format, self.picture.as_ref().clone()));
+                image.claim_asset(cx);
+                cx.on_release(|(_, image): &mut (Arc<Vec<u8>>, Arc<Image>), cx| image.clone().release_asset(cx)).detach();
+                (self.picture, image)
+            })
+        });
+        let image = image.read(cx).1.clone();
+        let scale = self.scale.max(36. / self.size.0.min(self.size.1));
+        let (width, height) = (self.size.0 * scale, self.size.1 * scale);
+        let (x, y) = (-(self.offset.0 * self.scale).rem_euclid(width), -(self.offset.1 * self.scale).rem_euclid(height));
+        let columns = (((f32::from(self.span.width) - x) / width).ceil() as usize).min(96);
+        let rows = (((f32::from(self.span.height) - y) / height).ceil() as usize).min(64);
+        div().absolute().inset_0().overflow_hidden().debug_selector(|| "sheet-background-image".into())
+            .children((0..rows).flat_map(|row| {
+                let image = image.clone();
+                (0..columns).map(move |column| img(image.clone()).absolute()
+                    .left(px(x + width * column as f32)).top(px(y + height * row as f32))
+                    .w(px(width)).h(px(height)).object_fit(ObjectFit::Fill))
+            }))
     }
 }

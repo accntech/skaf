@@ -384,7 +384,7 @@ impl OfficeView {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.commit_grouped_sheet_format(w, cx, move |book, sheet| {
+        self.commit_grouped_sheet_format(w, cx, None, move |book, sheet| {
             let update = |cell, style: &mut skaf_sheets_engine::CellStyle| {
                 placement.update(range, cell, &mut style.borders);
             };
