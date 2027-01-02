@@ -1,0 +1,154 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 97f51c2..dce1b09 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,13 +1,13 @@
+ [package]
+ name = "gridcraft-functions"
+-version.workspace = true
+-edition.workspace = true
+-license.workspace = true
++version = "0.20.0"
++edition = "2024"
++license = "MIT OR Apache-2.0"
++rust-version = "1.95"
++repository = "https://github.com/storytold/gridcraft"
+ description = "GridCraft worksheet function library: math, statistics, text, dates, lookup, financial, engineering"
+ 
+-[lints]
+-workspace = true
+-
+ [dependencies]
+-gridcraft-core = { workspace = true }
+-regex = { workspace = true }
++gridcraft-core = { git = "https://github.com/storytold/gridcraft", rev = "fc9fd456b70041e7beced6d295085b83349c3ea3" }
++regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
++xpath = "=0.2.3"
+diff --git a/src/info.rs b/src/info.rs
+index 82eda58..a14122c 100644
+--- a/src/info.rs
++++ b/src/info.rs
+@@ -427,7 +427,7 @@ pub(crate) fn specs() -> Vec<FnSpec> {
+         ),
+         f!("ENCODEURL", 1, 1, Web, S, "ENCODEURL(text)", "Percent-encodes text for use in a URL.", encodeurl),
+         f!("WEBSERVICE", 1, 1, Web, S, "WEBSERVICE(url)", "Fetches data from a web service (not available; returns #VALUE!).", value_err),
+-        f!("FILTERXML", 2, 2, Web, S, "FILTERXML(xml, xpath)", "Extracts data from XML with an XPath (not available; returns #VALUE!).", value_err),
++        f!("FILTERXML", 2, 2, Web, S, "FILTERXML(xml, xpath)", "Extracts data from XML with an XPath.", crate::web_xml::filter_xml),
+         f!(
+             "CUBEKPIMEMBER",
+             3,
+diff --git a/src/lib.rs b/src/lib.rs
+index dfca164..b448239 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -77,6 +77,7 @@ pub(crate) mod special;
+ pub(crate) mod stat;
+ pub(crate) mod text;
+ pub(crate) mod util;
++mod web_xml;
+ 
+ pub use ets::Timeline;
+ pub use stat::{aggregate_values, aggregate_values_k};
+diff --git a/src/lift.rs b/src/lift.rs
+index 81d9e35..2a3d28b 100644
+--- a/src/lift.rs
++++ b/src/lift.rs
+@@ -84,6 +84,11 @@ const PERIOD_COST: usize = 16;
+ /// a [`SCANS`] lookup searches, or every cell a [`CRITERIA`] aggregate tests. 0 for other
+ /// functions.
+ fn scan_len(spec: &FnSpec, args: &[Arg]) -> usize {
++    if spec.name == "FILTERXML" {
++        // Each XML document has its own parser and XPath step limit. Charge
++        // that budget up front before broadcasting over arrays of inputs.
++        return crate::web_xml::XPATH_WORK;
++    }
+     let scans = SCANS.contains(&spec.name);
+     if !scans && !CRITERIA.contains(&spec.name) {
+         return 0;
+diff --git b/src/web_xml.rs b/src/web_xml.rs
+new file mode 100644
+index 0000000..cc90788
+--- /dev/null
++++ b/src/web_xml.rs
+@@ -0,0 +1,81 @@
++//! Evaluate an XPath against the XML text supplied by a formula.
++use gridcraft_core::{Array, CellError, DateSystem, Value, parse::parse_input};
++use xpath::{Context, Document, Limits, Namespaces, NodeType, ParseOptions, XPath, XPathNode};
++
++use crate::{
++    Arg, Ctx,
++    util::{MAX_TEXT, R, text},
++};
++
++pub(crate) const XPATH_WORK: usize = 1_000_000;
++const MAX_RESULT_TEXT_BYTES: usize = 8 << 20;
++
++pub(crate) fn filter_xml(args: &[Arg], ctx: &mut dyn Ctx) -> R<Value> {
++    let xml = text(args, 0)?;
++    let path = text(args, 1)?;
++    if [xml.as_str(), path.as_str()]
++        .iter()
++        .any(|input| input.len() > MAX_TEXT && input.encode_utf16().count() > MAX_TEXT)
++    {
++        return Err(CellError::Value);
++    }
++
++    let options = ParseOptions::default()
++        .with_allow_dtd(false)
++        .with_max_size(MAX_TEXT * 4);
++    let document = Document::parse_with(&xml, &options).map_err(|_| CellError::Value)?;
++    let mut namespaces = Namespaces::new();
++    for binding in document.root_element().namespaces() {
++        if let Some(prefix) = binding.name() {
++            namespaces.insert(prefix, binding.uri());
++        }
++    }
++    let selector = XPath::compile_with(&path, &namespaces).map_err(|_| CellError::Value)?;
++    let limit = Limits::default().with_max_steps(XPATH_WORK as u64);
++    let context = Context::new(document.root()).with_limits(limit);
++    let xpath::Value::Nodes(nodes) = selector.evaluate(context).map_err(|_| CellError::Value)?
++    else {
++        return Err(CellError::Value);
++    };
++    match nodes.as_slice() {
++        [] => Err(CellError::Value),
++        [node] => node_value(node, ctx.date_system()).map(|(value, _)| value),
++        _ => {
++            let mut bytes = MAX_RESULT_TEXT_BYTES;
++            let mut values = Vec::with_capacity(nodes.len());
++            for node in &nodes {
++                let (value, len) = node_value(node, ctx.date_system())?;
++                bytes = bytes.checked_sub(len).ok_or(CellError::Value)?;
++                values.push(value);
++            }
++            Ok(Value::from(Array::column(values)))
++        }
++    }
++}
++
++fn node_value(node: &XPathNode<'_, '_>, date_system: DateSystem) -> R<(Value, usize)> {
++    let source = match node.node_type() {
++        NodeType::Attribute => node.string_value().into_owned(),
++        NodeType::Element => node
++            .as_node()
++            .ok_or(CellError::Value)?
++            .children()
++            .filter(|child| child.is_text())
++            .filter_map(|child| child.text())
++            .filter(|text| !text.trim().is_empty())
++            .collect(),
++        _ => return Err(CellError::Value),
++    };
++    if source.trim().is_empty()
++        || (source.len() > MAX_TEXT && source.encode_utf16().count() > MAX_TEXT)
++    {
++        return Err(CellError::Value);
++    }
++    let len = source.len();
++    let value = match parse_input(&source, date_system).value {
++        // Node contents that resemble spreadsheet error tokens are still text.
++        Value::Error(_) => Value::text(source),
++        value => value,
++    };
++    Ok((value, len))
++}

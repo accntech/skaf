@@ -55,6 +55,9 @@ craft-metadata = { path = "vendor/.prepared/craft-metadata" }
 craft-pdf = { path = "vendor/.prepared/craft-pdf" }
 craft-xml = { path = "vendor/compat/xml" }
 
+[patch."https://github.com/storytold/gridcraft"]
+gridcraft-functions = { path = "vendor/.prepared/gridcraft-functions" }
+
 [workspace]
 members = ["app", "mcp", "engines/*", "crates/*", "editors/*"]
 exclude = ["vendor", "cli", "xtask"]

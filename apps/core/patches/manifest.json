@@ -112,6 +112,20 @@
       "patch_sha256": "4365cd20fccb20d4239772ac01e3a0e77f701d40cd9efcf8e927fd7029c13e22"
     },
     {
+      "name": "gridcraft-functions",
+      "version": "0.20.0",
+      "source": "git",
+      "repository": "https://github.com/storytold/gridcraft",
+      "rev": "fc9fd456b70041e7beced6d295085b83349c3ea3",
+      "path": "crates/functions",
+      "include": [
+        "Cargo.toml",
+        "src"
+      ],
+      "tree": "ad33cc4df2e916722eefcfabee2f3357492bf7b670885e6610d33bcf07d91156",
+      "patch_sha256": "3714b3cc5aba1bfe897dc7cd8dbc8d690c03b600e442cd8bc702740d9b5cd4ef"
+    },
+    {
       "name": "lopdf",
       "version": "0.48.0",
       "source": "crates.io",

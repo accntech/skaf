@@ -4986,10 +4986,10 @@ dependencies = [
 [[package]]
 name = "gridcraft-functions"
 version = "0.20.0"
-source = "git+https://github.com/storytold/gridcraft?rev=fc9fd456b70041e7beced6d295085b83349c3ea3#fc9fd456b70041e7beced6d295085b83349c3ea3"
 dependencies = [
  "gridcraft-core",
  "regex",
+ "xpath",
 ]
 
 [[package]]
@@ -12761,6 +12761,15 @@ name = "xmp-writer"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5a9ad9395d31fa8d98f36d24dd4385da5ddf54e17dfa2a1a95e3cc5036e9b9a2"
+
+[[package]]
+name = "xpath"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6244f6323959693aaf44184609afa401b2dad43a1c415141e00842c2e7e32873"
+dependencies = [
+ "roxmltree",
+]
 
 [[package]]
 name = "xxhash-rust"

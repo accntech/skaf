@@ -218,15 +218,20 @@ fn patch_inventory_matches_cargo_and_lockfile() -> Result<()> {
                 repository, rev, ..
             } => {
                 repos.insert(repository.as_str());
-                assert!(
-                    registry
-                        .values()
-                        .chain(cargo["workspace"]["dependencies"].get(&pkg.name))
-                        .any(
-                            |pin| pin.get("git").and_then(|s| s.as_str()) == Some(repository)
-                                && pin["rev"].as_str() == Some(rev)
-                        )
-                );
+                let manifest_pin = registry
+                    .values()
+                    .chain(cargo["workspace"]["dependencies"].get(&pkg.name))
+                    .any(|pin| {
+                        pin.get("git").and_then(|s| s.as_str()) == Some(repository)
+                            && pin["rev"].as_str() == Some(rev)
+                    });
+                // A patched transitive package can inherit its source from
+                // another package in the same pinned Git checkout.
+                let git_source = format!("git+{repository}?rev={rev}#{rev}");
+                let locked_pin = locked.iter().any(|package| {
+                    package.get("source").and_then(|s| s.as_str()) == Some(git_source.as_str())
+                });
+                assert!(manifest_pin || locked_pin, "{}", pkg.name);
                 repository.as_str()
             }
         };
